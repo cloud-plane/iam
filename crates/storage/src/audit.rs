@@ -47,8 +47,8 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::prometheus_metrics::GroupMeter;
 use openstack_keystone_storage_crypto::AuditHmacKey;
-use openstack_keystone_telemetry::metrics::{Meter, observe_counter, observe_gauge};
 use serde::Serialize;
 use tokio::sync::mpsc;
 
@@ -189,47 +189,39 @@ impl AuditForwarder {
     }
 
     /// Expose the audit spool metrics on `meter`.
-    pub fn register_metrics(&self, meter: &Meter) {
+    pub fn register_metrics(&self, meter: &GroupMeter) {
         let metrics = Arc::clone(&self.metrics);
-        observe_gauge(
-            meter,
+        meter.gauge(
             "keystone_raft_audit_spool_bytes",
             "Total size of the raft audit spool (live file plus sealed segments).",
-            [],
-            move |emit| emit([], u64::try_from(metrics.spool_bytes()).unwrap_or(0)),
+            move |emit| emit(u64::try_from(metrics.spool_bytes()).unwrap_or(0)),
         );
         let metrics = Arc::clone(&self.metrics);
-        observe_counter(
-            meter,
+        meter.counter(
             "keystone_raft_audit_dropped_total",
             "Audit records dropped (channel overflow or spool write failure).",
-            [],
-            move |emit| emit([], metrics.dropped_total()),
+            move |emit| emit(metrics.dropped_total()),
         );
         // A weak sender: the registration lives as long as the process and
         // must not keep the writer channel open.
         let tx = self.tx.downgrade();
-        observe_gauge(
-            meter,
+        meter.gauge(
             "keystone_raft_audit_channel_depth",
             "Audit records queued for the spool writer (records are dropped \
              once the channel is full).",
-            [],
             move |emit| {
                 if let Some(tx) = tx.upgrade() {
-                    emit([], (tx.max_capacity().saturating_sub(tx.capacity())) as u64);
+                    emit((tx.max_capacity().saturating_sub(tx.capacity())) as u64);
                 }
             },
         );
         let tx = self.tx.downgrade();
-        observe_gauge(
-            meter,
+        meter.gauge(
             "keystone_raft_audit_channel_capacity",
             "Capacity of the audit spool writer channel.",
-            [],
             move |emit| {
                 if let Some(tx) = tx.upgrade() {
-                    emit([], tx.max_capacity() as u64);
+                    emit(tx.max_capacity() as u64);
                 }
             },
         );
@@ -553,7 +545,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (fwd, _h) = AuditForwarder::spawn(1, key(1), cfg(dir.path(), 1 << 20)).unwrap();
         let pipeline = openstack_keystone_telemetry::metrics::MetricsPipeline::new();
-        fwd.register_metrics(&pipeline.meter());
+        fwd.register_metrics(&GroupMeter::primary(pipeline.meter()));
         let text = pipeline.render();
         assert!(text.contains("keystone_raft_audit_channel_depth 0\n"));
         assert!(text.contains(&format!(

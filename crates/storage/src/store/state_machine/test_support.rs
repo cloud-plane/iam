@@ -54,6 +54,7 @@ pub(super) fn make_sm(current: Arc<DekEpoch>) -> (FjallStateMachine, tempfile::T
         reencrypt_tx,
         quarantine_tx,
         Arc::new(Mutex::new(HashMap::new())),
+        None,
     ))
     .expect("construct state machine");
     (sm, td)

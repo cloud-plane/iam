@@ -53,6 +53,144 @@ use openstack_keystone_telemetry::metrics::{
 
 use crate::TypeConfig;
 
+/// A [`Meter`] for one Raft group of the process.
+///
+/// A second group (the reservation group, ADR 0045 section 4) registers the
+/// same instrument names as the primary group. Its series carry a `group`
+/// label, so they neither collide with nor add to the primary series. The
+/// primary group's series have no `group` label: dashboards and alerts that
+/// exist keep working, and `{group=""}` selects exactly the primary group.
+#[derive(Clone)]
+pub struct GroupMeter {
+    meter: Meter,
+    group: Option<&'static str>,
+}
+
+impl GroupMeter {
+    /// The meter of the primary group: series without a `group` label.
+    pub fn primary(meter: Meter) -> Self {
+        Self { meter, group: None }
+    }
+
+    /// The meter of a further group: series labelled `group=<group>`.
+    pub fn named(meter: Meter, group: &'static str) -> Self {
+        Self {
+            meter,
+            group: Some(group),
+        }
+    }
+
+    /// The meter for `group`, `None` being the primary group.
+    pub fn for_group(meter: Meter, group: Option<&'static str>) -> Self {
+        Self { meter, group }
+    }
+
+    /// The underlying meter.
+    pub fn meter(&self) -> &Meter {
+        &self.meter
+    }
+
+    /// A gauge with one series per group.
+    pub fn gauge(
+        &self,
+        name: &'static str,
+        help: &'static str,
+        read: impl Fn(&dyn Fn(u64)) + Send + Sync + 'static,
+    ) {
+        match self.group {
+            None => observe_gauge(&self.meter, name, help, [], move |emit| {
+                read(&|v| emit([], v))
+            }),
+            Some(group) => observe_gauge(&self.meter, name, help, ["group"], move |emit| {
+                read(&|v| emit([Label::fixed(group)], v))
+            }),
+        }
+    }
+
+    /// Like [`Self::gauge`] for a value that can be negative.
+    pub fn gauge_signed(
+        &self,
+        name: &'static str,
+        help: &'static str,
+        read: impl Fn(&dyn Fn(i64)) + Send + Sync + 'static,
+    ) {
+        match self.group {
+            None => observe_gauge_signed(&self.meter, name, help, [], move |emit| {
+                read(&|v| emit([], v))
+            }),
+            Some(group) => observe_gauge_signed(&self.meter, name, help, ["group"], move |emit| {
+                read(&|v| emit([Label::fixed(group)], v))
+            }),
+        }
+    }
+
+    /// A counter with one series per group.
+    pub fn counter(
+        &self,
+        name: &'static str,
+        help: &'static str,
+        read: impl Fn(&dyn Fn(u64)) + Send + Sync + 'static,
+    ) {
+        match self.group {
+            None => observe_counter(&self.meter, name, help, [], move |emit| {
+                read(&|v| emit([], v))
+            }),
+            Some(group) => observe_counter(&self.meter, name, help, ["group"], move |emit| {
+                read(&|v| emit([Label::fixed(group)], v))
+            }),
+        }
+    }
+
+    /// A gauge with one more label, `label`, besides the group.
+    pub fn gauge_by(
+        &self,
+        name: &'static str,
+        help: &'static str,
+        label: &'static str,
+        read: impl Fn(&dyn Fn(Label<'_>, u64)) + Send + Sync + 'static,
+    ) {
+        match self.group {
+            None => observe_gauge(&self.meter, name, help, [label], move |emit| {
+                read(&|l, v| emit([l], v))
+            }),
+            Some(group) => observe_gauge(&self.meter, name, help, ["group", label], move |emit| {
+                read(&|l, v| emit([Label::fixed(group), l], v))
+            }),
+        }
+    }
+}
+
+/// The apply latency histogram of one group.
+enum ApplyHistogram {
+    Primary(HistogramVec<0>),
+    Group(&'static str, HistogramVec<1>),
+}
+
+impl ApplyHistogram {
+    fn new(meter: &GroupMeter, name: &'static str, help: &'static str) -> Self {
+        match meter.group {
+            None => Self::Primary(HistogramVec::new(
+                &meter.meter,
+                name,
+                help,
+                [],
+                &LATENCY_BUCKETS,
+            )),
+            Some(group) => Self::Group(
+                group,
+                HistogramVec::new(&meter.meter, name, help, ["group"], &LATENCY_BUCKETS),
+            ),
+        }
+    }
+
+    fn record(&self, seconds: f64) {
+        match self {
+            Self::Primary(h) => h.record(seconds, []),
+            Self::Group(group, h) => h.record(seconds, [Label::fixed(group)]),
+        }
+    }
+}
+
 /// A monotonic total kept in an atomic and read when metrics are collected.
 #[derive(Clone, Debug, Default)]
 pub struct EventCounter(Arc<AtomicU64>);
@@ -73,9 +211,9 @@ impl EventCounter {
         self.add(1);
     }
 
-    fn register(&self, meter: &Meter, name: &'static str, help: &'static str) {
+    fn register(&self, meter: &GroupMeter, name: &'static str, help: &'static str) {
         let total = self.clone();
-        observe_counter(meter, name, help, [], move |emit| emit([], total.get()));
+        meter.counter(name, help, move |emit| emit(total.get()));
     }
 }
 
@@ -87,7 +225,7 @@ pub struct KeystoneRaftPrometheusMetrics {
     /// (`store::state_machine::FjallStateMachine::apply`) — a real
     /// per-operation latency measurement, not a snapshot read-through like
     /// the gauges.
-    apply_duration_seconds: HistogramVec<0>,
+    apply_duration_seconds: ApplyHistogram,
     /// Records skipped by the most recent sweep pass.
     dek_reencrypt_last_skipped: Arc<AtomicU64>,
     /// Records re-encrypted under the current DEK by background sweeps.
@@ -109,14 +247,12 @@ pub struct KeystoneRaftPrometheusMetrics {
 
 impl KeystoneRaftPrometheusMetrics {
     /// Create the instruments on `meter`.
-    pub fn new(meter: &Meter) -> Self {
+    pub fn new(meter: &GroupMeter) -> Self {
         let this = Self {
-            apply_duration_seconds: HistogramVec::new(
+            apply_duration_seconds: ApplyHistogram::new(
                 meter,
                 "keystone_raft_apply_duration_seconds",
                 "State-machine apply latency (per committed log entry).",
-                [],
-                &LATENCY_BUCKETS,
             ),
             gcm_failures_total: EventCounter::default(),
             write_rate_version_max: Arc::new(AtomicU32::new(0)),
@@ -152,28 +288,24 @@ impl KeystoneRaftPrometheusMetrics {
             "Reads that tried the follower path and were forwarded instead.",
         );
         let version = Arc::clone(&this.write_rate_version_max);
-        observe_gauge(
-            meter,
+        meter.gauge(
             "keystone_raft_write_rate_version_max",
             "Highest per-record write version seen by this node since start \
              (DEK rotation is required before it reaches 2^30).",
-            [],
-            move |emit| emit([], u64::from(version.load(Ordering::Relaxed))),
+            move |emit| emit(u64::from(version.load(Ordering::Relaxed))),
         );
         let skipped = Arc::clone(&this.dek_reencrypt_last_skipped);
-        observe_gauge(
-            meter,
+        meter.gauge(
             "keystone_raft_dek_reencrypt_last_skipped",
             "Records skipped by the most recent DEK re-encryption pass.",
-            [],
-            move |emit| emit([], skipped.load(Ordering::Relaxed)),
+            move |emit| emit(skipped.load(Ordering::Relaxed)),
         );
         this
     }
 
     /// Record the latency of applying one committed log entry.
     pub fn record_apply(&self, seconds: f64) {
-        self.apply_duration_seconds.record(seconds, []);
+        self.apply_duration_seconds.record(seconds);
     }
 
     /// Records the outcome of one background re-encryption pass.
@@ -213,7 +345,7 @@ pub fn apply_lag(metrics: &openraft::RaftMetrics<TypeConfig>) -> Option<u64> {
 /// `replication_lag` is only reported while this node is the leader: openraft
 /// only tracks per-peer replication progress there.
 pub fn register_gauges(
-    meter: &Meter,
+    meter: &GroupMeter,
     node_id: u64,
     live: impl Fn() -> openraft::RaftMetrics<TypeConfig> + Clone + Send + Sync + 'static,
 ) {
@@ -223,8 +355,8 @@ pub fn register_gauges(
                  help: &'static str,
                  read: fn(&openraft::RaftMetrics<TypeConfig>, u64) -> u64| {
         let live = live.clone();
-        observe_gauge(meter, name, help, [], move |emit| {
-            emit([], read(&live(), node_id));
+        meter.gauge(name, help, move |emit| {
+            emit(read(&live(), node_id));
         });
     };
     gauge(
@@ -276,27 +408,23 @@ pub fn register_gauges(
         |m, _| m.snapshot.as_ref().map(|l| l.index()).unwrap_or(0),
     );
     let leader = live.clone();
-    observe_gauge_signed(
-        meter,
+    meter.gauge_signed(
         "keystone_raft_current_leader_id",
         "Raft node id of the leader as seen by this node (-1 when unknown).",
-        [],
         move |emit| {
             emit(
-                [],
                 leader()
                     .current_leader
                     .map_or(-1, |id| i64::try_from(id).unwrap_or(i64::MAX)),
             );
         },
     );
-    observe_gauge(
-        meter,
+    meter.gauge_by(
         "keystone_raft_replication_lag",
         "Log entries by which a peer's match index trails this leader's \
          last log index (last_log_index - peer match_index); only \
          populated while this node is leader.",
-        ["peer_id"],
+        "peer_id",
         move |emit| {
             let metrics = live();
             let last_log_index = metrics.last_log_index.unwrap_or(0);
@@ -304,7 +432,7 @@ pub fn register_gauges(
                 let match_index = match_log_id.as_ref().map(|l| l.index()).unwrap_or(0);
                 let peer = peer_id.to_string();
                 emit(
-                    [Label::bounded(&peer)],
+                    Label::bounded(&peer),
                     last_log_index.saturating_sub(match_index),
                 );
             }
@@ -408,7 +536,7 @@ const STATUS_GAUGES: [(&str, &str, StatusRead); 11] = [
 /// [`RaftNodeStatus`] when metrics are collected, or `None` when the node is
 /// gone (it must not keep the node alive).
 pub fn register_node_status(
-    meter: &Meter,
+    meter: &GroupMeter,
     source: impl Fn() -> Option<RaftNodeStatus> + Send + Sync + 'static,
 ) {
     let cache: Arc<Mutex<Option<(Instant, RaftNodeStatus)>>> = Arc::new(Mutex::new(None));
@@ -426,23 +554,22 @@ pub fn register_node_status(
 
     for (name, help, value) in STATUS_GAUGES {
         let read = Arc::clone(&read);
-        observe_gauge(meter, name, help, [], move |emit| {
+        meter.gauge(name, help, move |emit| {
             if let Some(value) = read().and_then(|status| value(&status)) {
-                emit([], value);
+                emit(value);
             }
         });
     }
     // One series per quarantined partition (keyspace names: a small, fixed
     // set).
-    observe_gauge(
-        meter,
+    meter.gauge_by(
         "keystone_raft_quarantined_partitions",
         "Partitions quarantined on this node after repeated GCM failures \
          (1 per quarantined partition).",
-        ["partition"],
+        "partition",
         move |emit| {
             for partition in read().iter().flat_map(|s| &s.quarantined_partitions) {
-                emit([Label::bounded(partition)], 1);
+                emit(Label::bounded(partition), 1);
             }
         },
     );
@@ -488,12 +615,72 @@ mod tests {
     /// of `applies` seconds recorded.
     fn render(live: RaftMetrics<TypeConfig>, node_id: u64, applies: &[f64]) -> String {
         let pipeline = MetricsPipeline::new();
-        let m = KeystoneRaftPrometheusMetrics::new(&pipeline.meter());
+        register_group(&pipeline, None, live, node_id, applies);
+        pipeline.render()
+    }
+
+    /// Registers the instruments of one group on `pipeline`.
+    fn register_group(
+        pipeline: &MetricsPipeline,
+        group: Option<&'static str>,
+        live: RaftMetrics<TypeConfig>,
+        node_id: u64,
+        applies: &[f64],
+    ) {
+        let gm = GroupMeter::for_group(pipeline.meter(), group);
+        let m = KeystoneRaftPrometheusMetrics::new(&gm);
         for apply in applies {
             m.record_apply(*apply);
         }
-        register_gauges(&pipeline.meter(), node_id, move || live.clone());
-        pipeline.render()
+        register_gauges(&gm, node_id, move || live.clone());
+    }
+
+    /// A second group's series carry the `group` label, the primary's do not
+    /// and are not changed by the second group.
+    #[test]
+    fn second_group_series_are_labelled() {
+        let pipeline = MetricsPipeline::new();
+        let replication = BTreeMap::from([(2u64, Some(90u64))]);
+        register_group(
+            &pipeline,
+            None,
+            metrics_fixture(
+                1,
+                Some(1),
+                7,
+                Some(100),
+                Some(95),
+                Some(replication.clone()),
+            ),
+            1,
+            &[0.002],
+        );
+        register_group(
+            &pipeline,
+            Some("reservation"),
+            metrics_fixture(4, Some(9), 3, Some(10), Some(10), Some(replication)),
+            4,
+            &[0.2],
+        );
+        let text = pipeline.render();
+        assert!(text.contains("keystone_raft_term 7\n"), "{text}");
+        assert!(
+            text.contains("keystone_raft_term{group=\"reservation\"} 3\n"),
+            "{text}"
+        );
+        assert!(text.contains("keystone_raft_is_leader 1\n"), "{text}");
+        assert!(
+            text.contains("keystone_raft_is_leader{group=\"reservation\"} 0\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("keystone_raft_replication_lag{group=\"reservation\",peer_id=\"2\"}"),
+            "{text}"
+        );
+        assert!(
+            text.contains("keystone_raft_apply_duration_seconds_count{group=\"reservation\"} 1"),
+            "{text}"
+        );
     }
 
     /// Pins the rendered exposition text against `tests/golden/raft.prom`
@@ -610,7 +797,8 @@ mod tests {
     #[test]
     fn event_counters_are_rendered() {
         let pipeline = MetricsPipeline::new();
-        let m = KeystoneRaftPrometheusMetrics::new(&pipeline.meter());
+        let gm = GroupMeter::primary(pipeline.meter());
+        let m = KeystoneRaftPrometheusMetrics::new(&gm);
         m.gcm_failures_total.inc();
         m.record_write_version(5);
         m.record_write_version(3);
@@ -635,7 +823,9 @@ mod tests {
 
     fn render_status(status: RaftNodeStatus) -> String {
         let pipeline = MetricsPipeline::new();
-        register_node_status(&pipeline.meter(), move || Some(status.clone()));
+        register_node_status(&GroupMeter::primary(pipeline.meter()), move || {
+            Some(status.clone())
+        });
         pipeline.render()
     }
 

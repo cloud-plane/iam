@@ -239,6 +239,7 @@ See
 | Section                 | Options                                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `[distributed_storage]` | `dev_mode`, `kek_provider`, node addresses/ID/path, join retry nodes, PKCS#11/TPM provider fields, and TLS or SPIFFE transport fields |
+| `[reservation_storage]` | The same options as `[distributed_storage]`, for the second Raft group that reserves mesh-wide names. Optional: only members of that group set it. The group shares nothing with the primary: `path`, `node_listener_addr`, `node_cluster_addr` and the audit spool directory must differ. WAN timers are enforced: `raft_heartbeat_interval_ms` of at least 200 and `raft_election_timeout_min_ms` of at least three heartbeats |
 | `[local_emergency]`     | `enabled`, `leaderless_grace_period_seconds`, `gossip_interval_seconds`                                                               |
 
 Distributed storage is optional. When enabled in production, use the complete

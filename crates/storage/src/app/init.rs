@@ -655,15 +655,95 @@ fn build_tpm_kek(
 /// # Returns
 /// A `Result` containing the `Storage` instance, or a `StoreError`.
 pub async fn init_storage(config_manager: &Arc<ConfigManager>) -> Result<Arc<Storage>, StoreError> {
-    let ds_config = config_manager
-        .config
-        .read()
-        .await
-        .view()
-        .section::<DistributedStorageConfiguration>()
-        .ok_or(StoreError::ConfigMissing)?
-        .clone();
+    init_storage_group(config_manager, GroupSource::Primary).await
+}
 
+/// Starts the reservation group (ADR 0045 section 4) from
+/// `[reservation_storage]`.
+///
+/// The group is a second Raft instance in the process. Serve it with
+/// [`get_app_server`] on the group's own listener (`node_listener_addr` of its
+/// section). The WAN timers are checked here as well as at config load, so a
+/// section that was built by hand cannot start a group with LAN timers.
+pub async fn init_reservation_storage(
+    config_manager: &Arc<ConfigManager>,
+) -> Result<Arc<Storage>, StoreError> {
+    {
+        let cfg = config_manager.config.read().await;
+        let section = cfg
+            .view()
+            .section::<crate::config::ReservationStorageConfiguration>()
+            .ok_or(StoreError::ConfigMissing)?;
+        section
+            .validate_wan()
+            .map_err(|e| StoreError::Other(eyre!("invalid [reservation_storage]: {e}")))?;
+    }
+    init_storage_group(
+        config_manager,
+        GroupSource::Secondary {
+            section: <crate::config::ReservationStorageConfiguration as oslo_config::ConfigSection>::NAME,
+            group: "reservation",
+            select: crate::config::reservation_group_config,
+        },
+    )
+    .await
+}
+
+/// Where a Raft group takes its configuration from and how it is exposed.
+///
+/// A process runs one primary group (the authority core, `[distributed_storage]`)
+/// and may run further groups that share nothing with it: their own listener,
+/// Fjall database, log, DEK and KEK (ADR 0045 section 4, reservation group).
+/// The group's configuration and its TLS watcher both come from the source, so
+/// they cannot name different sections.
+#[derive(Clone, Copy)]
+enum GroupSource {
+    /// The authority core, configured by `[distributed_storage]`.
+    Primary,
+    /// A secondary group. Its metrics carry the `group` label, so they do not
+    /// collide with the primary group's.
+    Secondary {
+        /// Name of the group's section, for logs.
+        section: &'static str,
+        /// Value of the `group` label of its metrics.
+        group: &'static str,
+        /// Selects the group's configuration from a loaded snapshot. Also
+        /// used to follow certificate rotation.
+        select: fn(
+            &openstack_keystone_config::ConfigView<'_>,
+        ) -> Option<DistributedStorageConfiguration>,
+    },
+}
+
+impl GroupSource {
+    /// The `group` label of the group's metrics; `None` for the primary
+    /// group, whose series carry no such label.
+    fn metrics_group(self) -> Option<&'static str> {
+        match self {
+            Self::Primary => None,
+            Self::Secondary { group, .. } => Some(group),
+        }
+    }
+}
+
+/// Starts a Raft group from the configuration `source` selects.
+///
+/// Every resource the group owns (database, KEK, TLS client, audit spool) is
+/// built from that configuration alone, so two groups in one process never
+/// share a log, a DEK or a keyspace.
+async fn init_storage_group(
+    config_manager: &Arc<ConfigManager>,
+    source: GroupSource,
+) -> Result<Arc<Storage>, StoreError> {
+    let ds_config = {
+        let cfg = config_manager.config.read().await;
+        let view = cfg.view();
+        match source {
+            GroupSource::Primary => crate::network::primary_section(&view),
+            GroupSource::Secondary { select, .. } => select(&view),
+        }
+        .ok_or(StoreError::ConfigMissing)?
+    };
     // Create a configuration for the raft instance.
     let raft_config = Arc::new(
         Config {
@@ -720,8 +800,13 @@ pub async fn init_storage(config_manager: &Arc<ConfigManager>) -> Result<Arc<Sto
         _revoked_deks,
         pending_rotations,
         quarantine_rx,
-    ) = crate::new::<crate::TypeConfig, _>(ds_config.path.clone(), ds_config.node_id, kek.clone())
-        .await?;
+    ) = crate::new::<crate::TypeConfig, _>(
+        ds_config.path.clone(),
+        ds_config.node_id,
+        kek.clone(),
+        source.metrics_group(),
+    )
+    .await?;
     // ADR 0048: track the latest logged index per keyspace, and rebuild it
     // from the log tail that is not applied yet.
     let mut log_store =
@@ -739,7 +824,12 @@ pub async fn init_storage(config_manager: &Arc<ConfigManager>) -> Result<Arc<Sto
     let log_nonce = log_store.nonce_manager();
     let logged_watermarks = log_store.logged_watermarks();
     tracing::debug!("Raft stores opened; initializing Raft TLS client...");
-    let tls_client = init_tls_watcher(config_manager).await?;
+    let tls_client = match source {
+        GroupSource::Primary => init_tls_watcher(config_manager).await?,
+        GroupSource::Secondary {
+            section, select, ..
+        } => crate::network::init_tls_watcher_with(config_manager, section, select).await?,
+    };
     tracing::debug!("Raft TLS client initialized.");
     let network = Arc::new(NetworkManager::new(tls_client.clone())?);
 
@@ -797,7 +887,10 @@ pub async fn init_storage(config_manager: &Arc<ConfigManager>) -> Result<Arc<Sto
     // ADR 0031 / 0040 metrics: the Raft gauges read the live openraft
     // metrics on every collection; the audit spool exposes its atomics.
     {
-        let meter = openstack_keystone_telemetry::metrics::meter();
+        let meter = crate::prometheus_metrics::GroupMeter::for_group(
+            openstack_keystone_telemetry::metrics::meter(),
+            source.metrics_group(),
+        );
         let metrics_rx = raft.metrics();
         let progress_rx = metrics_rx.clone();
         tokio::spawn(crate::sync_progress::report_sync_progress(
