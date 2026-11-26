@@ -38,6 +38,7 @@ members = [
   "crates/password-hashing",
   "crates/policy-regorus",
   "crates/policy-store-driver-sql",
+  "crates/principal-index-raft",
   "crates/reservation-raft",
   "crates/resource-driver-sql",
   "crates/role-driver-raft",
@@ -184,6 +185,7 @@ openstack-keystone-identity-driver-sql = { version = "0.1", path = "crates/ident
 openstack-keystone-idmapping-driver-sql = { version = "0.1", path = "crates/idmapping-driver-sql/" }
 openstack-keystone-policy-store-driver-sql = { version = "0.1", path = "crates/policy-store-driver-sql/" }
 openstack-keystone-policy-regorus = { version = "0.1", path = "crates/policy-regorus/" }
+openstack-keystone-principal-index-raft = { version = "0.1", path = "crates/principal-index-raft/" }
 openstack-keystone-resource-driver-sql = { version = "0.1", path = "crates/resource-driver-sql/" }
 openstack-keystone-reservation-raft = { version = "0.1", path = "crates/reservation-raft/" }
 openstack-keystone-revoke-driver-raft = { version = "0.1", path = "crates/revoke-driver-raft/" }
