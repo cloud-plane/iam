@@ -407,7 +407,7 @@ service ClusterAdminService {
 
   // AdoptClusterDek makes the *responding* node fetch the cluster's DEKs from
   // the leader and install them, before the node is registered as a learner.
-  // Without it a node joining by `keystone-manage storage join` would
+  // Without it a node joining by `keystone-manage storage node join` would
   // replicate under its own bootstrap-generated placeholder DEK. A node that
   // is already part of a cluster is left untouched. Callable only with a node
   // identity (the `Node` role), as `join` authenticates.

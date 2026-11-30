@@ -231,7 +231,7 @@ pub struct DistributedStorageConfiguration {
     /// Non-bootstrap nodes iterate the list and attempt ``add_learner`` at
     /// each address until one succeeds.  If empty, non-bootstrap nodes will
     /// not auto-join and must be joined manually via ``keystone-manage
-    /// storage join``.
+    /// storage node join``.
     ///
     /// Example (INI / site.toml):
     /// ```toml
@@ -246,10 +246,10 @@ pub struct DistributedStorageConfiguration {
     /// Defaults to `true`.
     ///
     /// Set to `false` on the node(s) that are about to receive a disaster
-    /// recovery ``storage restore``: the restore installs the backup's Raft
-    /// state, which only works while the node's Raft is still
-    /// uninitialized. Initialize manually (``storage init``) when this is
-    /// off and no restore is intended.
+    /// recovery ``storage cluster restore``: the restore installs the backup's
+    /// Raft state, which only works while the node's Raft is still
+    /// uninitialized. Initialize manually (``storage cluster init``) when this
+    /// is off and no restore is intended.
     #[serde(default = "default_auto_bootstrap")]
     pub auto_bootstrap: bool,
 

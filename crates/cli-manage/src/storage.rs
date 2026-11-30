@@ -36,46 +36,24 @@ use openstack_keystone_distributed_storage::{
     },
 };
 
-mod backup;
-mod clear_quarantine;
-mod confirm_rotate_dek;
-mod confirm_sites;
-mod demote;
-mod feed_grants;
-mod init;
-mod join;
-mod list_dek_local_emergency_candidates;
-mod list_peers;
-mod metrics;
-mod promote;
-mod reconcile_dek_local_emergency;
-mod remove_peer;
-mod restore;
-mod rotate_dek;
-mod sites;
-mod status;
-mod transfer_leader;
+mod cluster;
+mod dek;
+mod feed_grant;
+mod leader;
+mod node;
+mod peer;
+mod quarantine;
+mod site;
 
 use crate::PerformAction;
-use crate::storage::backup::BackupCommand;
-use crate::storage::clear_quarantine::ClearQuarantineCommand;
-use crate::storage::confirm_rotate_dek::ConfirmRotateDekCommand;
-use crate::storage::confirm_sites::ConfirmSitesCommand;
-use crate::storage::demote::DemoteCommand;
-use crate::storage::feed_grants::FeedGrantsCommand;
-use crate::storage::init::InitCommand;
-use crate::storage::join::JoinCommand;
-use crate::storage::list_dek_local_emergency_candidates::ListDekLocalEmergencyCandidatesCommand;
-use crate::storage::list_peers::ListPeersCommand;
-use crate::storage::metrics::MetricsCommand;
-use crate::storage::promote::PromoteCommand;
-use crate::storage::reconcile_dek_local_emergency::ReconcileDekLocalEmergencyCommand;
-use crate::storage::remove_peer::RemovePeerCommand;
-use crate::storage::restore::RestoreCommand;
-use crate::storage::rotate_dek::RotateDekCommand;
-use crate::storage::sites::SitesCommand;
-use crate::storage::status::StatusCommand;
-use crate::storage::transfer_leader::TransferLeaderCommand;
+use crate::storage::cluster::ClusterCommand;
+use crate::storage::dek::DekCommand;
+use crate::storage::feed_grant::FeedGrantCommand;
+use crate::storage::leader::LeaderCommand;
+use crate::storage::node::NodeCommand;
+use crate::storage::peer::PeerCommand;
+use crate::storage::quarantine::QuarantineCommand;
+use crate::storage::site::SiteCommand;
 
 /// Distributed storage.
 ///
@@ -91,50 +69,36 @@ pub struct StorageCommand {
 impl PerformAction for StorageCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
         match self.command {
-            StorageCommands::Backup(e) => e.take_action(config).await,
-            StorageCommands::ClearQuarantine(e) => e.take_action(config).await,
-            StorageCommands::ConfirmRotateDek(e) => e.take_action(config).await,
-            StorageCommands::ConfirmSites(e) => e.take_action(config).await,
-            StorageCommands::Demote(e) => e.take_action(config).await,
-            StorageCommands::FeedGrants(e) => e.take_action(config).await,
-            StorageCommands::Init(e) => e.take_action(config).await,
-            StorageCommands::Join(e) => e.take_action(config).await,
-            StorageCommands::ListPeers(e) => e.take_action(config).await,
-            StorageCommands::Metrics(e) => e.take_action(config).await,
-            StorageCommands::Promote(e) => e.take_action(config).await,
-            StorageCommands::RemovePeer(e) => e.take_action(config).await,
-            StorageCommands::Restore(e) => e.take_action(config).await,
-            StorageCommands::RotateDek(e) => e.take_action(config).await,
-            StorageCommands::Sites(e) => e.take_action(config).await,
-            StorageCommands::Status(e) => e.take_action(config).await,
-            StorageCommands::TransferLeader(e) => e.take_action(config).await,
-            StorageCommands::ListDekLocalEmergencyCandidates(e) => e.take_action(config).await,
-            StorageCommands::ReconcileDekLocalEmergency(e) => e.take_action(config).await,
+            StorageCommands::Cluster(e) => e.take_action(config).await,
+            StorageCommands::Dek(e) => e.take_action(config).await,
+            StorageCommands::FeedGrant(e) => e.take_action(config).await,
+            StorageCommands::Leader(e) => e.take_action(config).await,
+            StorageCommands::Node(e) => e.take_action(config).await,
+            StorageCommands::Peer(e) => e.take_action(config).await,
+            StorageCommands::Quarantine(e) => e.take_action(config).await,
+            StorageCommands::Site(e) => e.take_action(config).await,
         }
     }
 }
 
 #[derive(Subcommand)]
 enum StorageCommands {
-    Backup(BackupCommand),
-    ClearQuarantine(ClearQuarantineCommand),
-    ConfirmRotateDek(ConfirmRotateDekCommand),
-    ConfirmSites(ConfirmSitesCommand),
-    Demote(DemoteCommand),
-    FeedGrants(FeedGrantsCommand),
-    Init(InitCommand),
-    Join(JoinCommand),
-    ListPeers(ListPeersCommand),
-    Metrics(MetricsCommand),
-    Promote(PromoteCommand),
-    RemovePeer(RemovePeerCommand),
-    Restore(RestoreCommand),
-    RotateDek(RotateDekCommand),
-    Sites(SitesCommand),
-    Status(StatusCommand),
-    TransferLeader(TransferLeaderCommand),
-    ListDekLocalEmergencyCandidates(ListDekLocalEmergencyCandidatesCommand),
-    ReconcileDekLocalEmergency(ReconcileDekLocalEmergencyCommand),
+    /// Cluster lifecycle: init, backup and restore.
+    Cluster(ClusterCommand),
+    /// Data Encryption Key rotation.
+    Dek(DekCommand),
+    /// Change-feed grants of subscribers.
+    FeedGrant(FeedGrantCommand),
+    /// Raft leadership.
+    Leader(LeaderCommand),
+    /// Nodes: join, status and metrics.
+    Node(NodeCommand),
+    /// Cluster peers (voters and learners).
+    Peer(PeerCommand),
+    /// Quarantined keyspace partitions.
+    Quarantine(QuarantineCommand),
+    /// Sites the DEK is wrapped for.
+    Site(SiteCommand),
 }
 
 /// The `[distributed_storage]` section, when configured.
@@ -384,6 +348,23 @@ mod tests {
     use tonic::metadata::MetadataValue;
 
     use super::*;
+
+    #[test]
+    fn test_command_tree_is_valid() {
+        use clap::CommandFactory;
+        StorageCommand::command().debug_assert();
+        for args in [
+            ["storage", "peer", "list"].as_slice(),
+            &["storage", "site", "add", "a=/k.pem"],
+            &["storage", "dek", "local-emergency", "list"],
+            &["storage", "cluster", "init"],
+            &["storage", "node", "status"],
+            &["storage", "leader", "transfer"],
+            &["storage", "quarantine", "clear"],
+        ] {
+            assert!(StorageCommand::try_parse_from(args).is_ok(), "{args:?}");
+        }
+    }
 
     fn redirect(addr: &str, id: &str) -> Status {
         let mut status = Status::unavailable("not the leader; retry against the leader");

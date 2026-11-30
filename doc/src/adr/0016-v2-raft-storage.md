@@ -776,7 +776,7 @@ emergency rotation that follows the same flow as normal rotation but with
 additional containment steps:
 
 1. **Trigger:** Emergency rotation is initiated via
-   `keystone-manage storage rotate-dek --emergency`, which connects to the
+   `keystone-manage storage dek rotate --emergency`, which connects to the
    cluster over gRPC with mTLS enforcement (see §1). Access requires RBAC
    authorization (`storage-operator` role) and dual-control confirmation via
    `ConfirmRotateDek` from a second operator within 5 minutes. **Confirmation
@@ -1065,7 +1065,7 @@ Any code change violating the following is rejected at review:
    node-scoped: only the reporting node re-enters quarantine (and refuses local
    reads) for that partition on restart; other nodes persist the record for
    audit visibility only and continue serving reads. Recovery requires the
-   operator to run `keystone-manage storage clear-quarantine` on the affected
+   operator to run `keystone-manage storage quarantine clear` on the affected
    node, which requires `storage-operator` RBAC authorization, is committed via
    Raft (so the flag is cleared cluster-wide), and is audit-logged with caller
    identity and timestamp. A single GCM tag failure emits a `WARN` log and

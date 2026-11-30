@@ -84,12 +84,13 @@ pub async fn ensure_raft_initialized(
     }
 
     // `auto_bootstrap = false`: stay uninitialized and wait for an operator
-    // `storage restore` (disaster recovery) or `storage init`/`join`.
+    // `storage cluster restore` (disaster recovery) or `storage cluster
+    // init`/`node join`.
     if !ds.auto_bootstrap && !storage.is_initialized().await? {
         tracing::info!(
             node_id,
             "auto_bootstrap is disabled — Raft storage left uninitialized, \
-             waiting for `storage restore`, `storage init` or `storage join`"
+             waiting for `storage cluster restore`, `storage cluster init` or `storage node join`"
         );
         return Ok(());
     }

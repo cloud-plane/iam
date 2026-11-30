@@ -22,7 +22,7 @@ use openstack_keystone_api_types::v3::service::*;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_attribute_table};
+use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single};
 
 /// Create a new catalog service.
 ///
@@ -122,12 +122,7 @@ impl PerformAction for CreateCommand {
         let client = build_admin_client(config).await?;
         let created = self.create_with_client(&client, ADMIN_BASE_URL).await?;
 
-        print_attribute_table(vec![
-            ("id", created.id),
-            ("type", created.r#type.unwrap_or_default()),
-            ("name", created.name.unwrap_or_default()),
-            ("enabled", created.enabled.to_string()),
-        ]);
+        print_single(&created);
 
         Ok(())
     }

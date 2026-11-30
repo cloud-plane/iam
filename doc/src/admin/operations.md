@@ -116,7 +116,7 @@ matching encryption material is not sufficient for recovery.
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | SQL database | Database-native backup | Holds identity, assignments, credentials (encrypted blobs) and token revocation events. |
 | Fernet and credential key repositories | File copy | The database is unreadable without the credential keys. Keep them apart from the database backup. |
-| Distributed storage | `keystone-manage storage backup` on the leader ([procedure](storage/distributed.md#backup-and-restore)) | The snapshot is encrypted. It can be restored only under the same KEK. |
+| Distributed storage | `keystone-manage storage cluster backup` on the leader ([procedure](storage/distributed.md#backup-and-restore)) | The snapshot is encrypted. It can be restored only under the same KEK. |
 | KEK (PKCS#11, TPM or environment) | Escrow according to the provider | Without the KEK, every distributed-storage backup is lost, including the archived ones. |
 | Audit spool directory, including `hmac-key.bin` | File copy | Needed to verify the audit signatures after a restore. See [Audit trail](features/audit.md). |
 | OPA policies and the pinned bundle digest | Version control | The policy is the authorization logic. |

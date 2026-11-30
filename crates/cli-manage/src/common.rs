@@ -146,7 +146,7 @@ fn new_table() -> Table {
 
 /// Print a collection of resources as a table, one row per resource and one
 /// column per attribute.
-pub fn print_list_table(headers: Vec<&str>, rows: Vec<Vec<String>>) {
+fn print_list_table(headers: Vec<&str>, rows: Vec<Vec<String>>) {
     let mut table = new_table();
     table.set_header(headers);
     for row in rows {
@@ -155,12 +155,39 @@ pub fn print_list_table(headers: Vec<&str>, rows: Vec<Vec<String>>) {
     println!("{table}");
 }
 
-/// Print a single resource as a two-column `Attribute`/`Value` table, one
-/// row per attribute.
-pub fn print_attribute_table(rows: Vec<(&str, String)>) {
+/// A resource that can be rendered as a table row.
+///
+/// Implementing this once per resource keeps the column set and order
+/// identical between `list` (one row per resource) and `show`/`create`/
+/// `update` (one `Attribute`/`Value` row per column).
+pub trait TableRow {
+    /// Column headers.
+    fn headers() -> &'static [&'static str];
+
+    /// Cell values, in the same order as [`TableRow::headers`].
+    fn row(&self) -> Vec<String>;
+
+    /// Attribute/value pairs shown by [`print_single`].
+    ///
+    /// Defaults to the list columns. Override when the single-resource view
+    /// carries more than the list does (e.g. nested fields that would not
+    /// fit a table cell).
+    fn details(&self) -> Vec<(&'static str, String)> {
+        Self::headers().iter().copied().zip(self.row()).collect()
+    }
+}
+
+/// Print resources as a table using their [`TableRow`] implementation.
+pub fn print_list<T: TableRow>(items: &[T]) {
+    print_list_table(T::headers().to_vec(), items.iter().map(T::row).collect());
+}
+
+/// Print a single resource as an `Attribute`/`Value` table using its
+/// [`TableRow`] implementation.
+pub fn print_single<T: TableRow>(item: &T) {
     let mut table = new_table();
     table.set_header(vec!["Attribute", "Value"]);
-    for (attribute, value) in rows {
+    for (attribute, value) in item.details() {
         table.add_row(vec![attribute.to_string(), value]);
     }
     println!("{table}");

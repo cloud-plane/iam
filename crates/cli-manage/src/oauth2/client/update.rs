@@ -24,8 +24,8 @@ use openstack_keystone_api_types::v4::oauth2_client::{
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, OutputFormat, build_admin_client, print_json};
-use crate::oauth2::client::{Common, call, parse_claim, parse_grant_type, print_client};
+use crate::common::{ADMIN_BASE_URL, OutputFormat, build_admin_client, print_json, print_single};
+use crate::oauth2::client::{Common, call, parse_claim, parse_grant_type};
 
 /// Update mutable client settings.
 #[derive(Parser)]
@@ -115,7 +115,7 @@ impl PerformAction for UpdateCommand {
             OutputFormat::Json => print_json(&body),
             OutputFormat::Text => {
                 let res: OAuth2ClientResponse = serde_json::from_value(body)?;
-                print_client(&res.oauth2_client);
+                print_single(&res.oauth2_client);
                 Ok(())
             }
         }

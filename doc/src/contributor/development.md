@@ -80,7 +80,7 @@ the leader; the pod log reports `Syncing with the cluster` every 10 seconds
 until it is done, and `/ready` returns 503 meanwhile. Node 0 looks for an
 existing cluster among its `retry_join_nodes` before it bootstraps a new one,
 and a voter that asks to join again is demoted to learner by the leader. Once
-it caught up, promote it again with `keystone-manage storage promote <id>`; the
+it caught up, promote it again with `keystone-manage storage peer promote <id>`; the
 Skaffold post-deploy hook does this for the dev cluster.
 
 Changing the claim template of an existing StatefulSet is not possible. When

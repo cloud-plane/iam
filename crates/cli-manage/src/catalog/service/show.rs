@@ -22,7 +22,7 @@ use openstack_keystone_api_types::v3::service::*;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_attribute_table};
+use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single};
 
 /// Show a catalog service.
 #[derive(Parser)]
@@ -58,12 +58,7 @@ impl PerformAction for ShowCommand {
         let client = build_admin_client(config).await?;
         let service = self.show_with_client(&client, ADMIN_BASE_URL).await?;
 
-        print_attribute_table(vec![
-            ("id", service.id),
-            ("type", service.r#type.unwrap_or_default()),
-            ("name", service.name.unwrap_or_default()),
-            ("enabled", service.enabled.to_string()),
-        ]);
+        print_single(&service);
 
         Ok(())
     }

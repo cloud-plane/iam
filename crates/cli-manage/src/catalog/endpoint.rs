@@ -31,6 +31,23 @@ use crate::catalog::endpoint::delete::DeleteCommand;
 use crate::catalog::endpoint::list::ListCommand;
 use crate::catalog::endpoint::show::ShowCommand;
 use crate::catalog::endpoint::update::UpdateCommand;
+use crate::common::TableRow;
+
+impl TableRow for openstack_keystone_api_types::v3::endpoint::Endpoint {
+    fn headers() -> &'static [&'static str] {
+        &["ID", "Interface", "Service ID", "URL", "Enabled"]
+    }
+
+    fn row(&self) -> Vec<String> {
+        vec![
+            self.id.clone(),
+            self.interface.clone(),
+            self.service_id.clone(),
+            self.url.clone(),
+            self.enabled.to_string(),
+        ]
+    }
+}
 
 #[derive(Parser)]
 pub(super) struct EndpointCommand {

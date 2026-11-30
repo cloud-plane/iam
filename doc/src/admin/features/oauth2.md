@@ -42,7 +42,7 @@ header instead of a 500.
   provisioned any other way — most notably the `default` domain, which is seeded
   directly into the database at bootstrap and never fires that hook — has **no**
   signing key and `/jwks`/`/token`/discovery will fail for it until you
-  provision one (see `ensure-signing-key` below).
+  provision one (see `signing-key ensure` below).
 - Tokens are stateless JWTs (`id_token`, `access_token`) signed ES256 by default
   (`RS256` configurable). Refresh tokens are the one stateful piece — rotating,
   family-tracked, stored in Raft + FjallDB.
@@ -57,7 +57,7 @@ header instead of a 500.
 | `enabled`                               | unset   | Serve the provider. Unset: on when `[distributed_storage]` is configured. `true` without it is a startup error.                                 |
 | `enabled_domains`                       | unset   | Allowlist of domain ids served by the provider; other domains answer 404. Unset serves every domain.                                              |
 | `signing_algorithm`                     | `ES256` | `ES256` or `RS256`. Governs both outbound signing and inbound verification — must match across a deployment.                                     |
-| `signing_key_rotation_days`             | 90      | Automatic rotation cadence. Manual rotation via `keystone-manage oauth2 rotate-signing-key` is always available regardless of this value.        |
+| `signing_key_rotation_days`             | 90      | Automatic rotation cadence. Manual rotation via `keystone-manage oauth2 signing-key rotate` is always available regardless of this value.        |
 | `argon2_memory_kib`                     | 65536   | Argon2id memory cost for confidential-client secret hashing.                                                                                     |
 | `argon2_time_cost`                      | 3       | Argon2id iterations.                                                                                                                             |
 | `argon2_parallelism`                    | 4       | Argon2id lanes.                                                                                                                                  |
@@ -381,10 +381,10 @@ During an incident, revoke refresh token families from the command line (the
 access tokens already issued stay valid until they expire):
 
 ```
-keystone-manage oauth2 sessions list --domain <domain_id> --user <user_id>
-keystone-manage oauth2 revoke --domain <domain_id> --user <user_id>
-keystone-manage oauth2 revoke --domain <domain_id> --client <client_id>
-keystone-manage oauth2 revoke --domain <domain_id> --all --reason "incident 42"
+keystone-manage oauth2 session list --domain <domain_id> --user <user_id>
+keystone-manage oauth2 session revoke --domain <domain_id> --user <user_id>
+keystone-manage oauth2 session revoke --domain <domain_id> --client <client_id>
+keystone-manage oauth2 session revoke --domain <domain_id> --all --reason "incident 42"
 ```
 
 This calls `POST /v4/oauth2/{domain_id}/revocations`; a domain `manager` may
@@ -418,7 +418,7 @@ token reuse and warn about stale signing keys and janitors.
 ## Provisioning a domain's signing key
 
 ```
-keystone-manage oauth2 ensure-signing-key --domain <domain_id>
+keystone-manage oauth2 signing-key ensure --domain <domain_id>
 ```
 
 Idempotent — a no-op if the domain already has a key. Run this once for any
@@ -502,7 +502,7 @@ DELETE /v4/oauth2/{domain_id}/clients/{provider_id}
 ### Normal rotation
 
 ```
-keystone-manage oauth2 rotate-signing-key --domain <domain_id>
+keystone-manage oauth2 signing-key rotate --domain <domain_id>
 ```
 
 Generates a fresh keypair, commits it via Raft, promotes it to `Primary/Active`,
@@ -519,13 +519,13 @@ auto-aborts (recorded in the audit log either way).
 
 ```
 # Operator A, over admin UDS + SPIFFE mTLS:
-keystone-manage oauth2 rotate-signing-key --domain <domain_id> --emergency
+keystone-manage oauth2 signing-key rotate --domain <domain_id> --emergency
 ```
 
 This prints a `rotation_id` and `expires_at`. A second operator then runs:
 
 ```
-keystone-manage oauth2 confirm-rotate-signing-key \
+keystone-manage oauth2 signing-key confirm-rotate \
   --domain <domain_id> --rotation-id <rotation_id> \
   --revoke-jti <jti-1> --revoke-jti <jti-2> ...
 ```
@@ -571,7 +571,7 @@ leader must have been unknown for at least `leaderless_grace_period_seconds`
 **1. Stage** — during quorum loss, on a guardrail-enabled node:
 
 ```bash
-keystone-manage oauth2 rotate-signing-key \
+keystone-manage oauth2 signing-key rotate \
   --domain <domain_id> --local-quorum-bypass \
   --justification "suspected key compromise, quorum lost"
 ```
@@ -590,7 +590,7 @@ curl -X GET https://keystone:5000/v4/oauth2/<domain_id>/local-emergency-candidat
 ```
 
 CLI equivalent:
-`keystone-manage oauth2 list-local-emergency-candidates --domain <domain_id>`.
+`keystone-manage oauth2 signing-key local-emergency list --domain <domain_id>`.
 Check `conflicted` before choosing a `rotation_id` — `true` means gossip saw a
 different candidate elsewhere and you must decide deliberately which one wins.
 
@@ -599,7 +599,7 @@ the specific node holding the chosen candidate (reconciliation does not fan out
 cluster-wide):
 
 ```bash
-keystone-manage oauth2 reconcile-local-emergency-key \
+keystone-manage oauth2 signing-key local-emergency reconcile \
   --domain <domain_id> --rotation-id <rotation_id>
 ```
 
@@ -935,14 +935,14 @@ migration runbook.
 
 | Symptom                                                                       | Likely cause                                                                                                                     |
 | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `/jwks` or `/.well-known/openid-configuration` returns 404                    | Domain has no signing key — run `keystone-manage oauth2 ensure-signing-key --domain <id>`                                        |
+| `/jwks` or `/.well-known/openid-configuration` returns 404                    | Domain has no signing key — run `keystone-manage oauth2 signing-key ensure --domain <id>`                                        |
 | `503 server_error` on `/authorize`, `/device_authorization`, `/token` or discovery ("issuer mismatch" / issuer differs between environments) | `[DEFAULT] public_endpoint` is not set — set it to the external URL; the issuer is otherwise not pinned and the endpoints refuse to serve |
 | `429` on `/token`                                                             | Rate limit hit — see `token_rate_limit_*` config                                                                                 |
 | `429` on `/authorize`, `/device`, `/device/login`, or `/device_authorization` | Global per-IP limiter hit — see `[rate_limit_global_ip]`                                                                         |
-| `confirm-rotate-signing-key` fails with "rotation not found/expired"          | The 15-minute confirmation window elapsed and the rotation auto-aborted; re-run `rotate-signing-key --emergency`                 |
+| `signing-key confirm-rotate` fails with "rotation not found/expired"          | The 15-minute confirmation window elapsed and the rotation auto-aborted; re-run `signing-key rotate --emergency`                 |
 | Downstream service rejects all OP tokens after Keystone/network blip          | Expected fail-closed behavior — check JWKS/revocation endpoint reachability from the service                                     |
-| `rotate-signing-key --local-quorum-bypass` refused                            | `[local_emergency] enabled = false` on that node, or leader has not been unknown long enough (`leaderless_grace_period_seconds`) |
-| `reconcile-local-emergency-key` fails with dual-control error                 | Confirming operator matches the one who staged the candidate — use a different operator                                          |
+| `signing-key rotate --local-quorum-bypass` refused                            | `[local_emergency] enabled = false` on that node, or leader has not been unknown long enough (`leaderless_grace_period_seconds`) |
+| `signing-key local-emergency reconcile` fails with dual-control error                 | Confirming operator matches the one who staged the candidate — use a different operator                                          |
 | `400 use_dpop_nonce` on `/token`                                              | Expected on the first request; retry once with the `DPoP-Nonce` header value in a new proof                                      |
 | `401 invalid_dpop_proof` on `/token` or `/userinfo`                           | Proof has the wrong `htm`/`htu`, is stale or replayed, lacks `ath`, or `public_endpoint` differs from the URL the client signed |
 | Bound token rejected as `Bearer`                                              | Expected: send `Authorization: DPoP <token>` together with a proof                                                               |

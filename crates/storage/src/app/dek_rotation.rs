@@ -20,7 +20,7 @@
 //! node stops accepting writes at `2^31`, see
 //! [`NonceManager`](openstack_keystone_storage_crypto::NonceManager)). The
 //! rotation is the same `InstallDek` proposal `keystone-manage storage
-//! rotate-dek` makes.
+//! dek rotate` makes.
 
 use openstack_keystone_storage_crypto::generate_dek;
 

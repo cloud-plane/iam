@@ -20,7 +20,7 @@ use color_eyre::Report;
 use openstack_keystone_api_types::v4::mapping::MappingRuleSet;
 use openstack_keystone_config::LoadedConfig;
 
-use crate::common::print_attribute_table;
+use crate::common::TableRow;
 
 pub(crate) mod create;
 mod delete;
@@ -37,29 +37,42 @@ use crate::mapping::ruleset::rule::RuleCommand;
 use crate::mapping::ruleset::show::ShowCommand;
 use crate::mapping::ruleset::update::UpdateCommand;
 
-/// Print a single mapping ruleset as an attribute table.
-///
-/// The nested `source`, `domain_resolution_mode`, and `rules` fields don't
-/// fit a flat two-column table, so they're rendered as their JSON
-/// representation.
-pub(crate) fn print_ruleset(ruleset: MappingRuleSet) {
-    print_attribute_table(vec![
-        ("mapping_id", ruleset.mapping_id),
-        ("domain_id", ruleset.domain_id.unwrap_or_default()),
-        (
-            "source",
-            serde_json::to_string(&ruleset.source).unwrap_or_default(),
-        ),
-        (
-            "domain_resolution_mode",
-            serde_json::to_string(&ruleset.domain_resolution_mode).unwrap_or_default(),
-        ),
-        ("enabled", ruleset.enabled.to_string()),
-        (
-            "rules",
-            serde_json::to_string_pretty(&ruleset.rules).unwrap_or_default(),
-        ),
-    ]);
+impl TableRow for MappingRuleSet {
+    fn headers() -> &'static [&'static str] {
+        &["Mapping ID", "Domain ID", "Source", "Enabled", "Rules"]
+    }
+
+    fn row(&self) -> Vec<String> {
+        vec![
+            self.mapping_id.clone(),
+            self.domain_id.clone().unwrap_or_default(),
+            serde_json::to_string(&self.source).unwrap_or_default(),
+            self.enabled.to_string(),
+            self.rules.len().to_string(),
+        ]
+    }
+
+    /// The nested `source`, `domain_resolution_mode`, and `rules` fields
+    /// don't fit a flat table cell, so they're rendered as JSON.
+    fn details(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("Mapping ID", self.mapping_id.clone()),
+            ("Domain ID", self.domain_id.clone().unwrap_or_default()),
+            (
+                "Source",
+                serde_json::to_string(&self.source).unwrap_or_default(),
+            ),
+            (
+                "Domain Resolution Mode",
+                serde_json::to_string(&self.domain_resolution_mode).unwrap_or_default(),
+            ),
+            ("Enabled", self.enabled.to_string()),
+            (
+                "Rules",
+                serde_json::to_string_pretty(&self.rules).unwrap_or_default(),
+            ),
+        ]
+    }
 }
 
 #[derive(Parser)]

@@ -22,7 +22,7 @@ use openstack_keystone_api_types::v3::service::*;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_attribute_table};
+use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single};
 
 #[derive(Clone, Copy, ValueEnum)]
 enum BoolArg {
@@ -96,12 +96,7 @@ impl PerformAction for UpdateCommand {
         let client = build_admin_client(config).await?;
         let updated = self.update_with_client(&client, ADMIN_BASE_URL).await?;
 
-        print_attribute_table(vec![
-            ("id", updated.id),
-            ("type", updated.r#type.unwrap_or_default()),
-            ("name", updated.name.unwrap_or_default()),
-            ("enabled", updated.enabled.to_string()),
-        ]);
+        print_single(&updated);
 
         Ok(())
     }

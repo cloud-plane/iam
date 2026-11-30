@@ -45,31 +45,37 @@ primitives and the `KekProvider` trait), and the two production KEK providers,
 
 ## CLI Reference
 
-All cluster management operations use `keystone-manage storage <subcommand>`.
-Every subcommand except `init` and `join` takes `--cluster-addr <URI>`, the
-cluster member to contact; it defaults to `node_cluster_addr` from the config
-file when omitted. `init` always targets that local address, and `join` takes
-the member to contact as its positional argument.
+All cluster management operations use
+`keystone-manage storage <resource> <action>`. Every action except
+`cluster init` and `node join` takes `--cluster-addr <URI>`, the cluster member
+to contact; it defaults to `node_cluster_addr` from the config file when
+omitted. `cluster init` always targets that local address, and `node join`
+takes the member to contact as its positional argument.
 
-| Subcommand                                                                 | Target      | Description                                                |
-| -------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------- |
-| `init`                                                                     | local node  | Bootstrap a new single-node cluster                        |
-| `join <cluster-addr>`                                                      | leader      | Adopt the cluster DEK, then join as a learner              |
-| `promote [--cluster-addr] <node-id>`                                       | leader      | Promote a learner to voting member                         |
-| `demote [--cluster-addr] <node-id>`                                        | leader      | Demote a voter to non-voting learner                       |
-| `remove-peer [--cluster-addr] <node-id>`                                   | leader      | Remove a voter or a learner from the cluster membership    |
-| `transfer-leader [--cluster-addr] [<node-id>]`                             | leader      | Hand leadership over to another voter                      |
-| `list-peers [--cluster-addr]`                                              | any node    | Show cluster peers in a table                              |
-| `metrics [--cluster-addr]`                                                 | any node    | Show raw cluster metrics and leader status                 |
-| `status [--cluster-addr]`                                                  | any node    | Show DEK, rotation, quarantine and nonce state of the node |
-| `clear-quarantine [--cluster-addr] [--partition <name>]`                   | leader      | Clear a GCM-failure quarantine (default partition `data`)  |
-| `rotate-dek [--cluster-addr] [--emergency]`                                | leader      | Rotate the Data Encryption Key                             |
-| `rotate-dek [--cluster-addr] --local-quorum-bypass --justification <text>` | given node  | Stage a node-local emergency DEK candidate (no quorum)     |
-| `confirm-rotate-dek [--cluster-addr] --rotation-id <id>`                   | leader      | Confirm a pending emergency DEK rotation                   |
-| `list-dek-local-emergency-candidates [--cluster-addr]`                     | given node  | List node-local emergency DEK candidates                   |
-| `reconcile-dek-local-emergency [--cluster-addr] --rotation-id <id>`        | leader only | Install a node-local emergency DEK candidate through Raft  |
-| `backup [--cluster-addr] --output <file>`                                  | leader      | Create an encrypted Fjall snapshot                         |
-| `restore [--cluster-addr] --snapshot <file> [--elect]`                     | leader \*   | Restore an encrypted snapshot to the cluster               |
+| Command                                                                         | Target      | Description                                                |
+| ------------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------- |
+| `cluster init`                                                                  | local node  | Bootstrap a new single-node cluster                        |
+| `node join <cluster-addr>`                                                      | leader      | Adopt the cluster DEK, then join as a learner              |
+| `peer promote [--cluster-addr] <node-id>`                                       | leader      | Promote a learner to voting member                         |
+| `peer demote [--cluster-addr] <node-id>`                                        | leader      | Demote a voter to non-voting learner                       |
+| `peer remove [--cluster-addr] <node-id>`                                        | leader      | Remove a voter or a learner from the cluster membership    |
+| `leader transfer [--cluster-addr] [<node-id>]`                                  | leader      | Hand leadership over to another voter                      |
+| `peer list [--cluster-addr]`                                                    | any node    | Show cluster peers in a table                              |
+| `node metrics [--cluster-addr]`                                                 | any node    | Show raw cluster metrics and leader status                 |
+| `node status [--cluster-addr]`                                                  | any node    | Show DEK, rotation, quarantine and nonce state of the node |
+| `quarantine clear [--cluster-addr] [--partition <name>]`                        | leader      | Clear a GCM-failure quarantine (default partition `data`)  |
+| `dek rotate [--cluster-addr] [--emergency]`                                     | leader      | Rotate the Data Encryption Key                             |
+| `dek rotate [--cluster-addr] --local-quorum-bypass --justification <text>`      | given node  | Stage a node-local emergency DEK candidate (no quorum)     |
+| `dek confirm-rotate [--cluster-addr] --rotation-id <id>`                        | leader      | Confirm a pending emergency DEK rotation                   |
+| `dek local-emergency list [--cluster-addr]`                                     | given node  | List node-local emergency DEK candidates                   |
+| `dek local-emergency reconcile [--cluster-addr] --rotation-id <id>`             | leader only | Install a node-local emergency DEK candidate through Raft  |
+| `site list [--cluster-addr]`                                                    | leader      | List the registered sites                                  |
+| `site add [--cluster-addr] <name>=<key.pem>[@<version>]...`                     | leader      | Stage a site registration or key replacement               |
+| `site remove [--cluster-addr] --allow-removal <name>...`                        | leader      | Remove sites                                               |
+| `site confirm [--cluster-addr] --change-id <id> [--expect-digest <digest>]`     | leader      | Confirm a staged site change                               |
+| `feed-grant list\|set\|revoke`                                                   | leader      | Manage change-feed grants                                  |
+| `cluster backup [--cluster-addr] --output <file>`                               | leader      | Create an encrypted Fjall snapshot                         |
+| `cluster restore [--cluster-addr] --snapshot <file> [--elect]`                  | leader \*   | Restore an encrypted snapshot to the cluster               |
 
 **Leader targeting.** Membership changes, DEK rotations, quarantine clearing,
 backup and restore into a running cluster must be proposed by the Raft leader. A
@@ -78,15 +84,15 @@ follower answers these RPCs with `UNAVAILABLE` plus the leader's id and address
 marked _leader_ retry against that address, so `--cluster-addr` may name any
 member. The call is not proxied between nodes: the operator's own identity
 reaches the leader, which is where the request is authorized, rate limited and
-audited. `reconcile-dek-local-emergency` (_leader only_) does not follow the
+audited. `dek local-emergency reconcile` (_leader only_) does not follow the
 redirect; it prints the leader's address so the operator can first check that
 the leader holds the candidate. (\*) Disaster-recovery `restore` into an
 uninitialized node runs on the given node.
 
-`demote` and `remove-peer` of the current leader first hand leadership over to
-another voter (the same operation as `transfer-leader`), wait until it leads,
+`peer demote` and `peer remove` of the current leader first hand leadership over to
+another voter (the same operation as `leader transfer`), wait until it leads,
 and then apply the change on the new leader, so writes are not interrupted by an
-election. Run `transfer-leader` before a planned restart of the leader node for
+election. Run `leader transfer` before a planned restart of the leader node for
 the same reason. A voter that lags the leader rejects the transfer; the command
 then tries the next voter. The transfer is audited as `LEADERSHIP_TRANSFERRED`.
 Successors are tried in node-id order, not ranked by replication lag. The leader
@@ -97,7 +103,7 @@ error lists every candidate. If the transfer succeeds but the new leader cannot
 be reached afterwards, the command fails with a message saying so; the transfer
 is not rolled back, so retry the command.
 
-`transfer-leader` relies on a node-to-node `TransferLeader` RPC added in this
+`leader transfer` relies on a node-to-node `TransferLeader` RPC added in this
 release. During a rolling upgrade a voter that is not yet upgraded answers it
 with `UNIMPLEMENTED` and never takes over. The transfer needs an upgraded leader
 (it serves the admin RPC) and at least one upgraded remaining voter; each
@@ -547,9 +553,9 @@ SVID from the Workload API of the workload it runs in:
 - `join` presents the node's own SVID (`allowed_peer_svids[0]`, else
   `<spiffe_path_prefix>node`) and therefore needs the `Node` role. Run it on the
   joining node, whose `node_id` and `node_cluster_addr` it announces.
-- Every other subcommand presents the workload's **only** SVID. `list-peers` and
-  `metrics` accept `Node` or `Operator`; `init`, `promote`, `demote`,
-  `remove-peer` and all other operator RPCs need `Operator`. Run these from an
+- Every other subcommand presents the workload's **only** SVID. `peer list` and
+  `metrics` accept `Node` or `Operator`; `init`, `promote`, `peer demote`,
+  `peer remove` and all other operator RPCs need `Operator`. Run these from an
   operator workload registered as `<spiffe_path_prefix><operator_role>` (and
   nothing else), not from a storage node: a node holds the `Node` role only, and
   a workload holding several SVIDs presents an arbitrary one. The workload needs
@@ -696,14 +702,14 @@ GCM tag verification failures indicate tampered or corrupted ciphertext.
 Quarantine state is **Raft-committed** (stored in
 `_meta:quarantine:<partition>:<node_id>`) and therefore persists across restarts
 and is visible to all cluster members. A marker blocks reads only on the node
-that reported it; `clear-quarantine` clears the partition's markers of all
+that reported it; `quarantine clear` clears the partition's markers of all
 nodes. A restarted node reads this key at startup and re-enters quarantine if
 the marker is set.
 
 Clearing quarantine requires a `storage-operator` identity:
 
 ```sh
-keystone-manage storage clear-quarantine --partition <partition>
+keystone-manage storage quarantine clear --partition <partition>
 ```
 
 The clear operation is committed via Raft (so it takes effect cluster-wide) and
@@ -750,18 +756,18 @@ live background process with no downtime.
 **Normal rotation:**
 
 ```sh
-keystone-manage storage rotate-dek
+keystone-manage storage dek rotate
 ```
 
 **Emergency rotation** (suspected DEK compromise — requires dual-control):
 
 ```sh
 # Operator A initiates:
-keystone-manage storage rotate-dek --emergency
+keystone-manage storage dek rotate --emergency
 # returns rotation_id=<uuid>
 
 # Operator B confirms within 5 minutes:
-keystone-manage storage confirm-rotate-dek --rotation-id <uuid>
+keystone-manage storage dek confirm-rotate --rotation-id <uuid>
 ```
 
 If the 5-minute confirmation window expires without confirmation, the pending
@@ -1107,14 +1113,15 @@ The `sites` entries are only the initial list. After the first `SetSites` call
 the cluster-wide list is stored in the replicated state, travels with snapshots
 and backups, and wins over the configuration on every node.
 
-`keystone-manage storage sites` lists the sites, and
-`--add <name>=<public-key.pem>[@<version>]` and `--remove <name>` change the
-list (each is repeatable). `--remove` also needs `--allow-removal`. An add or
+`keystone-manage storage site list` lists the sites, and
+`site add <name>=<public-key.pem>[@<version>]` and `site remove <name>` change
+the list (each takes several arguments). `site remove` also needs
+`--allow-removal`. An add or
 key replacement is staged and prints a `change_id`; a second operator applies it
 with
-`keystone-manage storage confirm-sites --change-id <id> --expect-digest <digest>`.
+`keystone-manage storage site confirm --change-id <id> --expect-digest <digest>`.
 The initiator passes the `change_id` and the digest to the second operator over
-a separate channel. `confirm-sites` fetches the staged list from the leader
+a separate channel. `site confirm` fetches the staged list from the leader
 (`GetPendingSiteChange`), prints each site with the SHA-256 fingerprint of its
 key and marks added, replaced and removed sites. The leader applies the list
 only if the digest matches, so the second operator approves exactly what is
@@ -1122,7 +1129,7 @@ applied. Without `--expect-digest` the command asks the operator to type `yes`
 after comparing the fingerprints. The fingerprints, key versions and digest are
 in the `SITES_CHANGE_STAGED` and `SITES_SET` audit events.
 
-To add a site, first run `SetSites` (`storage sites --add`) with the full new
+To add a site, first run `SetSites` (`storage site add`) with the full new
 list (on the leader, as an operator; the answering node's own site must stay in
 it), then start and join the new site's node.
 
@@ -1217,11 +1224,11 @@ from an operator workload whose `distributed_storage` section carries node 1's
 values:
 
 ```sh
-keystone-manage storage init
+keystone-manage storage cluster init
 ```
 
 Node 1 becomes the leader of a 1-node cluster. Wait for it to report a leader
-(check `keystone-manage storage metrics --cluster-addr https://10.0.0.1:8310`).
+(check `keystone-manage storage node metrics --cluster-addr https://10.0.0.1:8310`).
 
 **Step 3 — Add learners.**
 
@@ -1230,10 +1237,10 @@ address of any existing cluster member to contact:
 
 ```sh
 # On node 2's host:
-keystone-manage storage join https://10.0.0.1:8310
+keystone-manage storage node join https://10.0.0.1:8310
 
 # On node 3's host:
-keystone-manage storage join https://10.0.0.1:8310
+keystone-manage storage node join https://10.0.0.1:8310
 ```
 
 `join` first asks the local node, which must already be running, to fetch the
@@ -1256,8 +1263,8 @@ command locates the leader through `--cluster-addr` (default: the workload's
 promote:
 
 ```sh
-keystone-manage storage promote 2
-keystone-manage storage promote 3
+keystone-manage storage peer promote 2
+keystone-manage storage peer promote 3
 ```
 
 ### Adding Nodes
@@ -1268,10 +1275,10 @@ To add a new node to a running cluster:
 # 1. Start the new node process (it will wait for a join instruction).
 
 # 2. On the new node's host, join to an existing cluster member:
-keystone-manage storage join https://10.0.0.1:8310
+keystone-manage storage node join https://10.0.0.1:8310
 
 # 3. Optionally promote to voting member (run from an operator workload):
-keystone-manage storage promote 4
+keystone-manage storage peer promote 4
 ```
 
 ### Kubernetes Reference Deployment
@@ -1347,8 +1354,8 @@ operator workload:
 
 ```sh
 kubectl -n keystone scale deploy/keystone-storage-operator --replicas=1
-kubectl -n keystone exec deploy/keystone-storage-operator -- keystone-manage storage promote 1
-kubectl -n keystone exec deploy/keystone-storage-operator -- keystone-manage storage promote 2
+kubectl -n keystone exec deploy/keystone-storage-operator -- keystone-manage storage peer promote 1
+kubectl -n keystone exec deploy/keystone-storage-operator -- keystone-manage storage peer promote 2
 kubectl -n keystone scale deploy/keystone-storage-operator --replicas=0
 ```
 
@@ -1356,8 +1363,8 @@ kubectl -n keystone scale deploy/keystone-storage-operator --replicas=0
 volume it initializes a new single-node cluster, splitting it off from the
 running one. If its volume is lost, start it with `auto_bootstrap = false` so it
 stays uninitialized, remove the stale member with
-`keystone-manage storage remove-peer 0` from the operator workload, run
-`keystone-manage storage join <address of a live member>` in `keystone-rs-0` and
+`keystone-manage storage peer remove 0` from the operator workload, run
+`keystone-manage storage node join <address of a live member>` in `keystone-rs-0` and
 promote it again (see [Adding Nodes](#adding-nodes)).
 
 The readiness probe uses `/ready`, which returns 503 while the storage is not
@@ -1437,7 +1444,7 @@ The node refuses connections from SVIDs with < 5 minutes remaining validity.
 Quick health check — shows current leader, voter set, and raw OpenRaft metrics:
 
 ```sh
-keystone-manage storage metrics --cluster-addr https://10.0.0.1:8310
+keystone-manage storage node metrics --cluster-addr https://10.0.0.1:8310
 ```
 
 Sample output (the raw metrics are one long line, shown as printed by the
@@ -1452,7 +1459,7 @@ Raw metrics:
 Metrics{id:1, Leader, term:1, vote:<T1-N1:Q>, last_log:5, local_committed:1.5, cluster_committed:1.5, last_applied:1.5, leader:1(quorum_acked_time:10:32:00.294800, 483.80772ms ago), membership:{log_id:1.5, {voters:[{1:Node { node_id: 1, rpc_addr: "10.0.0.1:8310" },2:Node { node_id: 2, rpc_addr: "10.0.0.2:8310" },3:Node { node_id: 3, rpc_addr: "10.0.0.3:8310" }}], learners:[]}}, committed_membership:{log_id:1.5, {voters:[{1:Node { node_id: 1, rpc_addr: "10.0.0.1:8310" },2:Node { node_id: 2, rpc_addr: "10.0.0.2:8310" },3:Node { node_id: 3, rpc_addr: "10.0.0.3:8310" }}], learners:[]}}, snapshot:None, purged:None, replication:{1:1.5,2:1.5,3:1.5}, heartbeat:{1:10:32:00.294800,2:10:32:00.294800,3:10:32:00.294800}}
 ```
 
-For a formatted peer table use `list-peers` instead.
+For a formatted peer table use `peer list` instead.
 
 ### Storage Status
 
@@ -1460,7 +1467,7 @@ The DEK, rotation, quarantine and nonce state the runbooks below refer to is
 reported per node by `status`:
 
 ```sh
-keystone-manage storage status --cluster-addr https://10.0.0.2:8310
+keystone-manage storage node status --cluster-addr https://10.0.0.2:8310
 ```
 
 Sample output:
@@ -1484,7 +1491,7 @@ Nonce counter         : 18432 / 2147483648 (0.00%)
 `Quarantined (local)` lists the partitions whose reads are blocked on this node;
 `Quarantine records` lists every marker the node holds, including those reported
 by other nodes. `Pending rotations` shows emergency rotations awaiting
-`confirm-rotate-dek` (authoritative on the leader). The nonce counter is the
+`dek confirm-rotate` (authoritative on the leader). The nonce counter is the
 persisted reservation point (at most 1024 ahead of use); the node stops
 accepting log writes when it reaches the threshold. Run the command against each
 node of interest: DEK state can briefly differ while a follower applies a
@@ -1497,7 +1504,7 @@ leader's log nonce counter for the current DEK reaches 90% of `2^31` (see
 [DEK Rotation](#dek-rotation)). Manual rotation:
 
 ```sh
-keystone-manage storage rotate-dek \
+keystone-manage storage dek rotate \
   --cluster-addr https://10.0.0.1:8310
 ```
 
@@ -1511,13 +1518,13 @@ Use when a DEK is suspected compromised.
 
 ```sh
 # Operator A — initiates rotation, receives rotation_id:
-keystone-manage storage rotate-dek \
+keystone-manage storage dek rotate \
   --cluster-addr https://10.0.0.1:8310 \
   --emergency
 # Output: rotation_id=550e8400-e29b-41d4-a716-446655440000
 
 # Operator B — confirms within 5 minutes:
-keystone-manage storage confirm-rotate-dek \
+keystone-manage storage dek confirm-rotate \
   --cluster-addr https://10.0.0.1:8310 \
   --rotation-id 550e8400-e29b-41d4-a716-446655440000
 ```
@@ -1536,7 +1543,7 @@ keys are rejected with a `QUARANTINED` violation.
 
 ```sh
 # Check the quarantine state of the affected node:
-keystone-manage storage status --cluster-addr https://10.0.0.1:8310
+keystone-manage storage node status --cluster-addr https://10.0.0.1:8310
 ```
 
 Root-cause the GCM failures (hardware fault, storage corruption, or unauthorized
@@ -1545,13 +1552,13 @@ modification) before clearing quarantine.
 **Clear:**
 
 ```sh
-keystone-manage storage clear-quarantine \
+keystone-manage storage quarantine clear \
   --cluster-addr https://10.0.0.1:8310 \
   --partition <partition-name>
 ```
 
 > **Note:** the partition is now the `--partition` option (default `data`).
-> Scripts that passed it positionally (`clear-quarantine <partition>`) must be
+> Scripts that passed it positionally (`quarantine clear <partition>`) must be
 > updated.
 
 This commits a Raft proposal (visible cluster-wide) and emits an audit entry.
@@ -1561,7 +1568,7 @@ This commits a Raft proposal (visible cluster-wide) and emits an audit entry.
 **Create a backup** (Fjall snapshot):
 
 ```sh
-keystone-manage storage backup \
+keystone-manage storage cluster backup \
   --cluster-addr https://10.0.0.1:8310 \
   --output /mnt/backups/keystone-$(date +%Y%m%d).snap
 ```
@@ -1577,7 +1584,7 @@ carries the DEK manifest: the current and retired DEKs, wrapped under the KEK.
 **Restore into a running cluster** (the usual case):
 
 ```sh
-keystone-manage storage restore \
+keystone-manage storage cluster restore \
   --cluster-addr https://10.0.0.1:8310 \
   --snapshot /mnt/backups/keystone-20260101.snap
 ```
@@ -1610,10 +1617,10 @@ discards its staged chunks.
 ```sh
 # 1. Start every node with `auto_bootstrap = false` so it stays uninitialized.
 # 2. Restore the same backup on each node; pass --elect on exactly one of them:
-keystone-manage storage restore \
+keystone-manage storage cluster restore \
   --cluster-addr https://10.0.0.1:8310 \
   --snapshot /mnt/backups/keystone-20260101.snap --elect
-keystone-manage storage restore \
+keystone-manage storage cluster restore \
   --cluster-addr https://10.0.0.2:8310 \
   --snapshot /mnt/backups/keystone-20260101.snap
 ```
@@ -1724,12 +1731,12 @@ RevokeFeedGrant  { svid, kind, domain? }   # removes exactly that grant
 ListFeedGrants   { svid? }
 ```
 
-`keystone-manage storage feed-grants` wraps them in three subcommands:
+`keystone-manage storage feed-grant` wraps them in three subcommands:
 
 ```text
-feed-grants list   [--svid <id>]
-feed-grants set    --svid <id> --kind <kind> (--domain <id> | --all-domains)
-feed-grants revoke --svid <id> --kind <kind> (--domain <id> | --all-domains)
+feed-grant list   [--svid <id>]
+feed-grant set    --svid <id> --kind <kind> (--domain <id> | --all-domains)
+feed-grant revoke --svid <id> --kind <kind> (--domain <id> | --all-domains)
 ```
 
 `list` prints a table, for one subscriber or, without `--svid`, for every one;
@@ -1841,7 +1848,7 @@ authority-b = authority-b.example.org:7443
 ```
 
 The source must grant this node the `revocation` kind (`keystone-manage storage
-feed-grants`). Until a foreign token is accepted, the events are mirrored and
+feed-grant`). Until a foreign token is accepted, the events are mirrored and
 the stream is tracked (`keystone_revocation_head_age_seconds`), but they revoke
 nothing.
 

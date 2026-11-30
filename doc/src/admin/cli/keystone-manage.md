@@ -15,15 +15,20 @@ keystone-manage --config /etc/keystone/keystone.conf <command>
 | `credential setup|migrate|rotate` | Manage credential-encryption keys and re-encryption. |
 | `db sync|up|down|status|fresh|refresh|reset` | Manage SQL schema and migrations. Destructive database commands require an explicit operational review. |
 | `oauth2 client create|list|show|update|delete|rotate-secret` | Manage OAuth2 clients through the admin socket (`--domain`, `--format text|json`). `create` prints the one-time secret of confidential clients. |
-| `oauth2 sessions list` | List the sessions (refresh token families) of a `--user` in a `--domain` (`GET /v4/oauth2/{domain_id}/sessions`). |
-| `oauth2 revoke` | Revoke the refresh token families of `--user`, `--client` or `--all` of a `--domain` (`POST /v4/oauth2/{domain_id}/revocations`). |
-| `oauth2 ensure-signing-key` | Provision a missing domain signing key. |
-| `oauth2 rotate-signing-key|confirm-rotate-signing-key` | Perform normal signing-key rotation. |
-| `oauth2 list-local-emergency-candidates|reconcile-local-emergency-key` | Inspect and reconcile quorum-loss candidates. |
-| `storage init|join|list-peers|promote|demote|remove-peer|transfer-leader` | Manage Raft membership and leadership. Everything but `init` and `join` takes `--cluster-addr`; `join` takes the address positionally; commands that change the cluster follow the redirect to the Raft leader. `demote` and `remove-peer` hand leadership over first when the target leads. |
-| `storage backup|restore|metrics|status|clear-quarantine` | Operate and recover distributed storage. `clear-quarantine` takes the partition positionally. |
-| `storage rotate-dek|confirm-rotate-dek` | Rotate distributed-encryption keys. |
-| `storage list-dek-local-emergency-candidates|reconcile-dek-local-emergency` | Inspect and reconcile local emergency DEK candidates. |
+| `oauth2 session list` | List the sessions (refresh token families) of a `--user` in a `--domain` (`GET /v4/oauth2/{domain_id}/sessions`). |
+| `oauth2 session revoke` | Revoke the refresh token families of `--user`, `--client` or `--all` of a `--domain` (`POST /v4/oauth2/{domain_id}/revocations`). |
+| `oauth2 signing-key ensure` | Provision a missing domain signing key. |
+| `oauth2 signing-key rotate|confirm-rotate` | Perform signing-key rotation (`--emergency` stages it for dual-control confirmation). |
+| `oauth2 signing-key local-emergency list|reconcile` | Inspect and reconcile quorum-loss candidates. |
+| `storage cluster init|backup|restore` | Bootstrap, back up and restore the cluster. |
+| `storage node join|status|metrics` | Join this host's node to a cluster and inspect nodes. `join` takes the address positionally. |
+| `storage peer list|promote|demote|remove` | Manage Raft membership. All take `--cluster-addr`; commands that change the cluster follow the redirect to the Raft leader. `demote` and `remove` hand leadership over first when the target leads. |
+| `storage leader transfer` | Hand Raft leadership over to another voter. |
+| `storage dek rotate|confirm-rotate` | Rotate distributed-encryption keys. |
+| `storage dek local-emergency list|reconcile` | Inspect and reconcile local emergency DEK candidates. |
+| `storage site list|add|remove|confirm` | Manage the sites the DEK is wrapped for. |
+| `storage feed-grant list|set|revoke` | Manage change-feed grants. |
+| `storage quarantine clear` | Clear a quarantined partition. |
 | `token setup|rotate` | Initialize or rotate the Fernet token repository. |
 
 Use `<command> --help` before execution. Follow the linked administrator runbook

@@ -68,7 +68,7 @@ pub struct RevokeProvider {
     /// voter of theirs. Every node of the authority starts one priority feed
     /// consumer per entry, which needs `driver = raft`. The source must grant
     /// this node the `revocation` kind (`keystone-manage storage
-    /// feed-grants`). An event is applied only to the tokens of the authority
+    /// feed-grant`). An event is applied only to the tokens of the authority
     /// it came from.
     ///
     /// Inert until the issuer registry of ADR 0049 lands: no token format
