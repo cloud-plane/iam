@@ -112,6 +112,16 @@ static POLL_DURATION: LazyLock<HistogramVec<0>> = LazyLock::new(|| {
     )
 });
 
+static POLL_QUEUED: LazyLock<HistogramVec<0>> = LazyLock::new(|| {
+    HistogramVec::new(
+        &metrics::meter(),
+        "keystone_watermark_poll_queued_seconds",
+        "Time of a counter read outside the statement: waiting for a pooled connection and for the task to resume.",
+        [],
+        &metrics::LATENCY_BUCKETS,
+    )
+});
+
 /// Count a sync that did not wait for the database.
 #[inline]
 pub(crate) fn sync_answered(outcome: SyncResult) {
@@ -126,10 +136,13 @@ pub(crate) fn sync_waited(outcome: SyncResult, waited: Duration) {
     }
 }
 
-/// Count a read of the counter table.
-pub(crate) fn counters_read(ok: bool, took: Duration) {
+/// Count a read of the counter table. `executed` is the time the statement
+/// itself took; the rest of `took` is the wait for a pooled connection and
+/// for the task to run again.
+pub(crate) fn counters_read(ok: bool, took: Duration, executed: Duration) {
     if ok { &POLLS_OK } else { &POLLS_FAILED }.inc();
     POLL_DURATION.record(took.as_secs_f64(), []);
+    POLL_QUEUED.record(took.saturating_sub(executed).as_secs_f64(), []);
 }
 
 /// The registry the gauges read. Replaced by every [`register`], so a rebuilt

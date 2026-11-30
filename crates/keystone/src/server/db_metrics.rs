@@ -15,8 +15,8 @@
 //! # Database metrics
 //!
 //! - `keystone_db_query_duration_seconds{outcome}`: every statement, from the
-//!   pool checkout to the last row, so the time includes the wait for a
-//!   pooled connection. The count is the statement rate. Statements of the
+//!   start of its execution (after the pool checkout, so without the wait for
+//!   a pooled connection) to the last row. The count is the statement rate. Statements of the
 //!   background tasks are included.
 //! - `keystone_db_queries_per_request`: statements per HTTP request. It is
 //!   the direct measure of what the caches save (a token validation without
@@ -24,8 +24,8 @@
 //! - `keystone_db_request_seconds`: statement time per HTTP request.
 //! - `keystone_db_pool_connections{state}` and
 //!   `keystone_db_pool_max_connections`: `in_use == max` for a sustained time
-//!   together with a rising query duration means the pool is the bottleneck,
-//!   not the database.
+//!   together with a rising `keystone_watermark_poll_queued_seconds` means the
+//!   pool is the bottleneck, not the database.
 //!
 //! The pool is read when the metrics are scraped, from the connection that is
 //! active at that time, so a reconnect needs no re-registration. The
@@ -48,7 +48,7 @@ static QUERY_DURATION: LazyLock<HistogramVec<1>> = LazyLock::new(|| {
     HistogramVec::new(
         &metrics::meter(),
         "keystone_db_query_duration_seconds",
-        "Time of a database statement, including the wait for a pooled connection.",
+        "Time of a database statement, without the wait for a pooled connection.",
         ["outcome"],
         &metrics::LATENCY_BUCKETS,
     )

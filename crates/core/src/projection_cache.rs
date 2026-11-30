@@ -271,9 +271,23 @@ const TOUCH_GRANULARITY_MS: u64 = 100;
 /// Entries looked at to pick the one to evict.
 const EVICTION_SAMPLE: usize = 8;
 
+/// How far into the map a sample may start. Skipping to a position of a hash
+/// map walks every entry before it, and the eviction does that while it holds
+/// the write lock of the shard: the start is bounded so the walk costs the
+/// same in a shard of ten entries and a shard of a million.
+///
+/// The order of a hash map follows the hash of the keys (randomly seeded), so
+/// the first entries are no particular ones, and the entries change as the
+/// map is written. The entries beyond the window are never sampled while the
+/// window holds enough of them to evict, the time to live bounds their age.
+const EVICTION_WINDOW: usize = 64;
+
 /// Number of invalidation shards. A write to one key also drops the entries
-/// loaded concurrently for keys of the same shard, which is harmless.
-const SHARDS: usize = 64;
+/// of the other keys of its shard (their generation is stale), so each of
+/// them is loaded once more. With `n` keys that is about `n / SHARDS` loads
+/// per write: a shard count far below the key count turns every per-user
+/// write into a burst of reloads. A shard costs 8 bytes.
+const SHARDS: usize = 4096;
 
 struct Entry<V> {
     /// Counters of the tables before the load, `None` without a poller.
@@ -316,10 +330,16 @@ impl<V> Inner<V> {
 
     /// The least recently used of a few entries, a cheap approximation of the
     /// least recently used entry of the whole shard. The sample starts at a
-    /// random position, so no entry is exempt or always on the chopping block
-    /// because of where it sits in the map.
+    /// random position of the first [`EVICTION_WINDOW`] entries, so no entry
+    /// of the window is exempt or always on the chopping block because of
+    /// where it sits in the map, and the cost does not grow with the shard.
     fn victim(&self) -> Option<String> {
-        let start = match self.map.len().saturating_sub(EVICTION_SAMPLE) {
+        let start = match self
+            .map
+            .len()
+            .saturating_sub(EVICTION_SAMPLE)
+            .min(EVICTION_WINDOW)
+        {
             0 => 0,
             span => rand::random_range(0..=span),
         };
@@ -1523,6 +1543,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invalidating_a_key_leaves_the_loaded_keys_valid() {
+        const KEYS: usize = 2000;
+        let cache = cache(KEYS * 2);
+        let wm = watermarks(1000, 1);
+        let relaxed = Freshness::MaxStaleness(10 * SEC);
+        let keys: Vec<String> = (0..KEYS).map(|i| format!("user-{i}")).collect();
+        for key in &keys {
+            let _ = cache
+                .get_or_load_with::<(), _, _>(&wm, false, key, relaxed, || async { Ok(1u32) })
+                .await;
+        }
+        cache.invalidate_key(&keys[0]);
+        let mut reloaded = 0;
+        for key in &keys[1..] {
+            let value = cache
+                .get_or_load_with::<(), _, _>(&wm, false, key, relaxed, || async { Ok(2u32) })
+                .await;
+            reloaded += usize::from(value == Ok(2));
+        }
+        // Only the keys that share the shard of the first (4096 shards, so
+        // about one of the 2000) may reload.
+        assert!(reloaded <= 2, "{reloaded} keys reloaded after one write");
+    }
+
+    #[tokio::test]
     async fn full_cache_evicts_one_entry() {
         let cache = cache(2);
         let wm = watermarks(1000, 1);
@@ -1534,6 +1579,27 @@ mod tests {
                 .await;
         }
         assert_eq!(cache.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_large_full_cache_keeps_its_size() {
+        // The sample starts within a window of the shard, however large it is.
+        let cache = cache(EVICTION_WINDOW * 8);
+        let wm = watermarks(1000, 1);
+        for i in 0..EVICTION_WINDOW * 24 {
+            let key = format!("key-{i}");
+            let _ = cache
+                .get_or_load_with::<(), _, _>(&wm, false, &key, Freshness::Any, || async {
+                    Ok(1u32)
+                })
+                .await;
+        }
+        // The budget counts the bytes of the keys too, so a bit fewer fit.
+        let len = cache.len();
+        assert!(
+            len > EVICTION_WINDOW * 6 && len <= EVICTION_WINDOW * 8,
+            "{len} entries"
+        );
     }
 
     #[tokio::test]
