@@ -165,6 +165,12 @@ pub const COUNTER_SHARDS: usize = 8;
 /// readers queued behind the poller (the caches fall back to the database).
 const POLL_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Bounds of the pause after a failed counter read made for a request. A
+/// failing read (a missing table, a stalled database) is not repeated by the
+/// requests more often than this.
+const SYNC_BACK_OFF_MIN_MS: u64 = 1_000;
+const SYNC_BACK_OFF_MAX_MS: u64 = 5_000;
+
 /// Poll interval used while the poller is disabled to notice a
 /// configuration change.
 const DISABLED_RECHECK: Duration = Duration::from_secs(5);
@@ -855,7 +861,7 @@ impl TableWatermarks {
             }
             // The counters cannot be read (e.g. the `table_version` table is
             // not installed): do not send the failing query with every
-            // request, the poller retries once per interval.
+            // request, the next one probes after the back-off.
             if failed_at != 0 && now_ms() + 1 < failed_at.saturating_add(self.back_off_ms()) {
                 return false;
             }
@@ -886,9 +892,14 @@ impl TableWatermarks {
     }
 
     /// How long after a failed counter read the next request does not try
-    /// again: the poll interval, at least a second.
+    /// again. Only one read is ever in flight, so a short pause is enough to
+    /// keep a missing `table_version` table from being queried by every
+    /// request, and it keeps a single timeout from sending every request to
+    /// the database for long: the first caller after the pause probes again.
     fn back_off_ms(&self) -> u64 {
-        self.interval_ms.load(Ordering::Acquire).max(1000)
+        self.interval_ms
+            .load(Ordering::Acquire)
+            .clamp(SYNC_BACK_OFF_MIN_MS, SYNC_BACK_OFF_MAX_MS)
     }
 
     /// The current epoch. Read it *before* fetching the connection the
@@ -951,7 +962,7 @@ impl TableWatermarks {
 /// Start the poller of the global registry.
 ///
 /// The interval is re-read from `[database] table_watermark_interval_ms` on
-/// every round, so the poller can be enabled, retuned or disabled with a
+/// every round, so the poller can be enabled, adjusted or disabled with a
 /// configuration reload.
 pub fn spawn(state: ServiceState) {
     tokio::spawn(async move {
@@ -1431,9 +1442,22 @@ mod tests {
         let wm = registry(60_000);
         assert!(!wm.sync(&conn).await);
         // The table appears, but the failed read is not repeated by every
-        // request: the poller retries once per interval.
+        // request: the next probe waits for the back-off.
         install(&conn, &[]).await.unwrap();
         assert!(!wm.sync(&conn).await);
         assert!(wm.stamp(&["assignment"]).is_none());
+    }
+
+    #[tokio::test]
+    async fn test_sync_recovers_shortly_after_a_failed_read() {
+        let conn = Database::connect("sqlite::memory:").await.unwrap();
+        // The back-off follows the poll interval, down to its minimum.
+        let wm = registry(SYNC_BACK_OFF_MIN_MS);
+        assert!(!wm.sync(&conn).await);
+        install(&conn, &[]).await.unwrap();
+        // A failure does not keep the requests off the counters for the
+        // poll interval.
+        tokio::time::sleep(Duration::from_millis(SYNC_BACK_OFF_MIN_MS + 50)).await;
+        assert!(wm.sync(&conn).await);
     }
 }
