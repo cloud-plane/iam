@@ -4965,6 +4965,7 @@ dependencies = [
  "openstack-keystone-assignment-driver-sql",
  "openstack-keystone-auth-plugin-identity-driver-raft",
  "openstack-keystone-auth-plugin-runtime",
+ "openstack-keystone-catalog-driver-raft",
  "openstack-keystone-catalog-driver-sql",
  "openstack-keystone-config",
  "openstack-keystone-core",
@@ -5187,6 +5188,23 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "openstack-keystone-catalog-driver-raft"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "inventory",
+ "openstack-keystone-core",
+ "openstack-keystone-core-types",
+ "openstack-keystone-distributed-storage",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
