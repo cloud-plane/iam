@@ -104,6 +104,10 @@ pub async fn spawn_all(startup: &Startup, phase_start: Instant) {
     // projection caches against changes made by other processes.
     table_watermark::spawn(state.clone());
 
+    // Database pool and async runtime metrics, and the runtime probes.
+    crate::server::db_metrics::register(state);
+    crate::server::runtime_metrics::register(&tokio::runtime::Handle::current(), token);
+
     // Config-reload reactors.
     spawn(reset_dummy_hash_on_reload(token.clone(), state.clone()));
     spawn(resize_hashing_pool_on_reload(token.clone(), state.clone()));

@@ -63,6 +63,7 @@ pub async fn scope<F: Future>(fut: F) -> (F::Output, Arc<DbTiming>) {
 /// Attribute every statement on `conn` to the request that issued it.
 pub fn install(conn: &mut DatabaseConnection) {
     conn.set_metric_callback(|info| {
+        crate::server::db_metrics::record_query(info.elapsed, info.failed);
         let _ = CURRENT.try_with(|timing| {
             timing.queries.fetch_add(1, Ordering::Relaxed);
             timing.micros.fetch_add(

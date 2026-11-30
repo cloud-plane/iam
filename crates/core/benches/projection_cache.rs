@@ -87,6 +87,7 @@ fn limits(max_bytes: usize) -> CacheLimits {
         max_bytes,
         ttl: Duration::from_secs(3600),
         any_ttl_without_poller: Duration::from_secs(3600),
+        kind: None,
     }
 }
 

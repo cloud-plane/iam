@@ -66,6 +66,7 @@ use openstack_keystone_core_types::freshness::Freshness;
 
 use crate::error::{DatabaseError, DbContextExt};
 use crate::keystone::ServiceState;
+use crate::table_watermark_metrics::{self, SyncResult, counters_read, sync_answered, sync_waited};
 
 /// Name of the table holding the counters.
 pub const VERSION_TABLE: &str = "table_version";
@@ -740,6 +741,11 @@ impl TableWatermarks {
         self.versions.store(Arc::new(HashMap::new()));
     }
 
+    /// The published counters by table, for the metrics.
+    pub(crate) fn versions(&self) -> Arc<HashMap<String, i64>> {
+        self.versions.load_full()
+    }
+
     /// The configured poll interval; zero when the poller is disabled.
     pub fn interval(&self) -> Duration {
         Duration::from_millis(self.interval_ms.load(Ordering::Acquire))
@@ -831,11 +837,16 @@ impl TableWatermarks {
             && scope.synced_for.load(Ordering::Acquire) == point + 1
             && self.is_healthy()
         {
+            sync_answered(SyncResult::Scope);
             return true;
         }
         if self.snapshot_ms.load(Ordering::Acquire) > arrival + 1 && self.is_healthy() {
+            sync_answered(SyncResult::Fresh);
             return true;
         }
+        let began = Instant::now();
+        // The caller waited for the read of another one.
+        let mut waited = false;
         loop {
             // Register for the wake-up before looking at the state, so a read
             // finishing in between is not missed.
@@ -843,6 +854,14 @@ impl TableWatermarks {
             tokio::pin!(notified);
             notified.as_mut().enable();
             if self.snapshot_ms.load(Ordering::Acquire) > arrival + 1 && self.is_healthy() {
+                sync_waited(
+                    if waited {
+                        SyncResult::Joined
+                    } else {
+                        SyncResult::Fresh
+                    },
+                    began.elapsed(),
+                );
                 return true;
             }
             // The leader of this request's scope marks it synced even when its
@@ -852,22 +871,33 @@ impl TableWatermarks {
                 && scope.synced_for.load(Ordering::Acquire) == point + 1
                 && self.is_healthy()
             {
+                sync_waited(
+                    if waited {
+                        SyncResult::Joined
+                    } else {
+                        SyncResult::Scope
+                    },
+                    began.elapsed(),
+                );
                 return true;
             }
             let failed_at = self.sync_failed_at.load(Ordering::Acquire);
             if failed_at > arrival + 1 {
                 // A read that started after this caller arrived failed.
+                sync_waited(SyncResult::Skipped, began.elapsed());
                 return false;
             }
             // The counters cannot be read (e.g. the `table_version` table is
             // not installed): do not send the failing query with every
             // request, the next one probes after the back-off.
             if failed_at != 0 && now_ms() + 1 < failed_at.saturating_add(self.back_off_ms()) {
+                sync_waited(SyncResult::Skipped, began.elapsed());
                 return false;
             }
             let Ok(guard) = self.sync_lock.try_lock() else {
                 // Another caller reads the counters; share its result.
                 notified.await;
+                waited = true;
                 continue;
             };
             let _leader = SyncLeader {
@@ -887,6 +917,14 @@ impl TableWatermarks {
             if synced && let Some((scope, point)) = &scope {
                 scope.synced_for.fetch_max(point + 1, Ordering::AcqRel);
             }
+            sync_waited(
+                if synced {
+                    SyncResult::Performed
+                } else {
+                    SyncResult::Failed
+                },
+                began.elapsed(),
+            );
             return synced;
         }
     }
@@ -923,9 +961,11 @@ impl TableWatermarks {
             backend,
             format!("SELECT table_name, version FROM {VERSION_TABLE}"),
         ));
-        let rows = tokio::time::timeout(POLL_TIMEOUT, query)
-            .await
-            .map_err(|_| DbErr::Custom("reading the table counters timed out".to_string()))??;
+        let started = Instant::now();
+        let rows = tokio::time::timeout(POLL_TIMEOUT, query).await;
+        counters_read(matches!(rows, Ok(Ok(_))), started.elapsed());
+        let rows =
+            rows.map_err(|_| DbErr::Custom("reading the table counters timed out".to_string()))??;
         // The counter of a table is the sum of its rows.
         let mut versions: HashMap<String, i64> = HashMap::with_capacity(rows.len());
         for row in rows {
@@ -967,6 +1007,7 @@ impl TableWatermarks {
 pub fn spawn(state: ServiceState) {
     tokio::spawn(async move {
         let watermarks = state.db.watermarks();
+        table_watermark_metrics::register(&watermarks);
         loop {
             let interval = Duration::from_millis(
                 state
