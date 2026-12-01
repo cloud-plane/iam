@@ -78,7 +78,11 @@ pub struct Version {
     /// Supported media types.
     #[cfg_attr(feature = "builder", builder(default))]
     #[cfg_attr(feature = "validate", validate(nested))]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "media-types",
+        alias = "media_types",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub media_types: Option<Vec<MediaType>>,
 }
 

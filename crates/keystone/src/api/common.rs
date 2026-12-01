@@ -16,6 +16,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 
 use axum::{extract::FromRequestParts, http::Uri, http::request::Parts};
+use chrono::{DateTime, Duration, Utc};
 use url::{Url, form_urlencoded};
 
 use openstack_keystone_api_types::{Link, PaginationQuery, ResourceLinks};
@@ -46,6 +47,13 @@ impl<S: Send + Sync> FromRequestParts<S> for PeerAddr {
     }
 }
 
+/// Last update time of the API version documents (`2020-04-07T00:00:00Z`).
+///
+/// Tempest requires the `updated` field in every version document.
+pub(crate) fn version_updated() -> DateTime<Utc> {
+    DateTime::UNIX_EPOCH + Duration::seconds(1_586_217_600)
+}
+
 /// Resolve the public-facing base URL for constructing absolute links
 /// in API responses.
 ///
@@ -68,7 +76,7 @@ pub async fn public_base_url(state: &ServiceState, headers: &axum::http::HeaderM
         .default
         .public_endpoint
         .clone()
-        .map(|x| x.to_string())
+        .map(|x| x.as_str().trim_end_matches('/').to_string())
         .or_else(|| {
             headers.get(axum::http::header::HOST).and_then(|host| {
                 host.to_str().ok().map(|h| {
