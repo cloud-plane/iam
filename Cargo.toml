@@ -38,6 +38,7 @@ members = [
   "crates/password-hashing",
   "crates/policy-regorus",
   "crates/policy-store-driver-sql",
+  "crates/reservation-raft",
   "crates/resource-driver-sql",
   "crates/role-driver-raft",
   "crates/role-driver-sql",
@@ -184,6 +185,7 @@ openstack-keystone-idmapping-driver-sql = { version = "0.1", path = "crates/idma
 openstack-keystone-policy-store-driver-sql = { version = "0.1", path = "crates/policy-store-driver-sql/" }
 openstack-keystone-policy-regorus = { version = "0.1", path = "crates/policy-regorus/" }
 openstack-keystone-resource-driver-sql = { version = "0.1", path = "crates/resource-driver-sql/" }
+openstack-keystone-reservation-raft = { version = "0.1", path = "crates/reservation-raft/" }
 openstack-keystone-revoke-driver-raft = { version = "0.1", path = "crates/revoke-driver-raft/" }
 openstack-keystone-revoke-driver-sql = { version = "0.1", path = "crates/revoke-driver-sql/" }
 openstack-keystone-role-driver-raft = { version = "0.1", path = "crates/role-driver-raft/" }
@@ -256,6 +258,8 @@ tracing-opentelemetry = { version = "0.34", default-features = false }
 tracing-journald = { version = "0.3" }
 tracing-subscriber = { version = "0.3" }
 tracing-test = { version = "0.2" }
+unicode-normalization = { version = "0.1" }
+unicode-properties = { version = "0.1" }
 url = { version = "2.5" }
 url-macro = { version = "0.2" }
 utoipa = { version = "6.0" }

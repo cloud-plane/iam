@@ -404,8 +404,13 @@ raise the M2 limit later; until measured, ~100 ms is the rule.
     own pending claims at start and on a timer: it confirms those whose record
     exists and releases the rest, so a crash between claim and publication does
     not hold a name forever. Only the holder releases its reservations, on
-    domain or role deletion. A rename is one compare-and-set that claims the new
-    name and releases the old in the same entry.
+    domain or role deletion. A rename claims the new name as `pending` and keeps
+    the old one held; confirming the new name releases the old in the same
+    entry, and releasing an unconfirmed new name leaves the old one, so a
+    rename that is not published never frees the name still in use. Names are
+    compared after Unicode NFKC normalization and lowercasing, and an authority
+    base URL in its canonical form (lowercase scheme and host in punycode, no
+    default port, trailing dot or trailing slash).
   - The group holds no identity data (no users, groups or credentials), so it
     does not cross a residency boundary any more than the registry already does.
     It has its own FjallDB instance and its own DEK, wrapped to every member's
