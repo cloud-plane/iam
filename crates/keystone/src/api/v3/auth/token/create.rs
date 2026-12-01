@@ -173,7 +173,8 @@ async fn create_inner(
 
     let exec = ExecutionContext::internal(state);
     let catalog_fut = async {
-        if query.nocatalog.is_some_and(|x| x) {
+        // An unscoped token carries no catalog (parity with python keystone).
+        if query.nocatalog.is_some_and(|x| x) || matches!(authz_info, ScopeInfo::Unscoped) {
             return Ok::<_, KeystoneApiError>(None);
         }
         Ok(Some(crate::catalog::response_catalog(state, &exec).await?))
