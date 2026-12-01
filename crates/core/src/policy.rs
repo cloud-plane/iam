@@ -880,7 +880,11 @@ mod tests {
             ] {
                 assert!(service_delegation_denial(name, &c).is_some(), "{name}");
             }
-            for name in ["identity/user/show", "identity/auth/project/list"] {
+            for name in [
+                "identity/user/show",
+                "identity/auth/project/list",
+                "identity/auth/domain/list",
+            ] {
                 assert!(service_delegation_denial(name, &c).is_none(), "{name}");
             }
         }

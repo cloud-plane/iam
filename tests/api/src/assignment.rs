@@ -104,6 +104,61 @@ pub mod grant {
         Ok(())
     }
 
+    #[derive(Builder, Clone, Debug)]
+    #[builder(setter(strip_option, into))]
+    struct DomainUserRoleGrant<'a> {
+        domain_id: Cow<'a, str>,
+        user_id: Cow<'a, str>,
+        role_id: Cow<'a, str>,
+    }
+
+    impl RestEndpoint for DomainUserRoleGrant<'_> {
+        fn method(&self) -> http::Method {
+            http::Method::PUT
+        }
+
+        fn endpoint(&self) -> Cow<'static, str> {
+            format!(
+                "domains/{}/users/{}/roles/{}",
+                self.domain_id, self.user_id, self.role_id
+            )
+            .into()
+        }
+
+        fn service_type(&self) -> ServiceType {
+            ServiceType::Identity
+        }
+
+        fn api_version(&self) -> Option<ApiVersion> {
+            Some(ApiVersion::new(3, 0))
+        }
+    }
+
+    /// Grant `role_id` to `user_id` on `domain_id`. The grant is cleaned up
+    /// implicitly when the domain or user is deleted.
+    pub async fn add_domain_grant<D, U, R>(
+        client: &Arc<AsyncOpenStack>,
+        domain_id: D,
+        user_id: U,
+        role_id: R,
+    ) -> Result<()>
+    where
+        D: AsRef<str>,
+        U: AsRef<str>,
+        R: AsRef<str>,
+    {
+        openstack_sdk::api::ignore(
+            DomainUserRoleGrantBuilder::default()
+                .domain_id(domain_id.as_ref())
+                .user_id(user_id.as_ref())
+                .role_id(role_id.as_ref())
+                .build()?,
+        )
+        .query_async(client.as_ref())
+        .await?;
+        Ok(())
+    }
+
     /// Grant `role_id` to `user_id` on the system scope. The grant is cleaned
     /// up implicitly when the user is deleted.
     pub async fn add_system_grant<U, R>(

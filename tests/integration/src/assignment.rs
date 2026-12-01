@@ -18,6 +18,7 @@ use openstack_keystone::keystone::Service;
 use openstack_keystone_core::auth::ExecutionContext;
 use openstack_keystone_core_types::assignment::*;
 
+mod auth_domains;
 mod grant;
 
 pub async fn grant_role_to_user_on_project<U: Into<String>, P: Into<String>, R: Into<String>>(
