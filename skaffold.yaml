@@ -120,13 +120,13 @@ deploy:
             # ``config` node_id and node_cluster_addr are used in the
             # add_learner request sent to the leader (ADR 0016-v2 §4.1).
             # Fail-fast (no || true) so a broken cluster is caught early.
-            command: ["sh", "-c", 'REPLICAS=$(kubectl get sts keystone-rs -o jsonpath="{.spec.replicas}"); for i in $(seq 1 $(($REPLICAS - 1))); do kubectl exec keystone-rs-$i -- keystone-manage storage join https://keystone-rs-0.keystone-rs-internal.default.svc.cluster.local:8300; sleep 2; done']
+            command: ["sh", "-c", 'REPLICAS=$(kubectl get sts keystone-rs -o jsonpath="{.spec.replicas}"); for i in $(seq 1 $(($REPLICAS - 1))); do kubectl exec keystone-rs-$i -- keystone-manage storage node join https://keystone-rs-0.keystone-rs-internal.default.svc.cluster.local:8300; sleep 2; done']
         - host:
             # Wait for replication to start so promote doesn't race the
             # initial add_learner log entry (learner must have a non-None
             # replication state before it can be promoted).
             # Wait for all joined nodes to appear in the cluster membership
-            # by polling list-peers from the leader (node 0). Counts table
+            # by polling `peer list` from the leader (node 0). Counts table
             # data rows (those starting with "│" and containing a node
             # hostname). This avoids a blind sleep and works reliably for
             # any replica count.
@@ -138,7 +138,7 @@ deploy:
                 max_attempts=60
                 attempt=0
                 until [ "$attempt" -ge "$max_attempts" ]; do
-                  OUTPUT=$(kubectl exec deploy/keystone-storage-operator -- keystone-manage storage list-peers 2>&1)
+                  OUTPUT=$(kubectl exec deploy/keystone-storage-operator -- keystone-manage storage peer list 2>&1)
                   FOUND=0
                   for i in $(seq 0 $((REPLICAS - 1))); do
                     if echo "$OUTPUT" | grep -q "keystone-rs-$i.keystone-rs-internal"; then
@@ -161,10 +161,10 @@ deploy:
             # Promote newly-joined learners to voters (ADR 0016-v2 §4.1
             # "Step 4: promote"). Run from node 0 (the leader) so the
             # change_membership RPC is sent to the right node.
-            command: ["sh", "-c", 'REPLICAS=$(kubectl get sts keystone-rs -o jsonpath="{.spec.replicas}"); for i in $(seq 1 $(($REPLICAS - 1))); do kubectl exec deploy/keystone-storage-operator -- keystone-manage storage promote $i; done']
+            command: ["sh", "-c", 'REPLICAS=$(kubectl get sts keystone-rs -o jsonpath="{.spec.replicas}"); for i in $(seq 1 $(($REPLICAS - 1))); do kubectl exec deploy/keystone-storage-operator -- keystone-manage storage peer promote $i; done']
         - host:
             # Verify all replicas are voters before proceeding. Polls
-            # list-peers from node 0 and counts rows where the Voter
+            # `peer list` from node 0 and counts rows where the Voter
             # column (last before closing │) contains "yes".
             command:
               - sh
@@ -174,7 +174,7 @@ deploy:
                 max_attempts=30
                 attempt=0
                 until [ "$attempt" -ge "$max_attempts" ]; do
-                  OUTPUT=$(kubectl exec deploy/keystone-storage-operator -- keystone-manage storage list-peers 2>&1)
+                  OUTPUT=$(kubectl exec deploy/keystone-storage-operator -- keystone-manage storage peer list 2>&1)
                   VOTERS=$(echo "$OUTPUT" | grep -cP '\x{2506}\s+yes\s+\x{2502}' || true)
                   if [ "$VOTERS" -ge "$REPLICAS" ]; then
                     echo "All $REPLICAS replicas confirmed as voters"
@@ -194,7 +194,7 @@ deploy:
             # straight to the DB and never fires the Rust API's
             # `Oauth2KeyHook`, so `default` would otherwise never get an
             # OAuth2 signing key. Run the idempotent
-            # `keystone-manage oauth2 ensure-signing-key` via `kubectl exec`
+            # `keystone-manage oauth2 signing-key ensure` via `kubectl exec`
             # into the already-running keystone-rs-0 pod (same pod/SPIFFE
             # identity as `[interface_admin] admin_svid`, so it
             # auto-authenticates as SystemAdmin -- see
@@ -208,7 +208,7 @@ deploy:
               - |
                 attempt=0
                 max_attempts=60
-                until kubectl exec keystone-rs-0 -c keystone -- keystone-manage oauth2 ensure-signing-key --domain default; do
+                until kubectl exec keystone-rs-0 -c keystone -- keystone-manage oauth2 signing-key ensure --domain default; do
                   attempt=$((attempt + 1))
                   if [ "$attempt" -ge "$max_attempts" ]; then
                     echo "ensure-signing-key failed after $attempt attempts, giving up"

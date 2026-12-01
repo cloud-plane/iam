@@ -22,8 +22,8 @@ spec:
 ---
 # Operator workloads authenticate with the `storage-operator` role. Pods must
 # carry the label below; the identity is never issued to the keystone-rs
-# StatefulSet. The skaffold/CI admin steps (promote, list-peers) run from the
-# keystone-storage-operator Deployment (keystone-storage-operator.yaml).
+# StatefulSet. The skaffold/CI admin steps (peer promote, peer list) run from
+# the keystone-storage-operator Deployment (keystone-storage-operator.yaml).
 apiVersion: spire.spiffe.io/v1alpha1
 kind: ClusterSPIFFEID
 metadata:

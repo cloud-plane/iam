@@ -1,5 +1,6 @@
-# Workload for `keystone-manage storage` operator commands (init, promote,
-# demote, remove-peer, backup, restore, rotate-dek, clear-quarantine, ...).
+# Workload for `keystone-manage storage` operator commands (cluster init,
+# peer promote, peer demote, peer remove, cluster backup, cluster restore, dek rotate,
+# quarantine clear, ...).
 #
 # Its only SVID is spiffe://<td>/keystone/storage/storage-operator (see
 # spire/), which the keystone-rs pods never hold. It runs no storage node and
@@ -8,7 +9,7 @@
 #
 #   kubectl -n keystone scale deploy/keystone-storage-operator --replicas=1
 #   kubectl -n keystone exec deploy/keystone-storage-operator -- \
-#       keystone-manage storage list-peers
+#       keystone-manage storage peer list
 #   kubectl -n keystone scale deploy/keystone-storage-operator --replicas=0
 apiVersion: v1
 kind: ConfigMap

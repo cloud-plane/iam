@@ -197,7 +197,7 @@ publishing pool**:
 
 Rotation is triggered either by time (configurable via
 `[oauth2] signing_key_rotation_days`, default 90 days) or manually via
-`keystone-manage oauth2 rotate-signing-key --domain <domain_id>`. Since each
+`keystone-manage oauth2 signing-key rotate --domain <domain_id>`. Since each
 domain owns an independent keypair (§5), rotation always targets a single
 `domain_id` - there is no cluster-wide rotation operation.
 
@@ -237,7 +237,7 @@ grace window above in favor of immediate containment - mirroring ADR 0016 §6.2'
 DEK emergency rotation:
 
 1. **Trigger:**
-   `keystone-manage oauth2 rotate-signing-key --domain <domain_id> --emergency`,
+   `keystone-manage oauth2 signing-key rotate --domain <domain_id> --emergency`,
    requiring `SystemAdmin` and dual-control confirmation
    (`ConfirmRotateSigningKey` from a second operator within 15 minutes). The
    confirmation window is 15 min (not 5) to accommodate after-hours incident

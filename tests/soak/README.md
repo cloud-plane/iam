@@ -170,7 +170,7 @@ while the load and the canaries keep running.
   converge with all voters again.
 - **scale**: scale the StatefulSet from 3 to `SOAK_MEMBERSHIP_SCALE_TO` (5).
   The new nodes must join as learners, catch up and be removable with
-  `remove-peer`. Then the StatefulSet is scaled back and the volumes of the
+  `peer remove`. Then the StatefulSet is scaled back and the volumes of the
   extra pods are deleted (a node that keeps its state never joins again), and
   exactly the original voters must be left. The scale-back also runs after a
   failed scale-up.
@@ -195,7 +195,7 @@ controller in test clusters only. RBAC: `keystone-soak-membership` in
 delete volumes). Volumes are `<SOAK_CLAIM_PREFIX>-<pod>`, default
 `raft-storage`.
 
-`remove-peer` removes learners as well as voters. A node that joined as a
+`peer remove` removes learners as well as voters. A node that joined as a
 learner and was then scaled away would otherwise stay in the membership as a
 dead learner; the scale scenario reports that as `membership_remove` and
 `membership_leftover`.

@@ -668,7 +668,7 @@ async fn test_follower_quarantine_forwarded_to_leader_inner() -> Result<()> {
 const QUARANTINE_RESTART_PORT_BASE: u16 = 1650;
 
 /// A quarantine marker survives a restart: the partition stays blocked after
-/// the node comes back, and `clear-quarantine` over the admin API unblocks it
+/// the node comes back, and `quarantine clear` over the admin API unblocks it
 /// (GitHub #1307).
 #[serial_test::serial]
 #[test]

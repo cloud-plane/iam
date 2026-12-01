@@ -381,7 +381,7 @@ async fn wipe(ctx: &Ctx<'_>, writes: &mut Writes) -> Option<()> {
     }
 
     let id_arg = id.to_string();
-    match op.run(&["promote", &id_arg], COMMAND).await {
+    match op.run(&["peer", "promote", &id_arg], COMMAND).await {
         Ok(out) if out.success => info!(pod = victim, "membership: promoted"),
         Ok(out) => {
             ctx.fail(
@@ -453,13 +453,14 @@ async fn scale_up(ctx: &Ctx<'_>, writes: &mut Writes) -> Option<()> {
 
     for id in (cfg.expected_pods..target).rev() {
         let arg = id.to_string();
-        match op.run(&["remove-peer", &arg], COMMAND).await {
-            // An older `remove-peer` answers "not a voter; nothing to do" for a learner.
+        match op.run(&["peer", "remove", &arg], COMMAND).await {
+            // An older `peer remove` answers "not a voter; nothing to do" for a
+            // learner.
             Ok(out) if out.success && out.log.contains("not a voter") => {
                 ctx.fail(
                     "membership_remove",
                     format!(
-                        "remove-peer cannot remove learner {id}: {}",
+                        "peer remove cannot remove learner {id}: {}",
                         out.log.trim().lines().next().unwrap_or_default()
                     ),
                 );

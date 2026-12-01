@@ -33,8 +33,9 @@ subjects:
   - kind: ServiceAccount
     name: keystone-soak
 ---
-# The membership task runs `keystone-manage storage promote|remove-peer|
-# list-peers` as the storage operator by creating Jobs from the pod template
+# The membership task runs `keystone-manage storage peer
+# promote|remove|list` as the storage operator by creating Jobs from the pod
+# template
 # of the keystone-storage-operator Deployment (the pod label grants the
 # operator SPIFFE identity), and deletes the volumes of wiped and surplus
 # nodes. This is the power of the operator role: only bind it in test

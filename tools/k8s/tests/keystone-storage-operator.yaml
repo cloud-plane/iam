@@ -1,8 +1,8 @@
 # Storage operator workload for the skaffold/CI test cluster.
 #
-# `keystone-manage storage promote|list-peers|...` need the `storage-operator`
-# role, which the keystone-rs StatefulSet pods deliberately never hold (see
-# keystone-raft-spiffe-id.yaml). This pod carries the label selected by the
+# `keystone-manage storage peer promote|list|...` need the
+# `storage-operator` role, which the keystone-rs StatefulSet pods deliberately
+# never hold (see keystone-raft-spiffe-id.yaml). This pod carries the label selected by the
 # `keystone-raft-operator` ClusterSPIFFEID, so its only SVID is
 # spiffe://<td>/keystone/storage/storage-operator and `keystone-manage` run in
 # it authenticates as Operator. It runs no storage node: the settings below

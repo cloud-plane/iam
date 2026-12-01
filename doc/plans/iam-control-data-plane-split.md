@@ -191,7 +191,7 @@ Against the code:
   and leaves the decision to that ADR.
 - **Cold boot needs the leader.** Snapshot install is leader-driven
   (`crates/storage/src/network.rs`). A replacement replica with the write path
-  down can only be seeded from a backup (`keystone-manage storage restore`).
+  down can only be seeded from a backup (`keystone-manage storage cluster restore`).
 - **Every learner holds every secret.** Applying an encrypted log entry
   requires the DEK, so a learner decrypts everything in the log, including
   OAuth2 private signing keys (`oauth2-key-driver-raft` stores
@@ -482,7 +482,7 @@ unblock things:
 3. **Seeding without the leader.** Either learner-to-learner snapshot transfer
    over SVID mTLS (the `full_snapshot` path in `network.rs` generalized to any
    peer that holds a newer snapshot), or a documented procedure using
-   `keystone-manage storage backup` and `restore` followed by catch-up. The
+   `keystone-manage storage cluster backup` and `restore` followed by catch-up. The
    second exists today and is enough for Phase 1; the first is what makes a
    replacement replica routine rather than a runbook.
 4. **A learner SPIFFE role.** As in §5.6; a one-line addition to the role

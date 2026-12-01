@@ -13,7 +13,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bulk revocation of OAuth2 refresh token families (ADR 0026 §9): every
 //! family of one user, of one client, or of a whole domain. Used by
-//! operators during incidents (`keystone-manage oauth2 revoke`).
+//! operators during incidents (`keystone-manage oauth2 session revoke`).
 
 use axum::{
     Json,

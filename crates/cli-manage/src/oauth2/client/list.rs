@@ -22,9 +22,7 @@ use openstack_keystone_api_types::v4::oauth2_client::OAuth2ClientList;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{
-    ADMIN_BASE_URL, OutputFormat, build_admin_client, print_json, print_list_table,
-};
+use crate::common::{ADMIN_BASE_URL, OutputFormat, build_admin_client, print_json, print_list};
 use crate::oauth2::client::{Common, call};
 
 /// List the clients of a domain.
@@ -81,12 +79,7 @@ impl PerformAction for ListCommand {
             OutputFormat::Json => print_json(&body),
             OutputFormat::Text => {
                 let list: OAuth2ClientList = serde_json::from_value(body)?;
-                let rows = list
-                    .oauth2_clients
-                    .into_iter()
-                    .map(|c| vec![c.provider_id, c.client_id, c.name, c.enabled.to_string()])
-                    .collect();
-                print_list_table(vec!["Provider ID", "Client ID", "Name", "Enabled"], rows);
+                print_list(&list.oauth2_clients);
                 Ok(())
             }
         }

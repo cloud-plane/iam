@@ -22,7 +22,7 @@ use openstack_keystone_api_types::v3::service::*;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_list_table};
+use crate::common::{ADMIN_BASE_URL, build_admin_client, print_list};
 
 /// List catalog services.
 #[derive(Parser)]
@@ -74,20 +74,7 @@ impl PerformAction for ListCommand {
         let client = build_admin_client(config).await?;
         let services = self.list_with_client(&client, ADMIN_BASE_URL).await?;
 
-        print_list_table(
-            vec!["ID", "Type", "Name", "Enabled"],
-            services
-                .into_iter()
-                .map(|service| {
-                    vec![
-                        service.id,
-                        service.r#type.unwrap_or_default(),
-                        service.name.unwrap_or_default(),
-                        service.enabled.to_string(),
-                    ]
-                })
-                .collect(),
-        );
+        print_list(&services);
 
         Ok(())
     }

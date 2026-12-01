@@ -24,8 +24,7 @@ use openstack_keystone_api_types::v4::mapping::{MappingRule, MappingRuleSet, Rul
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, read_json_file};
-use crate::mapping::ruleset::print_ruleset;
+use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single, read_json_file};
 use crate::mapping::ruleset::rule::mutate_with_client;
 
 /// Update an existing rule within a mapping ruleset.
@@ -75,7 +74,7 @@ impl PerformAction for UpdateCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
         let client = build_admin_client(config).await?;
         let ruleset = self.update_with_client(&client, ADMIN_BASE_URL).await?;
-        print_ruleset(ruleset);
+        print_single(&ruleset);
         Ok(())
     }
 }

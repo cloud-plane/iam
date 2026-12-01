@@ -12,7 +12,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //! Operator listing of the OAuth2 sessions (refresh token families) of a
-//! user, for incident triage (`keystone-manage oauth2 sessions list`).
+//! user, for incident triage (`keystone-manage oauth2 session list`).
 
 use axum::{
     Json,

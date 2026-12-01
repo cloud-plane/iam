@@ -28,23 +28,13 @@ use reqwest::Response;
 use openstack_keystone_config::LoadedConfig;
 
 mod client;
-mod confirm_rotate_signing_key;
-mod ensure_signing_key;
-mod list_local_emergency_candidates;
-mod reconcile_local_emergency_key;
-mod revoke;
-mod rotate_signing_key;
-mod sessions;
+mod session;
+mod signing_key;
 
 use crate::PerformAction;
 use crate::oauth2::client::ClientCommand;
-use crate::oauth2::confirm_rotate_signing_key::ConfirmRotateSigningKeyCommand;
-use crate::oauth2::ensure_signing_key::EnsureSigningKeyCommand;
-use crate::oauth2::list_local_emergency_candidates::ListLocalEmergencyCandidatesCommand;
-use crate::oauth2::reconcile_local_emergency_key::ReconcileLocalEmergencyKeyCommand;
-use crate::oauth2::revoke::RevokeCommand;
-use crate::oauth2::rotate_signing_key::RotateSigningKeyCommand;
-use crate::oauth2::sessions::SessionsCommand;
+use crate::oauth2::session::SessionCommand;
+use crate::oauth2::signing_key::SigningKeyCommand;
 
 /// OAuth2/OIDC provider administration (ADR 0026).
 #[derive(Parser)]
@@ -58,28 +48,20 @@ impl PerformAction for Oauth2Command {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
         match self.command {
             Oauth2Commands::Client(e) => e.take_action(config).await,
-            Oauth2Commands::Revoke(e) => e.take_action(config).await,
-            Oauth2Commands::Sessions(e) => e.take_action(config).await,
-            Oauth2Commands::RotateSigningKey(e) => e.take_action(config).await,
-            Oauth2Commands::ConfirmRotateSigningKey(e) => e.take_action(config).await,
-            Oauth2Commands::EnsureSigningKey(e) => e.take_action(config).await,
-            Oauth2Commands::ListLocalEmergencyCandidates(e) => e.take_action(config).await,
-            Oauth2Commands::ReconcileLocalEmergencyKey(e) => e.take_action(config).await,
+            Oauth2Commands::Session(e) => e.take_action(config).await,
+            Oauth2Commands::SigningKey(e) => e.take_action(config).await,
         }
     }
 }
 
-#[allow(clippy::enum_variant_names)]
 #[derive(Subcommand)]
 enum Oauth2Commands {
+    /// Clients (relying parties and machine identities).
     Client(ClientCommand),
-    Revoke(RevokeCommand),
-    Sessions(SessionsCommand),
-    RotateSigningKey(RotateSigningKeyCommand),
-    ConfirmRotateSigningKey(ConfirmRotateSigningKeyCommand),
-    EnsureSigningKey(EnsureSigningKeyCommand),
-    ListLocalEmergencyCandidates(ListLocalEmergencyCandidatesCommand),
-    ReconcileLocalEmergencyKey(ReconcileLocalEmergencyKeyCommand),
+    /// Sessions (refresh token families).
+    Session(SessionCommand),
+    /// Domain signing keys.
+    SigningKey(SigningKeyCommand),
 }
 
 /// Characters escaped inside one URL path segment.
@@ -135,35 +117,75 @@ mod tests {
     use super::*;
     use crate::common::build_admin_client;
 
-    #[derive(Parser)]
-    struct Wrapper {
-        #[command(subcommand)]
-        command: Oauth2Commands,
-    }
-
     #[test]
-    fn test_parses_rotate_signing_key_subcommand() {
-        let wrapper = Wrapper::parse_from(["oauth2", "rotate-signing-key", "--domain", "domain-1"]);
-        assert!(matches!(
-            wrapper.command,
-            Oauth2Commands::RotateSigningKey(_)
-        ));
-    }
-
-    #[test]
-    fn test_parses_confirm_rotate_signing_key_subcommand() {
-        let wrapper = Wrapper::parse_from([
+    fn test_parses_signing_key_rotate_subcommand() {
+        let cmd = Oauth2Command::try_parse_from([
             "oauth2",
-            "confirm-rotate-signing-key",
+            "signing-key",
+            "rotate",
             "--domain",
             "domain-1",
-            "--rotation-id",
-            "rot-1",
-        ]);
-        assert!(matches!(
-            wrapper.command,
-            Oauth2Commands::ConfirmRotateSigningKey(_)
-        ));
+        ])
+        .unwrap();
+        assert!(matches!(cmd.command, Oauth2Commands::SigningKey(_)));
+    }
+
+    #[test]
+    fn test_parses_signing_key_confirm_rotate_subcommand() {
+        assert!(
+            Oauth2Command::try_parse_from([
+                "oauth2",
+                "signing-key",
+                "confirm-rotate",
+                "--domain",
+                "domain-1",
+                "--rotation-id",
+                "rot-1",
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn test_parses_signing_key_local_emergency_subcommands() {
+        for args in [
+            vec![
+                "oauth2",
+                "signing-key",
+                "local-emergency",
+                "list",
+                "--domain",
+                "d",
+            ],
+            vec![
+                "oauth2",
+                "signing-key",
+                "local-emergency",
+                "reconcile",
+                "--domain",
+                "d",
+                "--rotation-id",
+                "r",
+            ],
+        ] {
+            assert!(Oauth2Command::try_parse_from(args).is_ok());
+        }
+    }
+
+    #[test]
+    fn test_parses_session_subcommands() {
+        assert!(
+            Oauth2Command::try_parse_from([
+                "oauth2", "session", "list", "--domain", "d", "--user", "u"
+            ])
+            .is_ok()
+        );
+        assert!(
+            Oauth2Command::try_parse_from([
+                "oauth2", "session", "revoke", "--domain", "d", "--all"
+            ])
+            .is_ok()
+        );
     }
 
     #[test]

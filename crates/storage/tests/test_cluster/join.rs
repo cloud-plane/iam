@@ -557,7 +557,7 @@ fn test_join_after_automatic_compaction_serves_all_keyspaces() {
     });
 }
 
-/// The same scenario through the `keystone-manage storage join` path
+/// The same scenario through the `keystone-manage storage node join` path
 /// (GitHub #1445): the CLI asks the not-yet-joined node to adopt the
 /// cluster DEK over the admin RPC and then registers it as a learner; the
 /// node never replicates under its own bootstrap DEK, so the snapshot it

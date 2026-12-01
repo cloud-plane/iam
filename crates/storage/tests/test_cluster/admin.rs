@@ -332,8 +332,8 @@ const TRANSFER_LEADER_PORT_BASE: u16 = 1500;
 /// Leadership transfer (issue #1444): the admin RPC hands leadership to a
 /// chosen voter without waiting for an election timeout, writes keep working
 /// through the new leader, and bad targets are refused. Demoting the old
-/// leader afterwards (what `keystone-manage storage demote` does once it has
-/// handed leadership over) leaves the cluster with a leader throughout.
+/// leader afterwards (what `keystone-manage storage peer demote` does once it
+/// has handed leadership over) leaves the cluster with a leader throughout.
 #[serial_test::serial]
 #[test]
 fn test_transfer_leader_before_demoting_the_leader() {

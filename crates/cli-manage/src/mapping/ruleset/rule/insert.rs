@@ -26,8 +26,7 @@ use openstack_keystone_config::LoadedConfig;
 use reqwest::Client;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, read_json_file};
-use crate::mapping::ruleset::print_ruleset;
+use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single, read_json_file};
 use crate::mapping::ruleset::rule::mutate_with_client;
 
 /// Insert a new rule into a mapping ruleset.
@@ -95,7 +94,7 @@ impl PerformAction for InsertCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
         let client = build_admin_client(config).await?;
         let ruleset = self.insert_with_client(&client, ADMIN_BASE_URL).await?;
-        print_ruleset(ruleset);
+        print_single(&ruleset);
         Ok(())
     }
 }

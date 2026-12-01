@@ -309,7 +309,8 @@ impl ClusterAdminService for ClusterAdminServiceImpl {
         // means the node lost its storage. It would vote with an empty log
         // and could help elect a leader that lacks entries it acknowledged,
         // so demote it to learner first. It replicates from scratch and an
-        // operator promotes it again (`storage promote`) once it caught up.
+        // operator promotes it again (`storage peer promote`) once it caught
+        // up.
         if node.node_id != self.node_id
             && metrics
                 .membership_config
@@ -327,7 +328,7 @@ impl ClusterAdminService for ClusterAdminServiceImpl {
                 node_id = node.node_id,
                 remaining_voters = remaining.len(),
                 "voter is re-joining, which means it lost its storage: demoting it to \
-                 learner until it caught up; promote it again with `storage promote`"
+                 learner until it caught up; promote it again with `storage peer promote`"
             );
             let result = self
                 .raft_node
@@ -369,7 +370,7 @@ impl ClusterAdminService for ClusterAdminServiceImpl {
     }
 
     /// Adopts the cluster's DEKs from the leader on this (not yet joined)
-    /// node; the first step of a manual `keystone-manage storage join`.
+    /// node; the first step of a manual `keystone-manage storage node join`.
     #[tracing::instrument(level = "trace", skip(self))]
     async fn adopt_cluster_dek(
         &self,
@@ -893,7 +894,7 @@ impl ClusterAdminService for ClusterAdminServiceImpl {
     /// Hands leadership over to another voter and returns once it leads.
     ///
     /// Leader only (non-leaders answer with a leader redirect). Used by
-    /// `demote`/`remove-peer` before they take the leader out of the voter
+    /// `peer demote`/`peer remove` before they take the leader out of the voter
     /// set, and for planned restarts of the leader.
     #[tracing::instrument(level = "trace", skip(self))]
     async fn transfer_leader(

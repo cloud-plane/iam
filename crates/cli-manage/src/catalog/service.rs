@@ -31,6 +31,22 @@ use crate::catalog::service::delete::DeleteCommand;
 use crate::catalog::service::list::ListCommand;
 use crate::catalog::service::show::ShowCommand;
 use crate::catalog::service::update::UpdateCommand;
+use crate::common::TableRow;
+
+impl TableRow for openstack_keystone_api_types::v3::service::Service {
+    fn headers() -> &'static [&'static str] {
+        &["ID", "Type", "Name", "Enabled"]
+    }
+
+    fn row(&self) -> Vec<String> {
+        vec![
+            self.id.clone(),
+            self.r#type.clone().unwrap_or_default(),
+            self.name.clone().unwrap_or_default(),
+            self.enabled.to_string(),
+        ]
+    }
+}
 
 #[derive(Parser)]
 pub(super) struct ServiceCommand {

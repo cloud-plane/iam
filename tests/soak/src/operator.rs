@@ -36,7 +36,7 @@ use crate::chaos::Kube;
 
 const POLL: Duration = Duration::from_secs(2);
 
-/// One row of `keystone-manage storage list-peers`.
+/// One row of `keystone-manage storage peer list`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peer {
     pub node_id: u64,
@@ -44,7 +44,7 @@ pub struct Peer {
     pub voter: bool,
 }
 
-/// Parse the table printed by `list-peers`; rows are
+/// Parse the table printed by `peer list`; rows are
 /// `│ address ┆ node id ┆ leader ┆ voter │`.
 pub fn parse_peers(output: &str) -> Vec<Peer> {
     output
@@ -195,9 +195,9 @@ impl Operator<'_> {
 
     /// The members of the cluster.
     pub async fn peers(&self, timeout: Duration) -> Result<Vec<Peer>> {
-        let out = self.run(&["list-peers"], timeout).await?;
+        let out = self.run(&["peer", "list"], timeout).await?;
         if !out.success {
-            bail!("`storage list-peers` failed: {}", out.log.trim());
+            bail!("`storage peer list` failed: {}", out.log.trim());
         }
         Ok(parse_peers(&out.log))
     }

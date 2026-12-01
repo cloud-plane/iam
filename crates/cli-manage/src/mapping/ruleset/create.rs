@@ -26,8 +26,7 @@ use openstack_keystone_api_types::v4::mapping::{
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, read_json_file};
-use crate::mapping::ruleset::print_ruleset;
+use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single, read_json_file};
 
 /// Create a new mapping ruleset.
 ///
@@ -83,7 +82,7 @@ impl PerformAction for CreateCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
         let client = build_admin_client(config).await?;
         let created = self.create_with_client(&client, ADMIN_BASE_URL).await?;
-        print_ruleset(created);
+        print_single(&created);
         Ok(())
     }
 }

@@ -21,7 +21,7 @@ gap:
   > cluster is compromised and dual-control is impossible.
 
 - [ADR 0016-v2](0016-v2-raft-storage.md) §6.2 (DEK emergency rotation), whose
-  `rotate-dek --emergency` path is also a Raft-gated, dual-control gRPC call
+  `dek rotate --emergency` path is also a Raft-gated, dual-control gRPC call
   with no local fallback, and which ADR 0026 §3's design was explicitly modeled
   on.
 
@@ -123,12 +123,12 @@ is shared across subsystems, with the target resource identifying which:
 
 ```
 # OAuth2 signing key
-keystone-manage oauth2 rotate-signing-key --domain <domain_id> \
+keystone-manage oauth2 signing-key rotate --domain <domain_id> \
   --emergency --local-quorum-bypass \
   --justification "<free text, required, goes into local audit trail>"
 
 # DEK
-keystone-manage storage rotate-dek \
+keystone-manage storage dek rotate \
   --emergency --local-quorum-bypass \
   --justification "<free text, required, goes into local audit trail>"
 ```
@@ -307,7 +307,7 @@ both diverge from a literal reading of this ADR and are recorded here rather
 than silently.
 
 **Design gap 1: DEK transport.** This ADR (and its originating planning
-document) assumed `keystone-manage storage rotate-dek` already shared the
+document) assumed `keystone-manage storage dek rotate` already shared the
 admin-UDS HTTP transport with the OAuth2 CLI commands. It doesn't --
 `crates/cli-manage/src/storage/rotate_dek.rs` talks gRPC directly to
 `ClusterAdminService` over the internal management network (mTLS/SPIFFE), not
@@ -342,8 +342,8 @@ records already embed `rotation_id` directly.
 - **Staging is audited on the OAuth2 side only if and when reconciled**,
   mirroring the pre-existing, unrelated-to-this-ADR convention that
   `stage_emergency_rotation` (the ordinary Raft-backed emergency path) is
-  likewise unaudited until `confirm-rotate-signing-key` succeeds. DEK's own
-  audit convention differs (it already audits `RotateDek`'s emergency stage 1)
+  likewise unaudited until `oauth2 signing-key confirm-rotate` succeeds.
+  DEK's own audit convention differs (it already audits `RotateDek`'s emergency stage 1)
   and the local-write path follows suit for consistency within that
   subsystem.
 - **No admin-UDS-only SPIFFE extractor was built.** No existing HTTP handler
@@ -353,10 +353,10 @@ records already embed `rotation_id` directly.
   list-candidates, and reconcile endpoints reuse that same boundary rather
   than introducing a new one with no precedent.
 - **Reconciliation is a per-node operation an operator drives explicitly**,
-  not an automatic sweep. An operator must run `list-local-emergency-candidates`
-  / `list-dek-local-emergency-candidates` against every node that may hold a
-  candidate, then `reconcile-local-emergency-key` /
-  `reconcile-dek-local-emergency` against the specific node holding the
+  not an automatic sweep. An operator must run
+  `oauth2 signing-key local-emergency list` / `storage dek local-emergency list` against every node that may hold a
+  candidate, then `oauth2 signing-key local-emergency reconcile` /
+  `storage dek local-emergency reconcile` against the specific node holding the
   chosen `rotation_id`. There is no cross-node broadcast to clear a candidate
   once a sibling wins reconciliation elsewhere in the cluster -- only the
   node reconciliation was run against clears its own candidates. Gossip (§3)
@@ -364,7 +364,7 @@ records already embed `rotation_id` directly.
   everywhere once it is resolved.
 - **DEK reconciliation additionally guards against a stale target version**:
   if a different rotation already committed to Raft while a candidate sat
-  staged (e.g. an operator ran an ordinary `rotate-dek` in the meantime),
+  staged (e.g. an operator ran an ordinary `dek rotate` in the meantime),
   reconciliation refuses rather than installing a DEK at a version that
   collides with or regresses past the live one, and the operator must re-stage
   a fresh local-quorum-bypass candidate instead.

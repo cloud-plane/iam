@@ -29,7 +29,7 @@ use openstack_keystone_config::LoadedConfig;
 
 use super::{domain_url, ensure_success};
 use crate::PerformAction;
-use crate::common::{OutputFormat, print_attribute_table};
+use crate::common::{OutputFormat, TableRow};
 
 mod create;
 mod delete;
@@ -142,28 +142,40 @@ async fn call(
     serde_json::from_str(&text).wrap_err("invalid response body")
 }
 
-/// Print one client as an attribute table.
-fn print_client(c: &OAuth2Client) {
-    let grant_types: Vec<String> = c
-        .grant_types
-        .iter()
-        .map(|g| {
-            serde_json::to_value(g)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_string))
-                .unwrap_or_else(|| format!("{g:?}"))
-        })
-        .collect();
-    print_attribute_table(vec![
-        ("Provider ID", c.provider_id.to_string()),
-        ("Client ID", c.client_id.to_string()),
-        ("Name", c.name.to_string()),
-        ("Enabled", c.enabled.to_string()),
-        ("Confidential", c.confidential.to_string()),
-        ("Require PKCE", c.require_pkce.to_string()),
-        ("Grant Types", grant_types.join(", ")),
-        ("Redirect URIs", c.redirect_uris.join(", ")),
-    ]);
+impl TableRow for OAuth2Client {
+    fn headers() -> &'static [&'static str] {
+        &["Provider ID", "Client ID", "Name", "Enabled"]
+    }
+
+    fn row(&self) -> Vec<String> {
+        vec![
+            self.provider_id.to_string(),
+            self.client_id.to_string(),
+            self.name.to_string(),
+            self.enabled.to_string(),
+        ]
+    }
+
+    fn details(&self) -> Vec<(&'static str, String)> {
+        let grant_types: Vec<String> = self
+            .grant_types
+            .iter()
+            .map(|g| {
+                serde_json::to_value(g)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_else(|| format!("{g:?}"))
+            })
+            .collect();
+        let mut details: Vec<_> = Self::headers().iter().copied().zip(self.row()).collect();
+        details.extend([
+            ("Confidential", self.confidential.to_string()),
+            ("Require PKCE", self.require_pkce.to_string()),
+            ("Grant Types", grant_types.join(", ")),
+            ("Redirect URIs", self.redirect_uris.join(", ")),
+        ]);
+        details
+    }
 }
 
 #[cfg(test)]

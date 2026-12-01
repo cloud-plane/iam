@@ -104,7 +104,7 @@ pub struct Oauth2Provider {
     pub signing_algorithm: SigningAlgorithm,
 
     /// Days between automatic signing-key rotations. Manual rotation via
-    /// `keystone-manage oauth2 rotate-signing-key` is always available
+    /// `keystone-manage oauth2 signing-key rotate` is always available
     /// regardless of this value.
     #[serde(default = "default_signing_key_rotation_days")]
     #[validate(range(min = 1))]

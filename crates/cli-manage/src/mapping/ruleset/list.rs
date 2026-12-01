@@ -22,7 +22,7 @@ use openstack_keystone_api_types::v4::mapping::{MappingRuleSet, MappingRuleSetLi
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_list_table};
+use crate::common::{ADMIN_BASE_URL, build_admin_client, print_list};
 
 /// List mapping rulesets.
 #[derive(Parser)]
@@ -78,21 +78,7 @@ impl PerformAction for ListCommand {
         let client = build_admin_client(config).await?;
         let rulesets = self.list_with_client(&client, ADMIN_BASE_URL).await?;
 
-        print_list_table(
-            vec!["Mapping ID", "Domain ID", "Source", "Enabled", "Rules"],
-            rulesets
-                .into_iter()
-                .map(|ruleset| {
-                    vec![
-                        ruleset.mapping_id,
-                        ruleset.domain_id.unwrap_or_default(),
-                        serde_json::to_string(&ruleset.source).unwrap_or_default(),
-                        ruleset.enabled.to_string(),
-                        ruleset.rules.len().to_string(),
-                    ]
-                })
-                .collect(),
-        );
+        print_list(&rulesets);
 
         Ok(())
     }

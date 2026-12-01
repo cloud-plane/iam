@@ -22,7 +22,7 @@ use openstack_keystone_api_types::v3::endpoint::*;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_list_table};
+use crate::common::{ADMIN_BASE_URL, build_admin_client, print_list};
 
 /// List catalog endpoints.
 #[derive(Parser)]
@@ -81,21 +81,7 @@ impl PerformAction for ListCommand {
         let client = build_admin_client(config).await?;
         let endpoints = self.list_with_client(&client, ADMIN_BASE_URL).await?;
 
-        print_list_table(
-            vec!["ID", "Interface", "Service ID", "URL", "Enabled"],
-            endpoints
-                .into_iter()
-                .map(|endpoint| {
-                    vec![
-                        endpoint.id,
-                        endpoint.interface,
-                        endpoint.service_id,
-                        endpoint.url,
-                        endpoint.enabled.to_string(),
-                    ]
-                })
-                .collect(),
-        );
+        print_list(&endpoints);
 
         Ok(())
     }
