@@ -51,6 +51,11 @@ pub enum RoleProviderError {
     #[error("role {0} is immutable")]
     Immutable(String),
 
+    /// A global role cannot imply a domain specific role. Mirrors Python
+    /// Keystone's `InvalidImpliedRole` (403).
+    #[error("global role {0} cannot imply domain specific role {1}")]
+    InvalidImpliedRole(String, String),
+
     /// Role imply not found.
     #[error("role implication {0} not found")]
     RoleImplyNotFound(String),

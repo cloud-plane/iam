@@ -195,12 +195,14 @@ mod tests {
                     RoleRef {
                         id: "r1".into(),
                         name: "r1n".into(),
-                        domain_id: None
+                        domain_id: None,
+                        links: None
                     },
                     RoleRef {
                         id: "r2".into(),
                         name: "r2n".into(),
-                        domain_id: None
+                        domain_id: None,
+                        links: None
                     }
                 ]
             },

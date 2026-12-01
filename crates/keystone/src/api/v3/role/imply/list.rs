@@ -83,7 +83,7 @@ pub(super) async fn list(
 
     // Get the prior role reference from the first match or resolve via get_role
     let prior_role = if let Some(first) = all_rules.first() {
-        first.prior_role.clone().into()
+        openstack_keystone_api_types::v3::role::RoleRef::from(first.prior_role.clone()).with_links()
     } else {
         let role = state
             .provider
@@ -95,20 +95,24 @@ pub(super) async fn list(
             .await?;
         if let Some(role) = role {
             let role_ref: openstack_keystone_core_types::role::RoleRef = role.into();
-            role_ref.into()
+            openstack_keystone_api_types::v3::role::RoleRef::from(role_ref).with_links()
         } else {
             openstack_keystone_api_types::v3::role::RoleRef {
                 id: prior_role_id.clone(),
                 name: String::new(),
                 domain_id: None,
+                links: None,
             }
+            .with_links()
         }
     };
 
     // Build the implies list
     let implies: Vec<_> = all_rules
         .into_iter()
-        .map(|rule| rule.implied_role.into())
+        .map(|rule| {
+            openstack_keystone_api_types::v3::role::RoleRef::from(rule.implied_role).with_links()
+        })
         .collect();
 
     Ok((

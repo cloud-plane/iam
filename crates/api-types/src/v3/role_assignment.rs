@@ -161,7 +161,8 @@ pub struct RoleAssignmentListParameters {
     pub group_id: Option<String>,
 
     /// Returns the effective assignments, including any assignments gained by
-    /// virtue of group membership.
+    /// virtue of group membership. A bare `?effective` means `true`.
+    #[serde(default, deserialize_with = "crate::deserialize_lenient_bool_opt")]
     pub effective: Option<bool>,
 
     /// Filters the response by a project ID.
@@ -182,7 +183,7 @@ pub struct RoleAssignmentListParameters {
     /// If set to true, then the names of any entities returned will be include
     /// as well as their IDs. Any value other than 0 (including no value)
     /// will be interpreted as true.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_lenient_bool_opt")]
     pub include_names: Option<bool>,
 }
 
@@ -194,4 +195,33 @@ pub struct RoleAssignmentRoleList {
     /// Collection of role objects from assignments.
     #[cfg_attr(feature = "validate", validate(nested))]
     pub roles: Vec<Role>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(q: &str) -> RoleAssignmentListParameters {
+        serde_urlencoded::from_str(q).unwrap()
+    }
+
+    #[test]
+    fn test_effective_bare_flag_is_true() {
+        assert_eq!(parse("effective").effective, Some(true));
+        assert_eq!(parse("user.id=u&effective").effective, Some(true));
+    }
+
+    #[test]
+    fn test_effective_values() {
+        assert_eq!(parse("effective=true").effective, Some(true));
+        assert_eq!(parse("effective=1").effective, Some(true));
+        assert_eq!(parse("effective=false").effective, Some(false));
+        assert_eq!(parse("effective=0").effective, Some(false));
+        assert_eq!(parse("user.id=u").effective, None);
+    }
+
+    #[test]
+    fn test_include_names_bare_flag_is_true() {
+        assert_eq!(parse("include_names").include_names, Some(true));
+    }
 }

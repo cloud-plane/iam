@@ -661,18 +661,13 @@ mod tests {
             ("allow_expired=false", Some(false)),
             ("allow_expired=yes", Some(true)),
             ("allow_expired=no", Some(false)),
+            // for python compatibility
+            ("allow_expired=garbage", Some(true)),
         ] {
             let params: ValidateTokenParameters = serde_urlencoded::from_str(raw)
                 .unwrap_or_else(|e| panic!("failed to parse `{raw}`: {e}"));
             assert_eq!(params.allow_expired, expected, "input: {raw}");
         }
-    }
-
-    #[test]
-    fn validate_token_parameters_rejects_garbage_bool_query_value() {
-        let err = serde_urlencoded::from_str::<ValidateTokenParameters>("allow_expired=maybe")
-            .unwrap_err();
-        assert!(err.to_string().contains("invalid boolean value"));
     }
 
     #[test]

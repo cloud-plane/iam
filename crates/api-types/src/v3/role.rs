@@ -93,6 +93,18 @@ pub struct RoleRef {
     /// Role name.
     #[cfg_attr(feature = "validate", validate(length(min = 1, max = 255)))]
     pub name: String,
+
+    /// Links of the resource (only present in role inference responses).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<crate::ResourceLinks>,
+}
+
+impl RoleRef {
+    /// Attach the `self` link of the role.
+    pub fn with_links(mut self) -> Self {
+        self.links = Some(crate::ResourceLinks::new(format!("/v3/roles/{}", self.id)));
+        self
+    }
 }
 
 /// The role imply data.
@@ -296,6 +308,7 @@ impl From<&Role> for RoleRef {
             domain_id: value.domain_id.clone(),
             id: value.id.clone(),
             name: value.name.clone(),
+            links: None,
         }
     }
 }

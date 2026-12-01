@@ -114,6 +114,28 @@ impl RoleService {
         }
         Ok(())
     }
+
+    /// Reject an inference rule where a global role implies a domain
+    /// specific one. Missing roles are left for the backend to report.
+    async fn check_imply_domain_scope<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        prior_role_id: &'a str,
+        implied_role_id: &'a str,
+    ) -> Result<(), RoleProviderError> {
+        if let (Some(prior), Some(implied)) = (
+            self.get_role(ctx, prior_role_id).await?,
+            self.get_role(ctx, implied_role_id).await?,
+        ) && prior.domain_id.is_none()
+            && implied.domain_id.is_some()
+        {
+            return Err(RoleProviderError::InvalidImpliedRole(
+                prior_role_id.to_string(),
+                implied_role_id.to_string(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -188,6 +210,8 @@ impl RoleApi for RoleService {
         prior_role_id: &'a str,
         implied_role_id: &'a str,
     ) -> Result<RoleImply, RoleProviderError> {
+        self.check_imply_domain_scope(ctx, prior_role_id, implied_role_id)
+            .await?;
         let rule = if let Some(vsc) = ctx.ctx() {
             let prior = prior_role_id.to_string();
             let implied = implied_role_id.to_string();
@@ -1213,6 +1237,9 @@ mod tests {
         let state = get_mocked_state(None, Some(Provider::mocked_builder())).await;
         let mut backend = MockRoleBackend::default();
         backend
+            .expect_get_role()
+            .returning(|_, id: &'_ str| Ok(Some(make_role(id, id))));
+        backend
             .expect_list_role_imply_rules_by_prior()
             .times(2)
             .withf(|_, id: &'_ str| id == "rid")
@@ -1244,6 +1271,62 @@ mod tests {
                 .unwrap();
         })
         .await;
+    }
+
+    fn make_domain_role(id: &str, domain_id: &str) -> Role {
+        RoleBuilder::default()
+            .id(id)
+            .name(id)
+            .domain_id(domain_id)
+            .build()
+            .unwrap()
+    }
+
+    async fn create_imply_with_roles(
+        prior: Role,
+        implied: Role,
+    ) -> Result<RoleImply, RoleProviderError> {
+        let state = get_mocked_state(None, Some(Provider::mocked_builder())).await;
+        let mut backend = MockRoleBackend::default();
+        backend.expect_get_role().returning(move |_, id: &'_ str| {
+            Ok(Some(if id == prior.id {
+                prior.clone()
+            } else {
+                implied.clone()
+            }))
+        });
+        backend
+            .expect_create_role_imply_rule()
+            .returning(|_, prior, implied| Ok(make_imply(prior, implied)));
+        let provider = RoleService {
+            backend_driver: Arc::new(backend),
+        };
+        let ctx = ExecutionContext::internal(&state);
+        provider
+            .create_role_imply_rule(&ctx, "prior", "implied")
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_create_role_imply_rule_global_implies_domain_forbidden() {
+        let err =
+            create_imply_with_roles(make_role("prior", "p"), make_domain_role("implied", "d1"))
+                .await
+                .unwrap_err();
+        assert!(matches!(err, RoleProviderError::InvalidImpliedRole(..)));
+    }
+
+    #[tokio::test]
+    async fn test_create_role_imply_rule_domain_implies_global_or_other_domain() {
+        create_imply_with_roles(make_domain_role("prior", "d1"), make_role("implied", "i"))
+            .await
+            .unwrap();
+        create_imply_with_roles(
+            make_domain_role("prior", "d1"),
+            make_domain_role("implied", "d2"),
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
