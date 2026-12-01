@@ -4,19 +4,13 @@ package identity.auth.project.list
 
 # List projects the authentication have access to.
 #
-# The `input.target.project` contains query parameters (ProjectListParameters):
-#   (none)
+# Request (no query parameters):
+#   input.target   is null
+#   input.existing is null
 #
-# The `input.existing` is null
-#
+# The result is derived server-side from the caller's own role assignments
+# (direct and through groups), never from the token scope, so every
+# authenticated caller may ask for it. This matches python keystone, which
+# allows `identity:get_auth_projects` to any authenticated user because it only lists what
+# the subject already has access to.
 default allow := true
-
-allow if {
-	"admin" in input.credentials.roles
-}
-
-allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system != null
-	"all" == input.credentials.system
-}

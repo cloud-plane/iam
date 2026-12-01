@@ -230,6 +230,20 @@ pub struct DomainList {
     pub links: Option<Vec<Link>>,
 }
 
+/// List of domains available to scope to.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(validator::Validate))]
+pub struct DomainShortList {
+    /// Collection of domain objects.
+    #[cfg_attr(feature = "validate", validate(nested))]
+    pub domains: Vec<DomainShort>,
+
+    /// Pagination links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<Link>>,
+}
+
 /// Domain list parameters.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::IntoParams))]
