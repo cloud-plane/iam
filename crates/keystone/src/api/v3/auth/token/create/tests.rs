@@ -370,6 +370,165 @@ async fn test_post() {
     assert_eq!(vec!["password"], res.token.methods);
 }
 
+/// An unscoped token carries no catalog (tempest `test_rescope_token`,
+/// parity with python keystone).
+#[tokio::test]
+#[traced_test]
+async fn test_post_unscoped_omits_catalog() {
+    use openstack_keystone_core_types::auth::AuthzInfoBuilder;
+    use openstack_keystone_core_types::token::{FernetToken, UnscopedPayload};
+
+    let auth = AuthenticationResultBuilder::default()
+        .context(AuthenticationContext::Password)
+        .principal(PrincipalInfo {
+            identity: IdentityInfo::User(
+                UserIdentityInfoBuilder::default()
+                    .user_id("uid")
+                    .build()
+                    .unwrap(),
+            ),
+        })
+        .build()
+        .unwrap();
+
+    let mut identity_mock = MockIdentityProvider::default();
+    identity_mock
+        .expect_authenticate_by_password()
+        .returning(move |_, _| Ok(auth.clone()));
+    identity_mock.expect_get_user().returning(|_, _| {
+        Ok(Some(
+            openstack_keystone_core_types::identity::UserResponseBuilder::default()
+                .id("uid")
+                .name("uname".to_string())
+                .domain_id("user_domain_id".to_string())
+                .enabled(true)
+                .build()
+                .unwrap(),
+        ))
+    });
+    let mut resource_mock = MockResourceProvider::default();
+    resource_mock.expect_get_domain().returning(|_, _| {
+        Ok(Some(Domain {
+            id: "user_domain_id".into(),
+            enabled: true,
+            ..Default::default()
+        }))
+    });
+
+    let vsc_for_mock = {
+        let user_resp = openstack_keystone_core_types::identity::UserResponseBuilder::default()
+            .id("uid")
+            .name("uname".to_string())
+            .domain_id("user_domain_id".to_string())
+            .enabled(true)
+            .build()
+            .unwrap();
+        let authz = AuthzInfoBuilder::default()
+            .scope(ScopeInfo::Unscoped)
+            .build()
+            .unwrap();
+        let sc = SecurityContext::test_build()
+            .authentication_context(AuthenticationContext::Password)
+            .principal(PrincipalInfo {
+                identity: IdentityInfo::User(
+                    UserIdentityInfoBuilder::default()
+                        .user_id("uid")
+                        .user(user_resp)
+                        .user_domain(
+                            DomainBuilder::default()
+                                .id("user_domain_id")
+                                .name("user_domain_name")
+                                .enabled(true)
+                                .build()
+                                .unwrap(),
+                        )
+                        .build()
+                        .unwrap(),
+                ),
+            })
+            .token(FernetToken::Unscoped(UnscopedPayload {
+                user_id: "uid".into(),
+                methods: vec!["password".to_string()],
+                ..Default::default()
+            }))
+            .authorization(authz)
+            .build();
+        openstack_keystone_core::auth::ValidatedSecurityContext::test_new(sc)
+    };
+    let mut token_mock = MockTokenProvider::default();
+    token_mock
+        .expect_issue_token_context()
+        .returning(move |_, _, _| Ok(vsc_for_mock.clone()));
+    token_mock
+        .expect_encode_bound_token()
+        .returning(|_, _, _, _| Ok("token".to_string()));
+    let mut catalog_mock = MockCatalogProvider::default();
+    catalog_mock
+        .expect_get_catalog()
+        .returning(|_, _| Ok(std::sync::Arc::new(Vec::new())));
+
+    let provider = Provider::mocked_builder()
+        .mock_catalog(catalog_mock)
+        .mock_identity(identity_mock)
+        .mock_resource(resource_mock)
+        .mock_token(token_mock)
+        .build()
+        .unwrap();
+
+    let state = Arc::new(
+        Service::new(
+            ConfigManager::not_watched(Config::default()),
+            DatabaseConnection::default(),
+            provider,
+            Arc::new(MockPolicy::default()),
+            AuditDispatcher::noop(),
+            None,
+        )
+        .await
+        .unwrap(),
+    );
+
+    let mut api = openapi_router()
+        .layer(TraceLayer::new_for_http())
+        .with_state(state);
+
+    let response = api
+        .as_service()
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .method("POST")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "auth": {
+                            "identity": {
+                                "methods": ["password"],
+                                "password": {
+                                    "user": {
+                                        "id": "uid",
+                                        "password": "pass",
+                                    },
+                                },
+                            },
+                        }
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let res: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        res["token"].get("catalog").is_none(),
+        "unscoped token must not carry a catalog: {res}"
+    );
+}
+
 #[tokio::test]
 #[traced_test]
 async fn test_post_explicit_empty_roles_unauthorized() {

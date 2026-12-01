@@ -264,6 +264,101 @@ mod tests {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
+    /// Validating a token must report the `methods` and `audit_ids` the token
+    /// was issued with (tempest `test_validate_token`): the context derived
+    /// from the subject token adds a synthetic `token` method and a fresh
+    /// audit id, which must not leak into the response.
+    #[tokio::test]
+    async fn test_get_reports_stored_methods_and_audit_ids() {
+        let user_domain = CoreDomain {
+            id: "user_domain_id".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        let authz = AuthzInfoBuilder::default()
+            .scope(ScopeInfo::Domain(
+                openstack_keystone_core_types::resource::DomainRef {
+                    id: "user_domain_id".into(),
+                    enabled: true,
+                    ..Default::default()
+                },
+            ))
+            .build()
+            .unwrap();
+
+        let payload = UnscopedPayload {
+            user_id: "bar".into(),
+            methods: vec!["password".into()],
+            audit_ids: vec!["stored_audit_id".into()],
+            ..Default::default()
+        };
+        // Same shape as `validate_to_context`: the subject token is wrapped
+        // into `AuthenticationContext::Token`.
+        let fernet = FernetToken::Unscoped(payload);
+        let token_arc = std::sync::Arc::new(fernet.clone());
+        let vsc_for_mock = ValidatedSecurityContext::test_new(
+            SecurityContext::test_build()
+                .authentication_context(AuthenticationContext::Token(token_arc))
+                .principal(PrincipalInfo {
+                    identity: IdentityInfo::User(
+                        UserIdentityInfoBuilder::default()
+                            .user_id("bar")
+                            .user_domain(user_domain)
+                            .build()
+                            .unwrap(),
+                    ),
+                })
+                .token(fernet)
+                .authorization(authz)
+                .build(),
+        );
+
+        let mut token_mock = MockTokenProvider::default();
+        token_mock
+            .expect_validate_to_context()
+            .returning(move |_exec, _, _, _| Ok(vsc_for_mock.clone()));
+        let mut catalog_mock = MockCatalogProvider::default();
+        catalog_mock
+            .expect_get_catalog()
+            .returning(|_exec, _| Ok(std::sync::Arc::new(Vec::new())));
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_exec, _| {
+            Ok(Some(CoreDomain {
+                id: "user_domain_id".into(),
+                ..Default::default()
+            }))
+        });
+
+        let provider = Provider::mocked_builder()
+            .mock_resource(resource_mock)
+            .mock_token(token_mock)
+            .mock_catalog(catalog_mock);
+        let state = get_mocked_state(provider, true, None).await;
+
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .extension(test_fixture_scoped())
+                    .header("x-subject-token", "foo")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let res: TokenResponse = serde_json::from_slice(&body).unwrap();
+        assert_eq!(res.token.methods, vec!["password".to_string()]);
+        assert_eq!(res.token.audit_ids, vec!["stored_audit_id".to_string()]);
+    }
+
     /// Gate B3 (security review V3a, issue #979): drives this handler and
     /// the real `identity/auth/token/show.rego` decision (via a real `opa
     /// run` subprocess instead of `MockPolicy`) through the owner/non-owner

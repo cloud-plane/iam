@@ -33,12 +33,18 @@ impl TryFrom<&ValidatedSecurityContext> for TokenBuilder {
             BuilderError::Validation("security context does not contain a FernetToken".to_string())
         })?;
 
-        let mut methods: Vec<String> = ctx.auth_methods().iter().cloned().collect();
+        // Report what the token was issued with, not what the context derived
+        // from it: validating a token wraps it into
+        // `AuthenticationContext::Token`, which adds a synthetic `token`
+        // method and a fresh audit id that were never part of the token. For
+        // a freshly issued token both match the context, since the payload is
+        // built from it.
+        let mut methods: Vec<String> = fernet.methods().to_vec();
         methods.sort();
         let response = TokenBuilder::default()
             .issued_at(*fernet.issued_at())
             .expires_at(*fernet.expires_at())
-            .audit_ids(ctx.audit_ids().to_vec())
+            .audit_ids(fernet.audit_ids().to_vec())
             .methods(methods);
 
         let response = match ctx.confirmation() {
