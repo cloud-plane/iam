@@ -420,6 +420,8 @@ impl FjallStateMachine {
     ///   task with the old DEK epoch that needs re-encryption.
     /// - `quarantine_tx`: Channel for signalling the background quarantine
     ///   forwarding task with `(node_id, partition)` to propose via Raft.
+    /// - `metrics_group`: `group` label of this state machine's metrics, `None`
+    ///   for the primary group (series without the label).
     ///
     /// # Returns
     /// A `Result` containing the `FjallStateMachine`, or a `StoreError`.
@@ -434,6 +436,7 @@ impl FjallStateMachine {
         reencrypt_tx: tokio::sync::mpsc::Sender<Arc<DekEpoch>>,
         quarantine_tx: tokio::sync::mpsc::Sender<(u64, String)>,
         pending_rotations: Arc<Mutex<HashMap<String, PendingRotation>>>,
+        metrics_group: Option<&'static str>,
     ) -> Result<Self, StoreError> {
         let meta = db.keyspace("meta", KeyspaceCreateOptions::default)?;
         let data = db.keyspace("data", KeyspaceCreateOptions::default)?;
@@ -488,7 +491,10 @@ impl FjallStateMachine {
             ephemeral: DashMap::new(),
             raft_prometheus_metrics: Arc::new(
                 crate::prometheus_metrics::KeystoneRaftPrometheusMetrics::new(
-                    &openstack_keystone_telemetry::metrics::meter(),
+                    &crate::prometheus_metrics::GroupMeter::for_group(
+                        openstack_keystone_telemetry::metrics::meter(),
+                        metrics_group,
+                    ),
                 ),
             ),
             audit: std::sync::OnceLock::new(),

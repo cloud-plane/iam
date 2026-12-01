@@ -49,6 +49,8 @@ use crate::store_command;
 /// - `db_path`: Path to the Fjall database directory.
 /// - `node_id`: Raft node ID; used as the high 8 bytes of log nonces.
 /// - `kek`: Key Encryption Key provider for wrapping/unwrapping the DEK.
+/// - `metrics_group`: `group` label of the state machine's metrics; `None` for
+///   the primary group.
 ///
 /// # Returns
 /// `(FjallLogStore, FjallStateMachine, Arc<RwLock<Arc<DekEpoch>>>,
@@ -60,6 +62,7 @@ pub async fn new<C, P: AsRef<Path>>(
     db_path: P,
     node_id: u64,
     kek: Arc<dyn KekProvider>,
+    metrics_group: Option<&'static str>,
 ) -> Result<
     (
         FjallLogStore<C>,
@@ -145,6 +148,7 @@ where
         reencrypt_tx,
         quarantine_tx,
         pending_rotations.clone(),
+        metrics_group,
     )
     .await
     .map_err(|e| io::Error::other(e.to_string()))?;
@@ -517,7 +521,7 @@ mod tests {
             let kek: Arc<dyn openstack_keystone_storage_crypto::KekProvider> =
                 Arc::new(EnvKek::from_bytes([0x42u8; 32]));
             let (log_store, sm, _current_dek, _revoked, _pending_rotations, _quarantine_rx) =
-                new(td.path(), 1, kek)
+                new(td.path(), 1, kek, None)
                     .await
                     .map_err(|e| StorageError::read(TypeConfig::err_from_error(&e)))?;
             Ok((td, log_store, sm))

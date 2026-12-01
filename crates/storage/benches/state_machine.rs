@@ -51,6 +51,7 @@ fn bench_state_machine(c: &mut Criterion) {
             _reencrypt_tx,
             _quarantine_tx,
             pending_rotations,
+            None,
         ))
         .unwrap(),
     );

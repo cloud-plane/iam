@@ -44,7 +44,9 @@ series. The same data can be pushed over OTLP; see
 
 With distributed storage enabled, `/metrics` also exports the per-node
 `keystone_raft_*` series (alert rules in the `keystone_raft` group of the same
-file):
+file). A node in the reservation group (`[reservation_storage]`) exports that
+group's series with the label `group="reservation"`; the primary group's series
+have no `group` label (select them with `{group=""}`):
 
 | Metric | Meaning |
 | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
