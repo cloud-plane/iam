@@ -78,8 +78,10 @@ pub(super) async fn list(
         ),
     > = HashMap::new();
     for rule in all_rules {
-        let prior: openstack_keystone_api_types::v3::role::RoleRef = rule.prior_role.into();
-        let implied: openstack_keystone_api_types::v3::role::RoleRef = rule.implied_role.into();
+        let prior: openstack_keystone_api_types::v3::role::RoleRef =
+            openstack_keystone_api_types::v3::role::RoleRef::from(rule.prior_role).with_links();
+        let implied: openstack_keystone_api_types::v3::role::RoleRef =
+            openstack_keystone_api_types::v3::role::RoleRef::from(rule.implied_role).with_links();
         let entry = groups
             .entry(prior.id.clone())
             .or_insert_with(|| (prior.clone(), Vec::new()));

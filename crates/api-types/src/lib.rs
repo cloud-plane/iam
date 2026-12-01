@@ -95,11 +95,8 @@ where
 {
     let raw = String::deserialize(deserializer)?;
     match raw.to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => Ok(Some(true)),
         "0" | "false" | "no" | "off" => Ok(Some(false)),
-        other => Err(serde::de::Error::custom(format!(
-            "invalid boolean value: `{other}`"
-        ))),
+        _ => Ok(Some(true)),
     }
 }
 

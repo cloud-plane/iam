@@ -162,6 +162,7 @@ fn wildcard_rule_project(
             id: role_id.into(),
             name: role_name.into(),
             domain_id: None,
+            links: None,
         }],
     };
     wildcard_k8s_rule(name, user_name, vec![authz])

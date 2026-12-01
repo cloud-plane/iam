@@ -633,6 +633,7 @@ pub async fn bind_client_credentials_ruleset(domain_id: &str, provider_id: &str)
         domain_id: None,
         id: role["id"].as_str().unwrap_or_default().to_string(),
         name: role["name"].as_str().unwrap_or_default().to_string(),
+        links: None,
     };
 
     let ruleset = MappingRuleSetCreate {
