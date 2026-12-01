@@ -119,7 +119,7 @@ workflows:
         - 'taiki-e/install-action@v2'
     '.github/workflows/nix.yml':
         - 'actions/checkout@v7'
-        - 'cachix/install-nix-action@v31'
+        - 'cachix/install-nix-action@v32'
     '.github/workflows/policy-container.yml':
         - 'actions/checkout@v7'
         - 'open-policy-agent/setup-opa@v2'
@@ -218,9 +218,9 @@ dependencies:
         commit: 'sha1-a39a1f4fb7d2a0bffcfc2d4d044852072ce98358'
         owner_id: 68773954
         repo_id: 282416261
-    'cachix/install-nix-action@v31':
-        ref: 'v31'
-        commit: 'sha1-3dc140bfc76c49fbd4dd958429132e3746bcb086'
+    'cachix/install-nix-action@v32':
+        ref: 'v32'
+        commit: 'sha1-382a9ed9481c7c1f94f68b72ef105b3417c73877'
         owner_id: 36824654
         repo_id: 212301524
     'cargo-bins/cargo-binstall@851112458b5f28a29e5bc14a690c3f283d9dcc6f':
