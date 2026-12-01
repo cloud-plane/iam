@@ -52,24 +52,12 @@ jobs:
               - 'tools/setup-db.sh'
               - 'tools/docker-compose.test.yaml'
 
+  # Unit + integration tests. The REST API tests run in the parallel `api`
+  # job (live server, CPU bound: ~15 min per token provider on 4 vCPUs).
   test:
     needs: changes
-    strategy:
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
-    name: Test (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-
-    # Receives the OTLP export of the server that tools/start-api.sh starts for
-    # the REST API tests (tests/api/tests/api_v4/observability.rs).
-    services:
-      jaeger:
-        image: quay.io/jaegertracing/jaeger:2.9.0
-        ports:
-          - 4318:4318
-          - 16686:16686
+    name: Unit and integration tests
+    runs-on: ubuntu-latest
 
     steps:
       - name: Harden Runner
@@ -103,7 +91,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
-          targets: "${{ matrix.target }},wasm32-unknown-unknown"
+          targets: "wasm32-unknown-unknown"
 
       - name: Install cargo-nextest
         if: needs.changes.outputs.code == 'true'
@@ -210,65 +198,6 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: cargo nextest run -p test_integration --profile ci-raft
 
-      - name: Run REST API tests
-        if: needs.changes.outputs.code == 'true'
-        env:
-          KEYSTONE_TEST_OTLP_ENDPOINT: http://127.0.0.1:4318
-          JAEGER_QUERY_URL: http://127.0.0.1:16686
-        run: cargo nextest run -p test_api --profile ci-api --test integration_api_v3 --test integration_api_v4
-
-      - name: Invalidate eventual openstack_sdk cache
-        if: needs.changes.outputs.code == 'true'
-        run: rm -rf $HOME/.osc
-
-      # Same suite against `[token] provider = jws` (ES256), which is not
-      # the default but must stay a drop-in replacement for fernet.
-      - name: Run REST API tests (JWS token provider)
-        if: needs.changes.outputs.code == 'true'
-        env:
-          KEYSTONE_TEST_TOKEN_PROVIDER: jws
-          # Same as the step above: a different OTLP setting changes the
-          # server's feature set and forces a full rebuild.
-          KEYSTONE_TEST_OTLP_ENDPOINT: http://127.0.0.1:4318
-          JAEGER_QUERY_URL: http://127.0.0.1:16686
-        run: cargo nextest run -p test_api --profile ci-api --test integration_api_v3 --test integration_api_v4
-
-      - name: Invalidate eventual openstack_sdk cache (JWS)
-        if: needs.changes.outputs.code == 'true'
-        run: rm -rf $HOME/.osc
-
-      # Same suite against `[token] provider = oauth2` (ADR 0049): the
-      # OAuth2 JWT as the token of the v3 API, including DPoP binding.
-      - name: Run REST API tests (OAuth2 token provider)
-        if: needs.changes.outputs.code == 'true'
-        env:
-          KEYSTONE_TEST_TOKEN_PROVIDER: oauth2
-          KEYSTONE_TEST_OTLP_ENDPOINT: http://127.0.0.1:4318
-          JAEGER_QUERY_URL: http://127.0.0.1:16686
-        run: cargo nextest run -p test_api --profile ci-api --test integration_api_v3 --test integration_api_v4
-
-      - name: Invalidate eventual openstack_sdk cache (OAuth2)
-        if: needs.changes.outputs.code == 'true'
-        run: rm -rf $HOME/.osc
-
-      - name: Run REST API SCIMv2 tests
-        if: needs.changes.outputs.code == 'true'
-        env:
-          KEYSTONE_TEST_OTLP_ENDPOINT: http://127.0.0.1:4318
-          JAEGER_QUERY_URL: http://127.0.0.1:16686
-        run: cargo nextest run -p test_api --profile ci-api --test scim_v2
-
-      # Real-browser OAuth2 sign-in tests (login/consent/SSO/logout/passkey).
-      # ubuntu-latest ships Chrome and chromedriver ($CHROMEWEBDRIVER).
-      - name: Run browser (WebDriver) OAuth2 tests
-        if: needs.changes.outputs.code == 'true'
-        env:
-          KEYSTONE_TEST_OTLP_ENDPOINT: http://127.0.0.1:4318
-          JAEGER_QUERY_URL: http://127.0.0.1:16686
-        run: |
-          "$CHROMEWEBDRIVER/chromedriver" --port=4444 > /tmp/chromedriver.log 2>&1 &
-          cargo nextest run -p test_api --profile ci-browser --test integration_api_browser
-
       - name: Run Doc tests
         if: needs.changes.outputs.code == 'true'
         run: cargo test --doc --all-features
@@ -276,13 +205,6 @@ jobs:
       - name: Dump docker state
         if: failure()
         run: docker ps -a
-
-      - name: Upload state dir as artifact
-        uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: nextest
-          path: /tmp/nextest/keystone
 
       # Convert JUnit XML into an interactive GitHub Step Summary
       - name: Publish Test Report
@@ -292,6 +214,152 @@ jobs:
           name: Cargo Nextest Results
           path: target/nextest/*/junit.xml
           reporter: java-junit
+
+  # REST API tests against a live server (tools/start-api.sh). One leg per
+  # token provider, run in parallel with `test` instead of back to back: the
+  # suite is CPU bound on a 4 vCPU runner. All legs build with the same flags,
+  # so they share one cache key; only the first leg saves it, on main.
+  api:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    name: API tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Default `[token] provider = fernet`.
+          - name: fernet
+            provider: fernet
+            extra: false
+          # `[token] provider = jws` (ES256): not the default but must stay a
+          # drop-in replacement for fernet. Also runs the shortest extras.
+          - name: jws
+            provider: jws
+            extra: true
+          # `[token] provider = oauth2` (ADR 0049): the OAuth2 JWT as the
+          # token of the v3 API, including DPoP binding.
+          - name: oauth2
+            provider: oauth2
+            extra: false
+
+    # Receives the OTLP export of the server that tools/start-api.sh starts
+    # (tests/api/tests/api_v4/observability.rs).
+    services:
+      jaeger:
+        image: quay.io/jaegertracing/jaeger:2.9.0
+        ports:
+          - 4318:4318
+          - 16686:16686
+
+    env:
+      KEYSTONE_TEST_TOKEN_PROVIDER: ${{ matrix.provider }}
+      # Part of the server's feature set: keep identical across all steps and
+      # legs or the server is rebuilt.
+      KEYSTONE_TEST_OTLP_ENDPOINT: http://127.0.0.1:4318
+      JAEGER_QUERY_URL: http://127.0.0.1:16686
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@v7
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libtss2-dev pkg-config
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Install SPIRE server
+        run: |
+          wget https://github.com/spiffe/spire/releases/download/v${SPIRE_VERSION}/spire-${SPIRE_VERSION}-linux-amd64-musl.tar.gz
+          tar -xvf spire-${SPIRE_VERSION}-linux-amd64-musl.tar.gz
+          sudo cp spire-${SPIRE_VERSION}/bin/spire-server /usr/local/bin/
+          sudo cp spire-${SPIRE_VERSION}/bin/spire-agent /usr/local/bin/
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@v2
+        with:
+          shared-key: api
+          # start-api.sh builds the ADR 0025 reference plugin in its own
+          # target dir.
+          workspaces: |
+            . -> target
+            crates/auth-plugin-runtime/tests/fixtures/reference-plugin -> target
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.name == 'fernet' }}
+
+      - name: Run REST API tests
+        run: cargo nextest run -p test_api --profile ci-api --test integration_api_v3 --test integration_api_v4
+
+      - name: Run REST API SCIMv2 tests
+        if: matrix.extra
+        env:
+          # These suites were always run against the default provider.
+          KEYSTONE_TEST_TOKEN_PROVIDER: fernet
+        run: |
+          rm -rf $HOME/.osc
+          cargo nextest run -p test_api --profile ci-api --test scim_v2
+
+      # Real-browser OAuth2 sign-in tests (login/consent/SSO/logout/passkey).
+      # ubuntu-latest ships Chrome and chromedriver ($CHROMEWEBDRIVER).
+      - name: Run browser (WebDriver) OAuth2 tests
+        if: matrix.extra
+        env:
+          # These suites were always run against the default provider.
+          KEYSTONE_TEST_TOKEN_PROVIDER: fernet
+        run: |
+          "$CHROMEWEBDRIVER/chromedriver" --port=4444 > /tmp/chromedriver.log 2>&1 &
+          cargo nextest run -p test_api --profile ci-browser --test integration_api_browser
+
+      - name: Upload state dir as artifact
+        uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: nextest-${{ matrix.name }}
+          path: /tmp/nextest/keystone
+
+      - name: Publish Test Report
+        uses: dorny/test-reporter@v3
+        if: success() || failure() # Run even if tests fail
+        with:
+          name: API Nextest Results (${{ matrix.name }})
+          path: target/nextest/*/junit.xml
+          reporter: java-junit
+
+  # Single required status check: the job name is the one branch protection
+  # expects, so the split above does not change the ruleset.
+  ci-ok:
+    name: Test (x86_64-unknown-linux-gnu)
+    needs: [changes, test, api, features, policy-handler-coverage]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+
+      - name: Require every needed job to pass or be skipped
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -qE '"(failure|cancelled)"'; then
+            exit 1
+          fi
 
   # Gate B1 (security review V3 / issue #977): runs unconditionally, not
   # gated on path filters, so it catches a Rust change that renames/drops an
@@ -340,27 +408,6 @@ jobs:
   # crypto provider at once and so hides single-provider breakage (hardcoded
   # provider calls, a missing cfg, an optional dependency that is not).
   # These jobs exercise the shipping default and each provider on its own.
-  tls-provider-guard:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@v2
-        with:
-          egress-policy: audit
-
-      - uses: actions/checkout@v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: stable
-
-      - name: Check default tree has no aws-lc and no hardcoded provider
-        run: tools/check_tls_provider.sh
-
   features:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -460,40 +507,17 @@ jobs:
       - name: Build and test
         run: ${{ matrix.run }}
 
-  openapi:
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'merge_group'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@v2
-        with:
-          egress-policy: audit
-
-      - uses: actions/checkout@v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: stable
-          targets: ${{ matrix.target }}
-
-      - name: Install protobuf-compiler
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y protobuf-compiler libtss2-dev pkg-config
-
-      - name: Rust Cache
-        uses: swatinem/rust-cache@v2
-        with:
-          shared-key: openapi-build
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Default (ring) leg only: reuses its build.
+      - name: Check default tree has no aws-lc and no hardcoded provider
+        if: matrix.name == 'ring (default)'
+        run: tools/check_tls_provider.sh
 
       - name: Generate OpenAPI
+        if: matrix.name == 'ring (default)' && github.event_name != 'merge_group'
         run: cargo run -p openstack-keystone --bin keystone -- --dump-openapi yaml > openapi.yaml
 
       - name: Upload OpenAPI spec
+        if: matrix.name == 'ring (default)' && github.event_name != 'merge_group'
         uses: actions/upload-artifact@v7
         with:
           name: openapi.spec
