@@ -36,3 +36,15 @@ allow if {
 allow if {
 	"member" in input.credentials.roles
 }
+
+# METADATA
+# description: "A caller may list the trusts they delegated (`trustor_user_id` filter equal to the caller), as Python `identity:list_trusts_for_trustor`."
+allow if {
+	input.target.trust.trustor_user_id == input.credentials.user_id
+}
+
+# METADATA
+# description: "A caller may list the trusts delegated to them (`trustee_user_id` filter equal to the caller), as Python `identity:list_trusts_for_trustee`."
+allow if {
+	input.target.trust.trustee_user_id == input.credentials.user_id
+}

@@ -28,6 +28,5 @@ allow if {
 # METADATA
 # description: "The trustor may delete a trust they created."
 allow if {
-	"member" in input.credentials.roles
 	trust_common.is_trustor(input.existing.trust)
 }

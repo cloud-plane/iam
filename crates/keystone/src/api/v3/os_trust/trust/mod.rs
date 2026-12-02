@@ -23,6 +23,8 @@ use crate::keystone::ServiceState;
 mod create;
 mod delete;
 mod list;
+mod role_list;
+mod role_show;
 mod show;
 pub mod types;
 
@@ -30,4 +32,6 @@ pub(super) fn openapi_router() -> OpenApiRouter<ServiceState> {
     OpenApiRouter::new()
         .routes(routes!(list::list, create::create))
         .routes(routes!(show::show, delete::delete))
+        .routes(routes!(role_list::list))
+        .routes(routes!(role_show::show))
 }

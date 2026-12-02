@@ -68,6 +68,8 @@ impl From<api_types::TrustListParameters> for provider_types::TrustListParameter
     fn from(value: api_types::TrustListParameters) -> Self {
         Self {
             include_deleted: value.include_deleted,
+            trustor_user_id: value.trustor_user_id,
+            trustee_user_id: value.trustee_user_id,
             ..Default::default()
         }
     }
@@ -89,5 +91,22 @@ impl From<api_types::TrustCreateRequest> for provider_types::TrustCreate {
             roles: trust.roles.into_iter().map(Into::into).collect(),
             extra: trust.extra,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_parameters_carry_user_filters() {
+        let res: provider_types::TrustListParameters = api_types::TrustListParameters {
+            include_deleted: None,
+            trustor_user_id: Some("trustor".into()),
+            trustee_user_id: Some("trustee".into()),
+        }
+        .into();
+        assert_eq!(res.trustor_user_id.as_deref(), Some("trustor"));
+        assert_eq!(res.trustee_user_id.as_deref(), Some("trustee"));
     }
 }
