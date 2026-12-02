@@ -131,6 +131,7 @@ async fn version(
     let version = VersionBuilder::default()
         .id("v4.0")
         .status(VersionStatus::Stable)
+        .updated(crate::api::common::version_updated())
         .links(vec![link])
         .media_types(vec![MediaType::default()])
         .build()?;

@@ -90,7 +90,7 @@ pub fn metrics_router() -> OpenApiRouter<ServiceState> {
     path = "/",
     description = "Version discovery",
     responses(
-        (status = OK, description = "Versions", body = Versions),
+        (status = MULTIPLE_CHOICES, description = "Versions", body = Versions),
     ),
     tag = "version"
 )]
@@ -105,19 +105,21 @@ async fn version(
                 VersionBuilder::default()
                     .id("v3.14")
                     .status(VersionStatus::Stable)
+                    .updated(crate::api::common::version_updated())
                     .links(vec![Link::new(format!("{host}/v3"))])
                     .media_types(vec![MediaType::default()])
                     .build()?,
                 VersionBuilder::default()
                     .id("v4.0")
                     .status(VersionStatus::Stable)
+                    .updated(crate::api::common::version_updated())
                     .links(vec![Link::new(format!("{host}/v4"))])
                     .media_types(vec![MediaType::default()])
                     .build()?,
             ],
         },
     };
-    Ok((StatusCode::OK, Json(res)).into_response())
+    Ok((StatusCode::MULTIPLE_CHOICES, Json(res)).into_response())
 }
 
 #[cfg(test)]
