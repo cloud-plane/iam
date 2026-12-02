@@ -49,33 +49,33 @@ All cluster management operations use
 `keystone-manage storage <resource> <action>`. Every action except
 `cluster init` and `node join` takes `--cluster-addr <URI>`, the cluster member
 to contact; it defaults to `node_cluster_addr` from the config file when
-omitted. `cluster init` always targets that local address, and `node join`
-takes the member to contact as its positional argument.
+omitted. `cluster init` always targets that local address, and `node join` takes
+the member to contact as its positional argument.
 
-| Command                                                                         | Target      | Description                                                |
-| ------------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------- |
-| `cluster init`                                                                  | local node  | Bootstrap a new single-node cluster                        |
-| `node join <cluster-addr>`                                                      | leader      | Adopt the cluster DEK, then join as a learner              |
-| `peer promote [--cluster-addr] <node-id>`                                       | leader      | Promote a learner to voting member                         |
-| `peer demote [--cluster-addr] <node-id>`                                        | leader      | Demote a voter to non-voting learner                       |
-| `peer remove [--cluster-addr] <node-id>`                                        | leader      | Remove a voter or a learner from the cluster membership    |
-| `leader transfer [--cluster-addr] [<node-id>]`                                  | leader      | Hand leadership over to another voter                      |
-| `peer list [--cluster-addr]`                                                    | any node    | Show cluster peers in a table                              |
-| `node metrics [--cluster-addr]`                                                 | any node    | Show raw cluster metrics and leader status                 |
-| `node status [--cluster-addr]`                                                  | any node    | Show DEK, rotation, quarantine and nonce state of the node |
-| `quarantine clear [--cluster-addr] [--partition <name>]`                        | leader      | Clear a GCM-failure quarantine (default partition `data`)  |
-| `dek rotate [--cluster-addr] [--emergency]`                                     | leader      | Rotate the Data Encryption Key                             |
-| `dek rotate [--cluster-addr] --local-quorum-bypass --justification <text>`      | given node  | Stage a node-local emergency DEK candidate (no quorum)     |
-| `dek confirm-rotate [--cluster-addr] --rotation-id <id>`                        | leader      | Confirm a pending emergency DEK rotation                   |
-| `dek local-emergency list [--cluster-addr]`                                     | given node  | List node-local emergency DEK candidates                   |
-| `dek local-emergency reconcile [--cluster-addr] --rotation-id <id>`             | leader only | Install a node-local emergency DEK candidate through Raft  |
-| `site list [--cluster-addr]`                                                    | leader      | List the registered sites                                  |
-| `site add [--cluster-addr] <name>=<key.pem>[@<version>]...`                     | leader      | Stage a site registration or key replacement               |
-| `site remove [--cluster-addr] --allow-removal <name>...`                        | leader      | Remove sites                                               |
-| `site confirm [--cluster-addr] --change-id <id> [--expect-digest <digest>]`     | leader      | Confirm a staged site change                               |
-| `feed-grant list\|set\|revoke`                                                   | leader      | Manage change-feed grants                                  |
-| `cluster backup [--cluster-addr] --output <file>`                               | leader      | Create an encrypted Fjall snapshot                         |
-| `cluster restore [--cluster-addr] --snapshot <file> [--elect]`                  | leader \*   | Restore an encrypted snapshot to the cluster               |
+| Command                                                                     | Target      | Description                                                |
+| --------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------- |
+| `cluster init`                                                              | local node  | Bootstrap a new single-node cluster                        |
+| `node join <cluster-addr>`                                                  | leader      | Adopt the cluster DEK, then join as a learner              |
+| `peer promote [--cluster-addr] <node-id>`                                   | leader      | Promote a learner to voting member                         |
+| `peer demote [--cluster-addr] <node-id>`                                    | leader      | Demote a voter to non-voting learner                       |
+| `peer remove [--cluster-addr] <node-id>`                                    | leader      | Remove a voter or a learner from the cluster membership    |
+| `leader transfer [--cluster-addr] [<node-id>]`                              | leader      | Hand leadership over to another voter                      |
+| `peer list [--cluster-addr]`                                                | any node    | Show cluster peers in a table                              |
+| `node metrics [--cluster-addr]`                                             | any node    | Show raw cluster metrics and leader status                 |
+| `node status [--cluster-addr]`                                              | any node    | Show DEK, rotation, quarantine and nonce state of the node |
+| `quarantine clear [--cluster-addr] [--partition <name>]`                    | leader      | Clear a GCM-failure quarantine (default partition `data`)  |
+| `dek rotate [--cluster-addr] [--emergency]`                                 | leader      | Rotate the Data Encryption Key                             |
+| `dek rotate [--cluster-addr] --local-quorum-bypass --justification <text>`  | given node  | Stage a node-local emergency DEK candidate (no quorum)     |
+| `dek confirm-rotate [--cluster-addr] --rotation-id <id>`                    | leader      | Confirm a pending emergency DEK rotation                   |
+| `dek local-emergency list [--cluster-addr]`                                 | given node  | List node-local emergency DEK candidates                   |
+| `dek local-emergency reconcile [--cluster-addr] --rotation-id <id>`         | leader only | Install a node-local emergency DEK candidate through Raft  |
+| `site list [--cluster-addr]`                                                | leader      | List the registered sites                                  |
+| `site add [--cluster-addr] <name>=<key.pem>[@<version>]...`                 | leader      | Stage a site registration or key replacement               |
+| `site remove [--cluster-addr] --allow-removal <name>...`                    | leader      | Remove sites                                               |
+| `site confirm [--cluster-addr] --change-id <id> [--expect-digest <digest>]` | leader      | Confirm a staged site change                               |
+| `feed-grant list\|set\|revoke`                                              | leader      | Manage change-feed grants                                  |
+| `cluster backup [--cluster-addr] --output <file>`                           | leader      | Create an encrypted Fjall snapshot                         |
+| `cluster restore [--cluster-addr] --snapshot <file> [--elect]`              | leader \*   | Restore an encrypted snapshot to the cluster               |
 
 **Leader targeting.** Membership changes, DEK rotations, quarantine clearing,
 backup and restore into a running cluster must be proposed by the Raft leader. A
@@ -89,8 +89,8 @@ redirect; it prints the leader's address so the operator can first check that
 the leader holds the candidate. (\*) Disaster-recovery `restore` into an
 uninitialized node runs on the given node.
 
-`peer demote` and `peer remove` of the current leader first hand leadership over to
-another voter (the same operation as `leader transfer`), wait until it leads,
+`peer demote` and `peer remove` of the current leader first hand leadership over
+to another voter (the same operation as `leader transfer`), wait until it leads,
 and then apply the change on the new leader, so writes are not interrupted by an
 election. Run `leader transfer` before a planned restart of the leader node for
 the same reason. A voter that lags the leader rejects the transfer; the command
@@ -404,11 +404,10 @@ so the answer is never older than an acknowledged write. If the follower has
 applied up to the watermark of every keyspace involved, it reads locally;
 otherwise it waits within the `ensure_linearizable_*` budget and then forwards
 the read as before. A hot keyspace therefore gains little, and the quorum round
-trip stays. The Prometheus counters
-`keystone_raft_follower_reads_served_total` and
-`keystone_raft_follower_reads_fallback_total` show how many reads took each way.
-The option is off by default. Peers that run an older version do not serve the
-watermark request, and the follower forwards to them as before.
+trip stays. The Prometheus counters `keystone_raft_follower_reads_served_total`
+and `keystone_raft_follower_reads_fallback_total` show how many reads took each
+way. The option is off by default. Peers that run an older version do not serve
+the watermark request, and the follower forwards to them as before.
 
 ---
 
@@ -1116,9 +1115,8 @@ and backups, and wins over the configuration on every node.
 `keystone-manage storage site list` lists the sites, and
 `site add <name>=<public-key.pem>[@<version>]` and `site remove <name>` change
 the list (each takes several arguments). `site remove` also needs
-`--allow-removal`. An add or
-key replacement is staged and prints a `change_id`; a second operator applies it
-with
+`--allow-removal`. An add or key replacement is staged and prints a `change_id`;
+a second operator applies it with
 `keystone-manage storage site confirm --change-id <id> --expect-digest <digest>`.
 The initiator passes the `change_id` and the digest to the second operator over
 a separate channel. `site confirm` fetches the staged list from the leader
@@ -1129,9 +1127,9 @@ applied. Without `--expect-digest` the command asks the operator to type `yes`
 after comparing the fingerprints. The fingerprints, key versions and digest are
 in the `SITES_CHANGE_STAGED` and `SITES_SET` audit events.
 
-To add a site, first run `SetSites` (`storage site add`) with the full new
-list (on the leader, as an operator; the answering node's own site must stay in
-it), then start and join the new site's node.
+To add a site, first run `SetSites` (`storage site add`) with the full new list
+(on the leader, as an operator; the answering node's own site must stay in it),
+then start and join the new site's node.
 
 A list that adds a site or replaces a site's public key or key version gives
 that key's holder access to the DEK, so it needs two operators, like an
@@ -1228,7 +1226,8 @@ keystone-manage storage cluster init
 ```
 
 Node 1 becomes the leader of a 1-node cluster. Wait for it to report a leader
-(check `keystone-manage storage node metrics --cluster-addr https://10.0.0.1:8310`).
+(check
+`keystone-manage storage node metrics --cluster-addr https://10.0.0.1:8310`).
 
 **Step 3 — Add learners.**
 
@@ -1364,8 +1363,8 @@ volume it initializes a new single-node cluster, splitting it off from the
 running one. If its volume is lost, start it with `auto_bootstrap = false` so it
 stays uninitialized, remove the stale member with
 `keystone-manage storage peer remove 0` from the operator workload, run
-`keystone-manage storage node join <address of a live member>` in `keystone-rs-0` and
-promote it again (see [Adding Nodes](#adding-nodes)).
+`keystone-manage storage node join <address of a live member>` in
+`keystone-rs-0` and promote it again (see [Adding Nodes](#adding-nodes)).
 
 The readiness probe uses `/ready`, which returns 503 while the storage is not
 initialized or reports a recoverable Raft issue (no known leader, a stale quorum
@@ -1774,11 +1773,11 @@ retention limits every ten minutes.
 
 #### Priority outbox
 
-A driver can emit an event as `priority`. Priority events (revocations) are
-kept in their own outbox with their own floor and pruned separately, so a burst
-of bulk events cannot delay them or push them out of retention. A subscriber
-reads them with `SubscribeRequest.priority = true`, under the same grants and
-epoch as the normal stream. The priority stream beats every second whatever
+A driver can emit an event as `priority`. Priority events (revocations) are kept
+in their own outbox with their own floor and pruned separately, so a burst of
+bulk events cannot delay them or push them out of retention. A subscriber reads
+them with `SubscribeRequest.priority = true`, under the same grants and epoch as
+the normal stream. The priority stream beats every second whatever
 `feed_heartbeat_secs` says, and a voter serves it only while it has heard from
 the leader within the last 2 seconds (the leader always can); otherwise the
 stream ends and the consumer reconnects to another voter.
@@ -1814,12 +1813,12 @@ A heartbeat of a priority stream tells keystone that the revocation state of
 that authority is current: the source sends one only when it has no event left
 for the consumer, and the consumer has applied every event before it. An event
 alone does not count, since a consumer that reconnects after an outage first
-receives a backlog. When a token issued by another
-authority is validated and its stream was last heard from more than
-`[revoke] revocation_max_staleness` seconds ago (default 30), or never, the
-request carries `input.credentials.revocation_stale`. The policies of sensitive
-actions (trust create, credential create and update, user update and delete)
-deny it; reads keep working. Tokens of the local authority are not affected.
+receives a backlog. When a token issued by another authority is validated and
+its stream was last heard from more than `[revoke] revocation_max_staleness`
+seconds ago (default 30), or never, the request carries
+`input.credentials.revocation_stale`. The policies of sensitive actions (trust
+create, credential create and update, user update and delete) deny it; reads
+keep working. Tokens of the local authority are not affected.
 `keystone_revocation_event_age_seconds{authority}` shows how long events take to
 arrive, `keystone_revocation_head_age_seconds{authority}` how long ago the
 stream was last heard from, and `keystone_revocation_stale_decisions_total`
@@ -1847,19 +1846,19 @@ driver = raft
 authority-b = authority-b.example.org:7443
 ```
 
-The source must grant this node the `revocation` kind (`keystone-manage storage
-feed-grant`). Until a foreign token is accepted, the events are mirrored and
-the stream is tracked (`keystone_revocation_head_age_seconds`), but they revoke
-nothing.
+The source must grant this node the `revocation` kind
+(`keystone-manage storage feed-grant`). Until a foreign token is accepted, the
+events are mirrored and the stream is tracked
+(`keystone_revocation_head_age_seconds`), but they revoke nothing.
 
 #### Keyspace revisions
 
-`StorageApi::keyspace_revision` returns an opaque revision of a keyspace on
-this node. Equal values mean the keyspace did not change in between, so a
-driver can keep a small keyspace in memory and reload it only when the revision
-moves. The leader answers after a `ReadIndex`; a follower asked for a
-linearizable answer returns nothing and the caller reads through. Revisions are
-not replicated and are only comparable with ones from the same node.
+`StorageApi::keyspace_revision` returns an opaque revision of a keyspace on this
+node. Equal values mean the keyspace did not change in between, so a driver can
+keep a small keyspace in memory and reload it only when the revision moves. The
+leader answers after a `ReadIndex`; a follower asked for a linearizable answer
+returns nothing and the caller reads through. Revisions are not replicated and
+are only comparable with ones from the same node.
 
 ### Consuming a feed
 
@@ -1923,3 +1922,31 @@ grace period, so a crash between claim and publication does not hold a name
 forever. Only the holder confirms, renames or releases. Domain names, role names
 and base URLs are compared case insensitively (a base URL also without a
 trailing slash); domain ids exactly.
+
+### Principal pointers (ADR 0045 section 8)
+
+Grants are keyed by their target, so "where can this user act" would scatter
+over every authority. The authority that holds a grant for a principal of
+another authority publishes a pointer to the principal's home, which keeps a
+reverse index and answers locally (`keystone-principal-index-raft`).
+
+- Add `principal_pointer` to `feed_kinds` on the authority that holds the
+  grants. The event belongs to the domain of the principal, so the home needs a
+  feed grant for that kind and domain, and consumes the feed with one
+  `PointerSink` per source authority, built with the base URL of the home.
+- A pointer is per grant: removing one of two grants of a principal at an
+  authority keeps the pointer of the other.
+- The home files a pointer under the authority of the subscription, never the
+  one in the event, and drops a pointer whose domain it does not serve or whose
+  issuer is not exactly `<base url>/v4/oauth2/<domain>` of this home.
+- The grant is written in its own backend (SQL, OpenFGA), not in the same
+  transaction as its pointer, so the index is a hint. An empty answer means
+  "unknown": ask the parts of the domain. `PointerPublisher::reconcile` repairs
+  the source side from the authoritative list of grants: it also re-emits the
+  pointers stored while the feed kind was off, so run it after enabling the
+  kind. `reconcile_with` reads the list under the write lock of the publisher.
+- A mesh token for an audience carries the groups of the user that hold a grant
+  there and no others (`PointerIndex::groups_for_audience`).
+
+The crate is not wired into the assignment providers or started from
+configuration yet; both are follow-ups.
