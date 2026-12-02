@@ -131,11 +131,91 @@ fn fill_scope(response: TokenBuilder, authz: &AuthzInfo) -> Result<TokenBuilder,
                 domain: tpi.project_domain.clone().into(),
             })
             .trust(&tpi.trust),
-        ScopeInfo::Unscoped => response,
+        // An unscoped token carries neither roles nor a catalog (parity with
+        // python keystone), even when an empty role list was resolved.
+        ScopeInfo::Unscoped => return Ok(response),
     };
 
     Ok(match authz.effective_roles() {
         Some(roles) => response.roles(roles.iter().cloned().map(Into::into).collect::<Vec<_>>()),
         None => response,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use openstack_keystone_core_types::resource::{Domain as CoreDomain, DomainRef};
+    use openstack_keystone_core_types::role::RoleRef;
+    use openstack_keystone_core_types::token::{FernetToken, UnscopedPayload};
+
+    use super::*;
+
+    fn vsc_with_authz(authz: AuthzInfo) -> ValidatedSecurityContext {
+        let user_domain = CoreDomain {
+            id: "user_domain_id".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        ValidatedSecurityContext::test_new(
+            SecurityContext::test_build()
+                .authentication_context(AuthenticationContext::Password)
+                .principal(PrincipalInfo {
+                    identity: IdentityInfo::User(
+                        UserIdentityInfoBuilder::default()
+                            .user_id("bar")
+                            .user_domain(user_domain)
+                            .build()
+                            .unwrap(),
+                    ),
+                })
+                .token(FernetToken::Unscoped(UnscopedPayload {
+                    user_id: "bar".into(),
+                    ..Default::default()
+                }))
+                .authorization(authz)
+                .build(),
+        )
+    }
+
+    /// An unscoped token has no `roles` key, even when an empty role list was
+    /// resolved (python keystone parity, tempest `test_rescope_token`).
+    #[test]
+    fn test_unscoped_token_has_no_roles() {
+        let authz = AuthzInfoBuilder::default()
+            .scope(ScopeInfo::Unscoped)
+            .roles(Vec::<RoleRef>::new())
+            .build()
+            .unwrap();
+        let token = TokenBuilder::try_from(&vsc_with_authz(authz))
+            .unwrap()
+            .build()
+            .unwrap();
+        assert!(token.roles.is_none());
+        assert!(token.project.is_none());
+        assert!(token.domain.is_none());
+    }
+
+    /// A scoped token keeps reporting its resolved roles.
+    #[test]
+    fn test_scoped_token_keeps_roles() {
+        let authz = AuthzInfoBuilder::default()
+            .scope(ScopeInfo::Domain(DomainRef {
+                id: "user_domain_id".into(),
+                enabled: true,
+                ..Default::default()
+            }))
+            .roles(vec![RoleRef {
+                id: "rid".into(),
+                name: Some("member".into()),
+                domain_id: None,
+            }])
+            .build()
+            .unwrap();
+        let token = TokenBuilder::try_from(&vsc_with_authz(authz))
+            .unwrap()
+            .build()
+            .unwrap();
+        assert_eq!(token.roles.map(|r| r.len()), Some(1));
+        assert!(token.domain.is_some());
+    }
 }
