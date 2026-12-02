@@ -16,6 +16,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::keystone::ServiceState;
 
+pub mod catalog;
 pub mod domain;
 pub mod project;
 pub mod token;
@@ -23,6 +24,7 @@ pub mod token;
 pub(super) fn openapi_router() -> OpenApiRouter<ServiceState> {
     OpenApiRouter::new()
         .nest("/tokens", token::openapi_router())
+        .nest("/catalog", catalog::openapi_router())
         .nest("/domains", domain::openapi_router())
         .nest("/projects", project::openapi_router())
 }
