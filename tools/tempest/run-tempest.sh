@@ -30,12 +30,22 @@ envsubst </etc/tempest/tempest.conf.template >"${WORKSPACE}/etc/tempest.conf"
 cd "${WORKSPACE}"
 
 echo "=== Running tempest identity tests against target=${TEMPEST_TARGET} (${OS_AUTH_URL}) ==="
-tempest run --config-file "${WORKSPACE}/etc/tempest.conf" --regex "${TEMPEST_REGEX}"
-RESULT=$?
+tempest run --config-file "${WORKSPACE}/etc/tempest.conf" --regex "${TEMPEST_REGEX}" |
+  tee /tmp/tempest-run.log
+RESULT=${PIPESTATUS[0]}
 
 echo ""
 echo "===== FAILED TESTS (target=${TEMPEST_TARGET}) ====="
-stestr failing --list >/tmp/failed-tests.txt 2>/dev/null
+# `stestr failing` reads the subunit stream, which breaks ("Length too
+# long") on very large attachments and then silently reports nothing.
+# Build the list from the run output instead (per-test result lines), and
+# union it with stestr's own list for the cases where that still works.
+{
+  sed -En 's/^(\[[^]]*\] )?\{[0-9]+\} (.*[^ ]) (\[[0-9.]+s\] )?\.\.\. FAILED$/\2/p' \
+    /tmp/tempest-run.log
+  stestr failing --list 2>/dev/null
+} | sed -E 's/ \[[0-9.]+s\]$//' |
+  grep -E '^(tempest\.|setUpClass|tearDownClass)' | sort -u >/tmp/failed-tests.txt
 if [ -s /tmp/failed-tests.txt ]; then
   cat /tmp/failed-tests.txt
 else
