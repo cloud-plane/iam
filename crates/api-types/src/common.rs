@@ -54,6 +54,29 @@ where
     }
 }
 
+/// Python Keystone returns application credential expiry as a naive UTC
+/// `datetime.isoformat()` (no `Z`, fractional part only when non-zero), and
+/// clients such as tempest compare it verbatim to the value they sent.
+pub(crate) fn serialize_optional_naive_datetime<S>(
+    dt: &Option<DateTime<Utc>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    match dt {
+        Some(dt) => {
+            let format = if dt.timestamp_subsec_micros() == 0 {
+                "%Y-%m-%dT%H:%M:%S"
+            } else {
+                "%Y-%m-%dT%H:%M:%S%.6f"
+            };
+            serializer.serialize_some(&dt.format(format).to_string())
+        }
+        None => serializer.serialize_none(),
+    }
+}
+
 pub(crate) fn serialize_secret_string<S>(
     secret: &SecretString,
     serializer: S,
