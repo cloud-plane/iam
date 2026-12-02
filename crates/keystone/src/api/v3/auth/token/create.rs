@@ -26,6 +26,7 @@ use validator::Validate;
 use cadf::Initiator;
 use openstack_keystone_api_types::v3::auth::token::TokenBuilder;
 use openstack_keystone_core::auth::ValidatedSecurityContext;
+use openstack_keystone_core_types::assignment::RoleAssignmentListParametersBuilder;
 use openstack_keystone_core_types::auth::*;
 use openstack_keystone_core_types::oauth2_client::Confirmation;
 
@@ -151,6 +152,8 @@ async fn create_inner(
                 name: None,
                 domain: None,
             }))
+        } else if req.auth.scope.is_none() {
+            default_project_scope(state, &ctx).await?
         } else {
             req.auth.scope.clone().map(Into::into)
         };
@@ -225,6 +228,73 @@ async fn create_inner(
     )
         .into_response();
     Ok((vsc, response))
+}
+
+/// Scope an unscoped password login to the default project of the user.
+///
+/// Same as in python keystone: a user with a `default_project_id` that is an
+/// existing, enabled project of an enabled domain, on which the user holds a
+/// role, gets a token scoped to it. Anything else yields an unscoped token.
+/// An explicit `"scope": "unscoped"` request is not touched, and neither are
+/// logins by other methods (token, federation, ...) or restricted tokens.
+async fn default_project_scope(
+    state: &ServiceState,
+    ctx: &SecurityContext,
+) -> Result<Option<ProviderScope>, KeystoneApiError> {
+    if !matches!(
+        ctx.authentication_context(),
+        AuthenticationContext::Password | AuthenticationContext::WebauthN
+    ) || ctx.token_restriction().is_some()
+    {
+        return Ok(None);
+    }
+    let IdentityInfo::User(identity) = &ctx.principal().identity else {
+        return Ok(None);
+    };
+    let exec = ExecutionContext::internal(state);
+    let default_project_id = match &identity.user {
+        Some(user) => user.default_project_id.clone(),
+        None => state
+            .provider
+            .get_identity_provider()
+            .get_user(&exec, &identity.user_id)
+            .await?
+            .and_then(|user| user.default_project_id),
+    };
+    let Some(project_id) = default_project_id else {
+        return Ok(None);
+    };
+    let resource = state.provider.get_resource_provider();
+    let Some(project) = resource.get_project(&exec, &project_id).await? else {
+        return Ok(None);
+    };
+    if !project.enabled {
+        return Ok(None);
+    }
+    match resource.get_domain(&exec, &project.domain_id).await? {
+        Some(domain) if domain.enabled => {}
+        _ => return Ok(None),
+    }
+    let assignments = state
+        .provider
+        .get_assignment_provider()
+        .list_role_assignments(
+            &exec,
+            &RoleAssignmentListParametersBuilder::default()
+                .user_id(identity.user_id.clone())
+                .project_id(project_id.clone())
+                .effective(true)
+                .build()?,
+        )
+        .await?;
+    if assignments.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(ProviderScope::Project(ScopeProject {
+        id: Some(project_id),
+        name: None,
+        domain: None,
+    })))
 }
 
 /// The sender constraint requested by a `DPoP` proof sent with the request
