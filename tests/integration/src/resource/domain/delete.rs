@@ -19,13 +19,25 @@ use tracing_test::traced_test;
 use crate::common::get_state;
 use crate::create_domain;
 use openstack_keystone_core::auth::ExecutionContext;
-use openstack_keystone_core_types::resource::{DomainUpdateBuilder, ProjectOptionsBuilder};
+use openstack_keystone_core_types::resource::{
+    DomainUpdateBuilder, ProjectOptionsBuilder, ResourceProviderError,
+};
 
 #[traced_test]
 #[tokio::test]
 async fn test_delete() -> Result<()> {
     let (state, _tmp) = get_state().await?;
     let domain = create_domain!(state)?;
+
+    state
+        .provider
+        .get_resource_provider()
+        .update_domain(
+            &ExecutionContext::internal(&state),
+            &domain.id,
+            DomainUpdateBuilder::default().enabled(false).build()?,
+        )
+        .await?;
 
     state
         .provider
@@ -39,6 +51,34 @@ async fn test_delete() -> Result<()> {
             .get_domain(&ExecutionContext::internal(&state), &domain.id)
             .await?
             .is_none()
+    );
+    Ok(())
+}
+
+/// An enabled domain is not deleted, even when it is empty.
+#[traced_test]
+#[tokio::test]
+async fn test_delete_enabled_refused() -> Result<()> {
+    let (state, _tmp) = get_state().await?;
+    let domain = create_domain!(state)?;
+
+    let result = state
+        .provider
+        .get_resource_provider()
+        .delete_domain(&ExecutionContext::internal(&state), &domain.id)
+        .await;
+    assert!(
+        matches!(result, Err(ResourceProviderError::DomainEnabled(_))),
+        "{result:?}"
+    );
+    assert!(
+        state
+            .provider
+            .get_resource_provider()
+            .get_domain(&ExecutionContext::internal(&state), &domain.id)
+            .await?
+            .is_some(),
+        "the refused delete leaves the domain"
     );
     Ok(())
 }
@@ -77,6 +117,16 @@ async fn test_delete_blocked_when_immutable() -> Result<()> {
             DomainUpdateBuilder::default()
                 .options(ProjectOptionsBuilder::default().immutable(false).build()?)
                 .build()?,
+        )
+        .await?;
+
+    state
+        .provider
+        .get_resource_provider()
+        .update_domain(
+            &ExecutionContext::internal(&state),
+            &domain.id,
+            DomainUpdateBuilder::default().enabled(false).build()?,
         )
         .await?;
 

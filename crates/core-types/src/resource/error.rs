@@ -84,10 +84,9 @@ pub enum ResourceProviderError {
     #[error("resource {0} is immutable")]
     Immutable(String),
 
-    /// The domain is enabled and still owns projects, users or groups, so
-    /// deleting it would delete them as well. Disable the domain first (the
-    /// same precondition Python Keystone enforces for any domain delete).
-    #[error("domain {0} is enabled and not empty, disable it before deleting it")]
+    /// The domain is enabled. Disable the domain first: Python Keystone
+    /// enforces the same precondition for any domain delete.
+    #[error("domain {0} is enabled, disable it before deleting it")]
     DomainEnabled(String),
 
     /// OAuth2 signing key provider error, surfaced when provisioning a

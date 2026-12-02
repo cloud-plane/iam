@@ -204,6 +204,7 @@ struct Fixture {
     project: ProjectGuard,
     role: RoleGuard,
     grant: ServiceGrant,
+    _domain: AsyncResourceGuard<openstack_keystone_core_types::resource::Domain, ServiceState>,
 }
 
 /// One user with `role` on one project, one same-domain service, and a
@@ -226,6 +227,7 @@ async fn fixture() -> Result<Fixture> {
         project,
         role,
         grant,
+        _domain: domain,
     })
 }
 

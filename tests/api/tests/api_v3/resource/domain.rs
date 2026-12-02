@@ -20,6 +20,7 @@ use openstack_keystone_api_types::v3::domain::*;
 use openstack_keystone_api_types::v3::project::ProjectOptionsBuilder;
 use openstack_sdk::AsyncOpenStack;
 
+use test_api::asserts::assert_forbidden;
 use test_api::guard::ResourceGuard;
 use test_api::resource::domain::*;
 use test_api::resource::*;
@@ -252,6 +253,21 @@ async fn test_domain_delete() -> Result<()> {
             .name(Uuid::new_v4().to_string())
             .enabled(true)
             .build()?,
+    )
+    .await?;
+    // Python Keystone: an enabled domain must be disabled before the delete.
+    assert_forbidden(
+        delete_domain(&test_client, &domain.id).await,
+        "an enabled domain must not be deleted",
+    );
+    get_domain(&test_client, &domain.id)
+        .await?
+        .expect("the refused delete leaves the domain");
+
+    update_domain(
+        &test_client,
+        &domain.id,
+        DomainUpdateBuilder::default().enabled(false).build()?,
     )
     .await?;
     delete_domain(&test_client, &domain.id).await?;

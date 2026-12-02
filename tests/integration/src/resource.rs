@@ -29,7 +29,26 @@ use crate::common::*;
 use crate::impl_deleter;
 
 impl_deleter!(Service, Project, get_resource_provider, delete_project);
-impl_deleter!(Service, Domain, get_resource_provider, delete_domain);
+/// A domain must be disabled before it can be deleted.
+impl ResourceDeleter<Domain> for Arc<Service> {
+    fn delete(&self, resource: Domain) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            let exec = ExecutionContext::internal(self);
+            let provider = self.provider.get_resource_provider();
+            let _ = provider
+                .update_domain(
+                    &exec,
+                    &resource.id,
+                    DomainUpdateBuilder::default()
+                        .enabled(false)
+                        .build()
+                        .unwrap(),
+                )
+                .await;
+            let _ = provider.delete_domain(&exec, &resource.id).await;
+        })
+    }
+}
 
 pub async fn create_project(
     state: &ServiceState,
