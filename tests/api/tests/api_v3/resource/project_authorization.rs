@@ -132,15 +132,29 @@ async fn test_project_create_forbidden_project_scoped_manager() -> Result<()> {
 async fn test_project_show_forbidden_project_scoped_manager() -> Result<()> {
     let admin = get_system_scope_session().await?;
     let manager = ProjectScopedUser::provision(&admin, "default", "manager").await?;
-    let result = get_project(&manager.session, &manager.project.id)
-        .await
-        .map(|_| ());
+    let other = create_project(&admin, project_create()?).await?;
+    let result = get_project(&manager.session, &other.id).await.map(|_| ());
 
+    warn_on_cleanup_failure("other project", other.delete().await);
     manager.cleanup().await?;
     assert_forbidden(
         result,
-        "a project-scoped reader must not show projects without domain scope",
+        "a project-scoped caller must not show another project without domain scope",
     );
+    Ok(())
+}
+
+/// A caller scoped to a project may show it (python-keystone
+/// `project_id:%(target.project.id)s`).
+#[tokio::test]
+async fn test_project_show_own_project_scoped_manager() -> Result<()> {
+    let admin = get_system_scope_session().await?;
+    let manager = ProjectScopedUser::provision(&admin, "default", "manager").await?;
+    let result = get_project(&manager.session, &manager.project.id).await;
+
+    let project_id = manager.project.id.clone();
+    manager.cleanup().await?;
+    assert_eq!(result?.id, project_id);
     Ok(())
 }
 
@@ -265,6 +279,34 @@ async fn test_project_create_rejects_revoked_token() -> Result<()> {
 async fn test_project_show_hierarchy_forbidden_project_scoped_manager() -> Result<()> {
     let admin = get_system_scope_session().await?;
     let manager = ProjectScopedUser::provision(&admin, "default", "manager").await?;
+    let other = create_project(&admin, project_create()?).await?;
+    let result = get_project_hierarchy(
+        &manager.session,
+        &other.id,
+        ProjectHierarchyQuery {
+            parents_as_list: true,
+            subtree_as_list: true,
+            ..Default::default()
+        },
+    )
+    .await;
+
+    warn_on_cleanup_failure("other project", other.delete().await);
+    manager.cleanup().await?;
+    assert_forbidden(
+        result,
+        "hierarchy parameters must not bypass the project show policy",
+    );
+    Ok(())
+}
+
+/// A caller scoped to a project may show it (python-keystone
+/// `project_id:%(target.project.id)s`). The requested hierarchy only
+/// contains projects the caller may read, here none.
+#[tokio::test]
+async fn test_project_show_hierarchy_own_project_scoped_manager() -> Result<()> {
+    let admin = get_system_scope_session().await?;
+    let manager = ProjectScopedUser::provision(&admin, "default", "manager").await?;
     let result = get_project_hierarchy(
         &manager.session,
         &manager.project.id,
@@ -276,11 +318,12 @@ async fn test_project_show_hierarchy_forbidden_project_scoped_manager() -> Resul
     )
     .await;
 
+    let project_id = manager.project.id.clone();
     manager.cleanup().await?;
-    assert_forbidden(
-        result,
-        "hierarchy parameters must not bypass the project show policy",
-    );
+    let body = result?;
+    assert_eq!(body["id"], project_id);
+    assert_eq!(body["parents"], serde_json::json!([]));
+    assert_eq!(body["subtree"], serde_json::json!([]));
     Ok(())
 }
 
