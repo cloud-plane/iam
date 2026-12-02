@@ -51,14 +51,12 @@ pub(super) async fn update(
 
     // Fetch the current project to pass it as existing object into the
     // policy evaluation
-    let current = state
-        .provider
-        .get_resource_provider()
-        .get_project(
-            &ExecutionContext::from_auth(&state, &user_auth),
-            &project_id,
-        )
-        .await?;
+    let current = super::domain::get_project_or_domain(
+        &state,
+        &ExecutionContext::from_auth(&state, &user_auth),
+        &project_id,
+    )
+    .await?;
 
     let existing_project = current.as_ref().map(|c| PolicyObject::single("project", c));
 
@@ -73,6 +71,24 @@ pub(super) async fn update(
         .await?;
 
     match current {
+        Some(current) if current.is_domain => {
+            let domain = state
+                .provider
+                .get_resource_provider()
+                .update_domain(
+                    &ExecutionContext::from_auth(&state, &user_auth),
+                    &project_id,
+                    super::domain::update_params(req.into()),
+                )
+                .await?;
+            Ok((
+                StatusCode::OK,
+                Json(ProjectResponse {
+                    project: Project::from(super::domain::as_project(domain)),
+                }),
+            )
+                .into_response())
+        }
         Some(_) => {
             let project = state
                 .provider
@@ -119,6 +135,7 @@ mod tests {
     #[tokio::test]
     async fn test_update_success() {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")
@@ -188,6 +205,8 @@ mod tests {
     #[tokio::test]
     async fn test_update_not_found() {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")
@@ -232,6 +251,7 @@ mod tests {
     #[tokio::test]
     async fn test_update_forbidden() {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")

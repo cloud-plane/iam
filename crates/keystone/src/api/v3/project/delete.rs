@@ -41,11 +41,12 @@ pub async fn remove(
     Path(id): Path<String>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
-    let current = state
-        .provider
-        .get_resource_provider()
-        .get_project(&ExecutionContext::from_auth(&state, &user_auth), &id)
-        .await?;
+    let current = super::domain::get_project_or_domain(
+        &state,
+        &ExecutionContext::from_auth(&state, &user_auth),
+        &id,
+    )
+    .await?;
 
     state
         .policy_enforcer
@@ -57,6 +58,14 @@ pub async fn remove(
         )
         .await?;
     match current {
+        Some(current) if current.is_domain => {
+            state
+                .provider
+                .get_resource_provider()
+                .delete_domain(&ExecutionContext::from_auth(&state, &user_auth), &id)
+                .await?;
+            Ok((StatusCode::NO_CONTENT).into_response())
+        }
         Some(_) => {
             state
                 .provider
@@ -94,6 +103,8 @@ mod tests {
     async fn test_delete() {
         let mut provider = Provider::mocked_builder();
         let mut mock = MockResourceProvider::default();
+        mock.expect_get_domain().returning(|_, _| Ok(None));
+        mock.expect_get_domain().returning(|_, _| Ok(None));
         mock.expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")
             .returning(|_, _| Ok(None));
@@ -153,6 +164,8 @@ mod tests {
     async fn test_delete_not_found_not_allowed() {
         let mut provider = Provider::mocked_builder();
         let mut mock = MockResourceProvider::default();
+        mock.expect_get_domain().returning(|_, _| Ok(None));
+        mock.expect_get_domain().returning(|_, _| Ok(None));
         mock.expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")
             .returning(|_, _| Ok(None));

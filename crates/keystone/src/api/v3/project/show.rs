@@ -54,11 +54,7 @@ pub(crate) async fn get_visible_project(
     user_auth: &ValidatedSecurityContext,
     project_id: &str,
 ) -> Result<ProviderProject, KeystoneApiError> {
-    let current = state
-        .provider
-        .get_resource_provider()
-        .get_project(ctx, project_id)
-        .await?;
+    let current = super::domain::get_project_or_domain(state, ctx, project_id).await?;
 
     state
         .policy_enforcer
@@ -275,6 +271,8 @@ mod tests {
     #[tokio::test]
     async fn test_get() {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")
@@ -348,7 +346,7 @@ mod tests {
                 )),
                 is_domain: false,
                 name: "project_name".into(),
-                parent_id: None,
+                parent_id: Some("did".into()),
                 options: Default::default(),
             },
             res.project,
@@ -358,6 +356,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_not_allowed() {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")
@@ -411,6 +410,7 @@ mod tests {
 
     fn hierarchy_mock() -> MockResourceProvider {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "p2")

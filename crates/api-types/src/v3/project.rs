@@ -449,6 +449,15 @@ pub struct ProjectListParameters {
     #[cfg_attr(feature = "validate", validate(length(max = 255)))]
     pub name: Option<String>,
 
+    /// List the projects acting as domains (`true`) instead of the regular
+    /// projects (`false`, the default).
+    #[serde(default, deserialize_with = "crate::deserialize_lenient_bool_opt")]
+    pub is_domain: Option<bool>,
+
+    /// Filter projects by the parent project (or domain) ID.
+    #[cfg_attr(feature = "validate", validate(length(max = 64)))]
+    pub parent_id: Option<String>,
+
     /// Filter projects by the `enabled` flag.
     #[serde(default, deserialize_with = "crate::deserialize_lenient_bool_opt")]
     pub enabled: Option<bool>,

@@ -48,6 +48,14 @@ pub(super) async fn create(
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     // Validate the request
     payload.validate()?;
+    // A project acting as a domain has no owning domain. Without this check
+    // the domain given here would satisfy the domain-scoped `manager` rule of
+    // the project policy while a domain is created.
+    if payload.project.is_domain && payload.project.domain_id.is_some() {
+        return Err(KeystoneApiError::BadRequest(
+            "domain_id must not be specified when is_domain is true".into(),
+        ));
+    }
 
     state
         .policy_enforcer
@@ -59,15 +67,35 @@ pub(super) async fn create(
         )
         .await?;
 
-    // Create the project
-    let created_project = state
-        .provider
-        .get_resource_provider()
-        .create_project(
-            &ExecutionContext::from_auth(&state, &user_auth),
-            payload.project.into(),
-        )
-        .await?;
+    // A project acting as a domain is a domain: the domain policy applies too.
+    if payload.project.is_domain {
+        state
+            .policy_enforcer
+            .enforce_serialized(
+                "identity/resource/domain/create",
+                &user_auth,
+                &policy_object!({"domain": {
+                    "name": payload.project.name,
+                    "description": payload.project.description,
+                    "enabled": payload.project.enabled,
+                }}),
+                None,
+            )
+            .await?;
+    }
+    // A project acting as a domain is a domain.
+    let ctx = ExecutionContext::from_auth(&state, &user_auth);
+    let resource = state.provider.get_resource_provider();
+    let created_project = if payload.project.is_domain {
+        let domain = resource
+            .create_domain(&ctx, super::domain::create_params(payload.project.into()))
+            .await?;
+        super::domain::as_project(domain)
+    } else {
+        resource
+            .create_project(&ctx, payload.project.into())
+            .await?
+    };
 
     // Return response with 201 CREATED status
     Ok((
@@ -199,6 +227,132 @@ mod tests {
                     .header(header::CONTENT_TYPE, "application/json")
                     .method("POST")
                     .body(Body::from(serde_json::to_string(&req).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    /// Request body of a project acting as a domain, with an optional
+    /// `domain_id`.
+    fn is_domain_request(domain_id: Option<&str>) -> Body {
+        let mut project = serde_json::json!({"name": "name", "is_domain": true});
+        if let Some(domain_id) = domain_id {
+            project["domain_id"] = domain_id.into();
+        }
+        Body::from(serde_json::json!({ "project": project }).to_string())
+    }
+
+    #[traced_test]
+    #[tokio::test]
+    async fn test_is_domain_creates_a_domain() {
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_create_project().never();
+        resource_mock.expect_create_domain().returning(|_, _| {
+            Ok(openstack_keystone_core_types::resource::Domain {
+                id: "did".into(),
+                name: "name".into(),
+                enabled: true,
+                ..Default::default()
+            })
+        });
+
+        let state = get_mocked_state(
+            Provider::mocked_builder().mock_resource(resource_mock),
+            true,
+            None,
+        )
+        .await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .extension(test_fixture_scoped())
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .method("POST")
+                    .body(is_domain_request(None))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let res: ProjectResponse = serde_json::from_slice(&body).unwrap();
+        assert!(res.project.is_domain);
+        assert_eq!(res.project.id, "did");
+        assert_eq!(res.project.domain_id, "did");
+        assert_eq!(res.project.parent_id, None);
+    }
+
+    /// A `domain_id` on a project acting as a domain must not reach the
+    /// domain-scoped `manager` rule of the project policy.
+    #[traced_test]
+    #[tokio::test]
+    async fn test_is_domain_with_domain_id_rejected() {
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_create_domain().never();
+        resource_mock.expect_create_project().never();
+
+        let state = get_mocked_state(
+            Provider::mocked_builder().mock_resource(resource_mock),
+            true,
+            None,
+        )
+        .await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .extension(test_fixture_scoped())
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .method("POST")
+                    .body(is_domain_request(Some("did")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[traced_test]
+    #[tokio::test]
+    async fn test_is_domain_not_allowed() {
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_create_domain().never();
+
+        let state = get_mocked_state(
+            Provider::mocked_builder().mock_resource(resource_mock),
+            false,
+            None,
+        )
+        .await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .extension(test_fixture_scoped())
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .method("POST")
+                    .body(is_domain_request(None))
                     .unwrap(),
             )
             .await
