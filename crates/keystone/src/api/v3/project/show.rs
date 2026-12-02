@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use openstack_keystone_core_types::resource::Project as ProviderProject;
 
+use super::domain::ExistingEntity;
 use super::types::{
     Project, ProjectHierarchy, ProjectHierarchyItem, ProjectHierarchyResponse,
     ProjectShowParameters, ProjectWithHierarchy,
@@ -53,12 +54,25 @@ pub(crate) async fn get_visible_project(
     ctx: &ExecutionContext<'_>,
     user_auth: &ValidatedSecurityContext,
     project_id: &str,
-) -> Result<ProviderProject, KeystoneApiError> {
-    let current = state
-        .provider
-        .get_resource_provider()
-        .get_project(ctx, project_id)
-        .await?;
+) -> Result<Project, KeystoneApiError> {
+    let current = match super::domain::get_project_or_domain(state, ctx, project_id).await? {
+        // A project acting as a domain is a domain: the domain API rules
+        // apply.
+        Some(ExistingEntity::Domain(domain)) => {
+            state
+                .policy_enforcer
+                .enforce_serialized(
+                    "identity/resource/domain/show",
+                    user_auth,
+                    &Value::Null,
+                    Some(&policy_object!({"domain": domain})),
+                )
+                .await?;
+            return Ok(Project::from(domain));
+        }
+        Some(ExistingEntity::Project(project)) => Some(project),
+        None => None,
+    };
 
     state
         .policy_enforcer
@@ -69,10 +83,12 @@ pub(crate) async fn get_visible_project(
             Some(&policy_object!({"project": current})),
         )
         .await?;
-    current.ok_or_else(|| KeystoneApiError::NotFound {
-        resource: "project".to_string(),
-        identifier: project_id.to_string(),
-    })
+    current
+        .map(Project::from)
+        .ok_or_else(|| KeystoneApiError::NotFound {
+            resource: "project".to_string(),
+            identifier: project_id.to_string(),
+        })
 }
 
 /// Keep only the projects the caller is allowed to see.
@@ -243,7 +259,7 @@ pub(super) async fn show(
         StatusCode::OK,
         Json(ProjectHierarchyResponse {
             project: ProjectWithHierarchy {
-                project: Project::from(current),
+                project: current,
                 parents,
                 subtree,
             },
@@ -275,6 +291,8 @@ mod tests {
     #[tokio::test]
     async fn test_get() {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")
@@ -348,7 +366,7 @@ mod tests {
                 )),
                 is_domain: false,
                 name: "project_name".into(),
-                parent_id: None,
+                parent_id: Some("did".into()),
                 options: Default::default(),
             },
             res.project,
@@ -358,6 +376,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_not_allowed() {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")
@@ -411,6 +430,7 @@ mod tests {
 
     fn hierarchy_mock() -> MockResourceProvider {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "p2")
@@ -650,5 +670,49 @@ mod tests {
             json!({"p1": {"did": null}})
         );
         assert_eq!(ids(super::parents_to_ids(&[])), json!({}));
+    }
+
+    /// A domain addressed through the project API is checked with the domain
+    /// policy only: the project policy must never see the project view.
+    #[tokio::test]
+    async fn test_show_domain_uses_domain_policy() {
+        use crate::api::tests::get_capturing_state;
+
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock
+            .expect_get_project()
+            .returning(|_, _| Ok(None));
+        resource_mock.expect_get_domain().returning(|_, _| {
+            Ok(Some(openstack_keystone_core_types::resource::Domain {
+                id: "did".into(),
+                name: "name".into(),
+                enabled: true,
+                ..Default::default()
+            }))
+        });
+
+        let (state, policy) =
+            get_capturing_state(Provider::mocked_builder().mock_resource(resource_mock)).await;
+        let mut api = openapi_router().with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .uri("/did")
+                    .method("GET")
+                    .extension(test_fixture_scoped())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(response.status().is_success(), "{}", response.status());
+
+        let calls = policy.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].policy_name, "identity/resource/domain/show");
+        let existing = calls[0].existing.as_ref().unwrap();
+        crate::api::tests::policy_contract::assert_object_keys(existing, &["domain"]);
     }
 }

@@ -22,7 +22,8 @@ use axum::{
 use openstack_keystone_core::policy::{PolicyObject, policy_object};
 use validator::Validate;
 
-use super::types::{Project, ProjectResponse, ProjectUpdateRequest};
+use super::domain::ExistingEntity;
+use super::types::{ProjectOrDomain, ProjectOrDomainResponse, ProjectUpdateRequest};
 use crate::api::auth::Auth;
 use crate::api::error::KeystoneApiError;
 use crate::keystone::ServiceState;
@@ -35,7 +36,7 @@ use openstack_keystone_core::auth::ExecutionContext;
     description = "Update project by ID",
     params(),
     responses(
-        (status = OK, description = "Updated project", body = ProjectResponse),
+        (status = OK, description = "Updated project", body = ProjectOrDomainResponse),
         (status = 404, description = "Project not found", example = json!(KeystoneApiError::NotFound{resource: "project".into(), identifier: "id = 1".into()}))
     ),
     tag="projects"
@@ -51,51 +52,73 @@ pub(super) async fn update(
 
     // Fetch the current project to pass it as existing object into the
     // policy evaluation
-    let current = state
-        .provider
-        .get_resource_provider()
-        .get_project(
-            &ExecutionContext::from_auth(&state, &user_auth),
-            &project_id,
-        )
-        .await?;
+    let current = super::domain::get_project_or_domain(
+        &state,
+        &ExecutionContext::from_auth(&state, &user_auth),
+        &project_id,
+    )
+    .await?;
 
-    let existing_project = current.as_ref().map(|c| PolicyObject::single("project", c));
-
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/resource/project/update",
-            &user_auth,
-            &policy_object!({"project": req.project}),
-            existing_project.as_ref().map(|v| v as _),
-        )
-        .await?;
-
-    match current {
-        Some(_) => {
-            let project = state
-                .provider
-                .get_resource_provider()
-                .update_project(
-                    &ExecutionContext::from_auth(&state, &user_auth),
-                    &project_id,
-                    req.into(),
+    let ctx = ExecutionContext::from_auth(&state, &user_auth);
+    let project = match current {
+        // A project acting as a domain is a domain: the domain API rules
+        // apply.
+        Some(ExistingEntity::Domain(current)) => {
+            let params = super::domain::update_params(req.into());
+            state
+                .policy_enforcer
+                .enforce_serialized(
+                    "identity/resource/domain/update",
+                    &user_auth,
+                    &policy_object!({"domain": params}),
+                    Some(&PolicyObject::single("domain", &current)),
                 )
                 .await?;
-            Ok((
-                StatusCode::OK,
-                Json(ProjectResponse {
-                    project: Project::from(project),
-                }),
-            )
-                .into_response())
+            let domain = state
+                .provider
+                .get_resource_provider()
+                .update_domain(&ctx, &project_id, params)
+                .await?;
+            ProjectOrDomain::Domain(domain.into())
         }
-        _ => Err(KeystoneApiError::NotFound {
-            resource: "project".into(),
-            identifier: project_id,
-        }),
-    }
+        Some(ExistingEntity::Project(current)) => {
+            state
+                .policy_enforcer
+                .enforce_serialized(
+                    "identity/resource/project/update",
+                    &user_auth,
+                    &policy_object!({"project": req.project}),
+                    Some(&PolicyObject::single("project", &current)),
+                )
+                .await?;
+            ProjectOrDomain::Project(
+                state
+                    .provider
+                    .get_resource_provider()
+                    .update_project(&ctx, &project_id, req.into())
+                    .await?
+                    .into(),
+            )
+        }
+        None => {
+            // Evaluate the policy before reporting the absence: the answer
+            // must not leak whether the project exists.
+            state
+                .policy_enforcer
+                .enforce_serialized(
+                    "identity/resource/project/update",
+                    &user_auth,
+                    &policy_object!({"project": req.project}),
+                    None,
+                )
+                .await?;
+            return Err(KeystoneApiError::NotFound {
+                resource: "project".into(),
+                identifier: project_id,
+            });
+        }
+    };
+    Ok((StatusCode::OK, Json(ProjectOrDomainResponse { project })).into_response())
 }
 
 #[cfg(test)]
@@ -119,6 +142,7 @@ mod tests {
     #[tokio::test]
     async fn test_update_success() {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")
@@ -188,6 +212,8 @@ mod tests {
     #[tokio::test]
     async fn test_update_not_found() {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")
@@ -232,6 +258,7 @@ mod tests {
     #[tokio::test]
     async fn test_update_forbidden() {
         let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, _| Ok(None));
         resource_mock
             .expect_get_project()
             .withf(|_, id: &'_ str| id == "foo")
@@ -334,5 +361,113 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    /// A domain addressed through the project API is checked with the domain
+    /// policy only: the project policy must never see the project view.
+    #[tokio::test]
+    async fn test_update_domain_uses_domain_policy() {
+        use crate::api::tests::get_capturing_state;
+
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock
+            .expect_get_project()
+            .returning(|_, _| Ok(None));
+        resource_mock.expect_get_domain().returning(|_, _| {
+            Ok(Some(openstack_keystone_core_types::resource::Domain {
+                id: "did".into(),
+                name: "name".into(),
+                enabled: true,
+                ..Default::default()
+            }))
+        });
+        resource_mock.expect_update_domain().returning(|_, _, _| {
+            Ok(openstack_keystone_core_types::resource::Domain {
+                id: "did".into(),
+                name: "new".into(),
+                enabled: true,
+                ..Default::default()
+            })
+        });
+
+        let (state, policy) =
+            get_capturing_state(Provider::mocked_builder().mock_resource(resource_mock)).await;
+        let mut api = openapi_router().with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .uri("/did")
+                    .method("PATCH")
+                    .extension(test_fixture_scoped())
+                    .header(axum::http::header::CONTENT_TYPE, "application/json")
+                    .body(axum::body::Body::from(r#"{"project":{"name":"new"}}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(response.status().is_success(), "{}", response.status());
+
+        let calls = policy.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].policy_name, "identity/resource/domain/update");
+        let existing = calls[0].existing.as_ref().unwrap();
+        crate::api::tests::policy_contract::assert_object_keys(existing, &["domain"]);
+    }
+
+    /// A project acting as a domain is updated as a domain and returned as a
+    /// domain: without the `domain_id`.
+    #[tokio::test]
+    async fn test_update_domain_returns_domain() {
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock
+            .expect_get_project()
+            .returning(|_, _| Ok(None));
+        resource_mock.expect_get_domain().returning(|_, _| {
+            Ok(Some(openstack_keystone_core_types::resource::Domain {
+                id: "did".into(),
+                name: "name".into(),
+                enabled: true,
+                ..Default::default()
+            }))
+        });
+        resource_mock.expect_update_domain().returning(|_, _, _| {
+            Ok(openstack_keystone_core_types::resource::Domain {
+                id: "did".into(),
+                name: "new".into(),
+                enabled: true,
+                ..Default::default()
+            })
+        });
+        let state = get_mocked_state(
+            Provider::mocked_builder().mock_resource(resource_mock),
+            true,
+            None,
+        )
+        .await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .uri("/did")
+                    .method("PATCH")
+                    .extension(test_fixture_scoped())
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"project":{"name":"new"}}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let res: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(res["project"]["id"], "did");
+        assert_eq!(res["project"]["name"], "new");
+        assert!(res["project"].get("domain_id").is_none(), "{res}");
     }
 }

@@ -52,10 +52,29 @@ fn tagged_projects<'a>(
 fn get_list_query(
     params: &ProjectListParameters,
 ) -> Result<Cursor<SelectModel<db_project::Model>>, ResourceProviderError> {
-    let mut select = DbProject::find().filter(db_project::Column::IsDomain.eq(false));
+    let mut select = DbProject::find()
+        .filter(db_project::Column::IsDomain.eq(params.is_domain.unwrap_or(false)));
+    if params.is_domain == Some(true) {
+        // The root pseudo domain is an implementation detail, as the domain
+        // listing hides it.
+        select = select.filter(db_project::Column::Id.ne(crate::domain::NULL_DOMAIN_ID));
+    }
 
     if let Some(val) = &params.domain_id {
         select = select.filter(db_project::Column::DomainId.eq(val));
+    }
+
+    if let Some(val) = &params.parent_id {
+        // A top-level project stores no parent, its domain is the parent.
+        select = select.filter(
+            Condition::any()
+                .add(db_project::Column::ParentId.eq(val))
+                .add(
+                    Condition::all()
+                        .add(db_project::Column::ParentId.is_null())
+                        .add(db_project::Column::DomainId.eq(val)),
+                ),
+        );
     }
 
     if let Some(val) = &params.name {
@@ -335,6 +354,53 @@ mod tests {
                 r#"SELECT "project"."id", "project"."name", "project"."extra", "project"."description", "project"."enabled", "project"."domain_id", "project"."parent_id", "project"."is_domain" FROM "project" WHERE "project"."is_domain" = $1 ORDER BY "project"."id" ASC"#,
                 [false.into()]
             ),
+        );
+    }
+
+    #[tokio::test]
+    async fn test_list_parent_id_matches_domain_roots() {
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([Vec::<crate::entity::project::Model>::new()])
+            .into_connection();
+
+        list(
+            &db,
+            &ProjectListParameters {
+                parent_id: Some("pid".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let txns = db.into_transaction_log();
+        let sql = &txns[0].statements()[0].sql;
+        assert!(
+            sql.contains(r#"("project"."parent_id" = $2 OR ("project"."parent_id" IS NULL AND "project"."domain_id" = $3))"#),
+            "{sql}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_list_is_domain_selects_domains() {
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([Vec::<crate::entity::project::Model>::new()])
+            .into_connection();
+
+        list(
+            &db,
+            &ProjectListParameters {
+                is_domain: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let txns = db.into_transaction_log();
+        assert_eq!(
+            txns[0].statements()[0].values.as_ref().unwrap().0[0],
+            true.into()
         );
     }
 
