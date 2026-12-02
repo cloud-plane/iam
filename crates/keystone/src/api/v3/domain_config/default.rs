@@ -151,7 +151,7 @@ pub(super) async fn show_option(
         // python-keystone reports a whitelisted option with no configured
         // default as a `null` value rather than a 404.
         None => DomainConfigResponse {
-            config: json!({ group.as_str(): { &option: Value::Null } }),
+            config: json!({ &option: Value::Null }),
         },
     };
 
@@ -286,7 +286,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let res: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert!(res["config"]["ldap"]["url"].is_null());
+        assert!(res["config"]["url"].is_null());
     }
 
     #[tokio::test]
@@ -319,9 +319,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let res: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            res["config"]["identity"]["driver"],
-            serde_json::json!("ldap")
-        );
+        assert_eq!(res["config"]["driver"], serde_json::json!("ldap"));
     }
 }
