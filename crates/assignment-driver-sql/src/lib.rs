@@ -180,6 +180,45 @@ impl SqlBackend {
         Ok(result)
     }
 
+    /// Drop the assignments of the domain-specific roles.
+    ///
+    /// A domain-specific role never shows in the effective assignments (nor in
+    /// a token): only the global roles it implies do, and those stay in the
+    /// list as assignments of their own.
+    async fn drop_domain_specific_roles(
+        &self,
+        state: &ServiceState,
+        assignments: &mut Vec<Assignment>,
+    ) -> Result<(), AssignmentProviderError> {
+        let ids: BTreeSet<String> = assignments
+            .iter()
+            .filter(|a| a.implied_via.is_none())
+            .map(|a| a.role_id.clone())
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let exec = ExecutionContext::internal(state);
+        let domain_specific: HashSet<String> = state
+            .provider
+            .get_role_provider()
+            .list_roles(
+                &exec,
+                &RoleListParameters {
+                    ids: Some(ids.into_iter().collect()),
+                    skip_options: true,
+                    ..Default::default()
+                },
+            )
+            .await?
+            .into_iter()
+            .filter(|role| role.domain_id.is_some())
+            .map(|role| role.id)
+            .collect();
+        assignments.retain(|a| a.implied_via.is_some() || !domain_specific.contains(&a.role_id));
+        Ok(())
+    }
+
     /// List role assignments for multiple actors/targets.
     ///
     /// # Parameters
@@ -358,7 +397,26 @@ impl AssignmentBackend for SqlBackend {
                 Ok(None)
             }
         };
-        let (groups, parent_ids) = tokio::try_join!(groups_fut, parents_fut)?;
+        // The grants of the owning domain inherited to its projects only
+        // count in the effective listing.
+        let domain_fut = async {
+            if params.effective == Some(true)
+                && let Some(val) = &params.project_id
+            {
+                Ok::<_, AssignmentProviderError>(
+                    state
+                        .provider
+                        .get_resource_provider()
+                        .get_project(&exec, val)
+                        .await?
+                        .map(|project| project.domain_id),
+                )
+            } else {
+                Ok(None)
+            }
+        };
+        let (groups, parent_ids, project_domain_id) =
+            tokio::try_join!(groups_fut, parents_fut, domain_fut)?;
         if let Some(groups) = groups {
             actors.extend(groups.into_iter().map(|x| x.id));
         }
@@ -380,6 +438,13 @@ impl AssignmentBackend for SqlBackend {
                             inherited: Some(true),
                         }),
                 );
+            }
+            if let Some(domain_id) = project_domain_id {
+                targets.push(RoleAssignmentTarget {
+                    id: domain_id,
+                    r#type: RoleAssignmentTargetType::Domain,
+                    inherited: Some(true),
+                });
             }
         } else if let Some(val) = &params.domain_id {
             targets.push(RoleAssignmentTarget {
@@ -418,6 +483,11 @@ impl AssignmentBackend for SqlBackend {
                 params.include_names.unwrap_or_default(),
             )
             .await?;
+
+        if params.effective == Some(true) {
+            self.drop_domain_specific_roles(state, &mut assignments)
+                .await?;
+        }
 
         // No SQL cursor is possible here: results are a union of two queries
         // (regular + system assignments) plus in-memory implied-role
@@ -465,6 +535,7 @@ mod tests {
     use openstack_keystone_core::provider::Provider;
     use openstack_keystone_core::resource::MockResourceProvider;
     use openstack_keystone_core::role::MockRoleProvider;
+    use openstack_keystone_core_types::resource::ProjectBuilder;
     use openstack_keystone_core_types::role::{RoleBuilder, RoleImplyBuilder, RoleRef};
 
     use super::assignment::tests::*;
@@ -762,6 +833,67 @@ mod tests {
         assert_eq!(4, res.len(), "{res:?}");
     }
 
+    /// The effective listing carries no domain-specific role itself, but
+    /// keeps the global roles it implies.
+    #[tokio::test]
+    async fn test_drop_domain_specific_roles_keeps_implied_global_role() {
+        let db = MockDatabase::new(DatabaseBackend::Postgres).into_connection();
+        let mut role_mock = MockRoleProvider::default();
+        role_mock
+            .expect_list_roles()
+            .times(1)
+            .withf(|_e, params| {
+                params.ids.as_ref().is_some_and(|ids| {
+                    let mut ids = ids.clone();
+                    ids.sort();
+                    ids == ["domain_role", "global_role"]
+                })
+            })
+            .returning(|_e, _params| {
+                Ok(vec![
+                    RoleBuilder::default()
+                        .id("domain_role")
+                        .name("domain_role")
+                        .domain_id("d1")
+                        .build()
+                        .unwrap(),
+                    RoleBuilder::default()
+                        .id("global_role")
+                        .name("global_role")
+                        .build()
+                        .unwrap(),
+                ])
+            });
+        let provider = Provider::mocked_builder()
+            .mock_role(role_mock)
+            .build()
+            .unwrap();
+        let state = get_mock_state(db, provider).await;
+
+        let assignment = |role: &str, implied_via: Option<&str>| Assignment {
+            actor_id: "uid".into(),
+            role_id: role.into(),
+            role_name: None,
+            target_id: "pid".into(),
+            r#type: AssignmentType::UserProject,
+            inherited: false,
+            implied_via: implied_via.map(Into::into),
+        };
+        let mut assignments = vec![
+            assignment("domain_role", None),
+            assignment("global_role", None),
+            assignment("implied_role", Some("domain_role")),
+        ];
+
+        SqlBackend::default()
+            .drop_domain_specific_roles(&state, &mut assignments)
+            .await
+            .unwrap();
+
+        let roles: BTreeSet<&str> = assignments.iter().map(|a| a.role_id.as_str()).collect();
+        assert_eq!(BTreeSet::from(["global_role", "implied_role"]), roles);
+    }
+
     /// The inheritable grants of every parent project are part of the listing
     /// of a project, and the parents come from one `get_project_parent_ids`
     /// call.
@@ -797,6 +929,65 @@ mod tests {
         let log = format!("{:?}", state.db.connection().into_transaction_log());
         for id in ["pid", "parent", "domain"] {
             assert!(log.contains(id), "{id} is not queried: {log}");
+        }
+    }
+
+    /// The effective listing of a project includes the inheritable grants of
+    /// the domain owning the project; the plain listing does not.
+    #[tokio::test]
+    async fn test_list_assignments_effective_includes_owning_domain() {
+        for (effective, expect_domain) in [(true, true), (false, false)] {
+            let db = MockDatabase::new(DatabaseBackend::Postgres)
+                .append_query_results([vec![get_role_assignment_mock("1")]])
+                .append_query_results([Vec::<crate::entity::system_assignment::Model>::new()])
+                .into_connection();
+            let mut resource_mock = MockResourceProvider::default();
+            resource_mock
+                .expect_get_project_parent_ids()
+                .returning(|_, _| Ok(Some(Vec::new())));
+            resource_mock
+                .expect_get_project()
+                .times(usize::from(expect_domain))
+                .returning(|_, id| {
+                    Ok(Some(
+                        ProjectBuilder::default()
+                            .id(id)
+                            .domain_id("owning_domain")
+                            .name("name")
+                            .enabled(true)
+                            .build()
+                            .unwrap(),
+                    ))
+                });
+            let mut role_mock = MockRoleProvider::default();
+            role_mock
+                .expect_list_roles()
+                .returning(|_, _| Ok(Vec::new()));
+            let provider = Provider::mocked_builder()
+                .mock_resource(resource_mock)
+                .mock_role(role_mock)
+                .build()
+                .unwrap();
+            let state = get_mock_state(db, provider).await;
+
+            SqlBackend::default()
+                .list_assignments(
+                    &state,
+                    &RoleAssignmentListParameters {
+                        project_id: Some("pid".into()),
+                        effective: Some(effective),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+
+            let log = format!("{:?}", state.db.connection().into_transaction_log());
+            assert_eq!(
+                expect_domain,
+                log.contains("owning_domain"),
+                "effective={effective}: {log}"
+            );
         }
     }
 
