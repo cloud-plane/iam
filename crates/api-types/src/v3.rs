@@ -19,6 +19,7 @@ pub mod domain;
 pub mod domain_config;
 pub mod ec2tokens;
 pub mod endpoint;
+pub mod endpoint_group;
 pub mod group;
 pub mod limit;
 pub mod os_ec2_credential;
@@ -41,6 +42,8 @@ mod domain_config_conv;
 mod domain_conv;
 #[cfg(feature = "conv")]
 mod endpoint_conv;
+#[cfg(feature = "conv")]
+mod endpoint_group_conv;
 #[cfg(feature = "conv")]
 mod group_conv;
 #[cfg(feature = "conv")]
