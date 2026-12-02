@@ -47,10 +47,10 @@ impl From<core::DomainConfigGroup> for api_types::DomainConfigResponse {
 
 impl From<core::DomainConfigOption> for api_types::DomainConfigResponse {
     fn from(value: core::DomainConfigOption) -> Self {
-        let mut options = Map::new();
-        options.insert(value.option.clone(), value.value.as_value().clone());
+        // python-keystone answers option-scoped reads with `{option: value}`,
+        // without the group level.
         let mut config = Map::new();
-        config.insert(value.group.to_string(), Value::Object(options));
+        config.insert(value.option.clone(), value.value.as_value().clone());
         Self {
             config: Value::Object(config),
         }
@@ -93,11 +93,11 @@ mod tests {
     }
 
     #[test]
-    fn option_response_is_wrapped_under_group_and_option() {
+    fn option_response_is_keyed_by_option() {
         let option = DomainConfigOption::new(DomainConfigGroupName::Identity, "driver", "sql");
 
         let response = api_types::DomainConfigResponse::from(option);
 
-        assert_eq!(response.config, json!({"identity": {"driver": "sql"}}));
+        assert_eq!(response.config, json!({"driver": "sql"}));
     }
 }

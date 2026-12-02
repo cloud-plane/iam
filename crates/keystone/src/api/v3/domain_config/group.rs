@@ -517,6 +517,7 @@ mod tests {
             let mut mock = MockDomainConfigProvider::default();
             mock.expect_update_domain_config_option()
                 .returning(|_, _, option| Ok(option));
+            mock.expect_get_domain_config().returning(|_, _| Ok(None));
 
             let (state, _opa_guard) =
                 get_state_with_real_policy(Provider::mocked_builder().mock_domain_config(mock))
@@ -605,7 +606,7 @@ mod tests {
                 domain_scoped_vsc("did", &["manager"]),
                 "assignment",
                 "driver",
-                json!({"assignment": {"driver": "sql"}}),
+                json!({"driver": "sql"}),
             )
             .await;
             assert_eq!(status, StatusCode::FORBIDDEN);
@@ -617,7 +618,7 @@ mod tests {
                 domain_scoped_vsc("did", &["admin"]),
                 "assignment",
                 "driver",
-                json!({"assignment": {"driver": "sql"}}),
+                json!({"driver": "sql"}),
             )
             .await;
             assert_eq!(status, StatusCode::FORBIDDEN);
@@ -629,7 +630,7 @@ mod tests {
                 system_scoped_vsc(&["admin"]),
                 "assignment",
                 "driver",
-                json!({"assignment": {"driver": "sql"}}),
+                json!({"driver": "sql"}),
             )
             .await;
             assert_eq!(status, StatusCode::OK);
@@ -641,7 +642,7 @@ mod tests {
                 domain_scoped_vsc("did", &["manager"]),
                 "ldap",
                 "url",
-                json!({"ldap": {"url": "ldap://in"}}),
+                json!({"url": "ldap://in"}),
             )
             .await;
             assert_eq!(status, StatusCode::OK);
