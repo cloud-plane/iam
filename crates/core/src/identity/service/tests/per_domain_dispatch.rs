@@ -798,7 +798,11 @@ async fn create_user_on_a_domain_specific_backend_records_an_id_mapping() {
         });
     let state = get_mocked_state(
         None,
-        Some(Provider::mocked_builder().mock_idmapping(idmapping)),
+        Some(
+            Provider::mocked_builder()
+                .mock_idmapping(idmapping)
+                .mock_resource(existing_domains()),
+        ),
     )
     .await;
 
@@ -848,7 +852,11 @@ async fn create_user_on_the_default_backend_records_no_id_mapping() {
     let idmapping = MockIdMappingProvider::default();
     let state = get_mocked_state(
         None,
-        Some(Provider::mocked_builder().mock_idmapping(idmapping)),
+        Some(
+            Provider::mocked_builder()
+                .mock_idmapping(idmapping)
+                .mock_resource(existing_domains()),
+        ),
     )
     .await;
 
