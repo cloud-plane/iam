@@ -28,6 +28,7 @@ use openstack_keystone_core_types::identity::{
 use openstack_keystone_core_types::resource::*;
 
 use crate::auth::{ExecutionContext, scope_domain_id};
+use crate::domain_config::error::DomainConfigProviderError;
 use crate::events::AuditDispatchError;
 use crate::plugin_manager::PluginManagerApi;
 use crate::request_cache::{cache_get, cache_remove, cache_set};
@@ -230,19 +231,6 @@ impl ResourceService {
                 },
             )
             .await?;
-        // The cascade is destructive: an enabled domain is only deleted when
-        // there is nothing to cascade into. Existing callers that delete an
-        // empty domain are unaffected.
-        let has_contents =
-            projects.iter().any(|x| x.id != domain_id) || !users.is_empty() || !groups.is_empty();
-        if has_contents
-            && self
-                .get_domain(ctx, domain_id)
-                .await?
-                .is_some_and(|x| x.enabled)
-        {
-            return Err(ResourceProviderError::DomainEnabled(domain_id.to_string()));
-        }
         let parents: HashMap<&str, &str> = projects
             .iter()
             .filter_map(|x| x.parent_id.as_deref().map(|p| (x.id.as_str(), p)))
@@ -512,6 +500,16 @@ impl ResourceApi for ResourceService {
         id: &'a str,
     ) -> Result<(), ResourceProviderError> {
         self.check_domain_mutable(ctx, id, None).await?;
+        // Python Keystone insists on a domain that has been disabled first:
+        // this also keeps a user from deleting their own domain, since once
+        // it is disabled they cannot get a token to issue the delete.
+        if self
+            .get_domain(ctx, id)
+            .await?
+            .is_some_and(|domain| domain.enabled)
+        {
+            return Err(ResourceProviderError::DomainEnabled(id.to_string()));
+        }
         crate::audited_if_ctx! {
             ctx: ctx,
             event: Event::new(
@@ -520,6 +518,20 @@ impl ResourceApi for ResourceService {
             ),
             operation: async {
                 self.delete_domain_contents(ctx, id).await?;
+                // Python Keystone drops the stored configuration of the
+                // domain and releases the identity driver registration it
+                // held, so the SQL driver can be claimed by another domain.
+                // The file based configuration is read-only: nothing to drop.
+                match ctx
+                    .state()
+                    .provider
+                    .get_domain_config_provider()
+                    .delete_domain_config(ctx, id)
+                    .await
+                {
+                    Ok(()) | Err(DomainConfigProviderError::Readonly(_)) => {}
+                    Err(err) => return Err(ResourceProviderError::Driver(err.to_string())),
+                }
                 self.backend_driver.delete_domain(ctx.state(), id).await?;
                 ctx.state()
                     .provider
@@ -1168,6 +1180,14 @@ mod tests {
             .mock_idmapping(idmapping)
             .mock_identity(identity)
             .mock_assignment(assignment)
+            .mock_domain_config(domain_config_mock())
+    }
+
+    /// Domain configuration provider that drops the configuration.
+    fn domain_config_mock() -> crate::domain_config::MockDomainConfigProvider {
+        let mut mock = crate::domain_config::MockDomainConfigProvider::default();
+        mock.expect_delete_domain_config().returning(|_, _| Ok(()));
+        mock
     }
 
     fn project_appcred_mock() -> crate::application_credential::MockApplicationCredentialProvider {
@@ -1468,6 +1488,7 @@ mod tests {
                     .mock_idmapping(idmapping)
                     .mock_identity(identity)
                     .mock_assignment(assignment)
+                    .mock_domain_config(domain_config_mock())
                     .mock_credential(credential_mock)
                     .mock_application_credential(project_appcred_mock()),
             ),
@@ -1566,7 +1587,8 @@ mod tests {
             Some(
                 Provider::mocked_builder()
                     .mock_identity(identity)
-                    .mock_assignment(assignment),
+                    .mock_assignment(assignment)
+                    .mock_domain_config(domain_config_mock()),
             ),
         )
         .await;
@@ -1626,6 +1648,76 @@ mod tests {
             matches!(res, Err(ResourceProviderError::DomainEnabled(_))),
             "{res:?}"
         );
+    }
+
+    /// Python Keystone refuses to delete an enabled domain, empty or not:
+    /// it must be disabled first. Nothing is looked up or deleted.
+    #[tokio::test]
+    async fn test_delete_enabled_empty_domain_is_refused() {
+        let state = get_mocked_state(None, Some(Provider::mocked_builder())).await;
+        let mut backend = MockResourceBackend::default();
+        // No list_projects / delete_domain expectation: reaching the cascade
+        // or the delete panics the test.
+        backend
+            .expect_get_domain()
+            .returning(|_, _| Ok(Some(make_domain("did"))));
+        let provider = ResourceService::with_backend(Arc::new(backend));
+
+        let res = provider
+            .delete_domain(&ExecutionContext::internal(&state), "did")
+            .await;
+        assert!(
+            matches!(res, Err(ResourceProviderError::DomainEnabled(ref id)) if id == "did"),
+            "{res:?}"
+        );
+    }
+
+    /// Deleting a domain drops its stored configuration (releasing the
+    /// identity driver registration) before the domain itself; a read-only
+    /// (file based) configuration is no reason to fail, any other error is.
+    #[tokio::test]
+    async fn test_delete_domain_drops_the_domain_config() {
+        use crate::domain_config::error::DomainConfigProviderError;
+
+        for (outcome, expect_deleted) in [
+            (Ok(()), true),
+            (Err(DomainConfigProviderError::Readonly("fs".into())), true),
+            (Err(DomainConfigProviderError::Conflict("x".into())), false),
+        ] {
+            let mut idmapping = MockIdMappingProvider::default();
+            idmapping
+                .expect_delete_mappings_for_domain()
+                .returning(|_, _| Ok(()));
+            let mut config = crate::domain_config::MockDomainConfigProvider::default();
+            config
+                .expect_delete_domain_config()
+                .withf(|_, id: &'_ str| id == "did")
+                .times(1)
+                .return_once(move |_, _| outcome);
+            let state = get_mocked_state(
+                None,
+                Some(empty_domain_builder(idmapping).mock_domain_config(config)),
+            )
+            .await;
+            let mut backend = MockResourceBackend::default();
+            backend.expect_list_projects().returning(|_, _| Ok(vec![]));
+            backend.expect_get_domain().returning(|_, _| {
+                let mut domain = make_domain("did");
+                domain.enabled = false;
+                Ok(Some(domain))
+            });
+            // The domain row goes only after the configuration did.
+            backend
+                .expect_delete_domain()
+                .times(usize::from(expect_deleted))
+                .returning(|_, _| Ok(()));
+            let provider = ResourceService::with_backend(Arc::new(backend));
+
+            let res = provider
+                .delete_domain(&ExecutionContext::internal(&state), "did")
+                .await;
+            assert_eq!(expect_deleted, res.is_ok(), "{res:?}");
+        }
     }
 
     #[tokio::test]
@@ -2387,7 +2479,11 @@ mod tests {
             .expect_get_domain()
             .times(2)
             .withf(|_, id: &'_ str| id == "did")
-            .returning(|_, _| Ok(Some(make_domain("did"))));
+            .returning(|_, _| {
+                let mut domain = make_domain("did");
+                domain.enabled = false;
+                Ok(Some(domain))
+            });
         backend
             .expect_delete_domain()
             .withf(|_, id: &'_ str| id == "did")

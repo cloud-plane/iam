@@ -26,7 +26,8 @@ use test_api::common::get_system_scope_session;
 use test_api::fixtures::{ProjectScopedUser, revoked_admin_client, warn_on_cleanup_failure};
 use test_api::guard::ResourceGuard;
 use test_api::resource::domain::{
-    DomainListRequest, create_domain, delete_domain, get_domain, list_domains, update_domain,
+    DomainListRequest, create_domain, delete_domain, disable_and_delete_domain, get_domain,
+    list_domains, update_domain,
 };
 
 fn domain_create() -> Result<openstack_keystone_api_types::v3::domain::DomainCreate> {
@@ -89,7 +90,7 @@ async fn assert_domain_create_unauthorized(token: Option<&str>) -> Result<()> {
             message: "unauthenticated requests must not create domains",
         },
         token,
-        move |_| async move { delete_domain(&admin_for_cleanup, &cleanup_domain_id).await },
+        move |_| async move { disable_and_delete_domain(&admin_for_cleanup, &cleanup_domain_id).await },
     )
     .await
 }
@@ -108,7 +109,7 @@ async fn test_domain_create_forbidden_project_scoped_member() -> Result<()> {
     let member = ProjectScopedUser::provision(&admin, "default", "member").await?;
     let result = match create_domain(&member.session, domain_create()?).await {
         Ok(domain) => {
-            delete_domain(&admin, &domain.id).await?;
+            disable_and_delete_domain(&admin, &domain.id).await?;
             warn_on_cleanup_failure("unexpected domain guard", domain.delete().await);
             Ok(())
         }
@@ -254,7 +255,7 @@ async fn test_domain_create_rejects_revoked_token() -> Result<()> {
     let result = response.error_for_status().map(|_| ());
 
     if result.is_ok() {
-        delete_domain(&admin, &domain_id).await?;
+        disable_and_delete_domain(&admin, &domain_id).await?;
     }
     assert_unauthorized(
         result,
