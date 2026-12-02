@@ -16,7 +16,7 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use sea_orm::{DatabaseConnection, Schema, TransactionTrait};
+use sea_orm::{DatabaseConnection, Schema, TransactionTrait, sea_query::Index};
 
 use openstack_keystone_config::Config;
 use openstack_keystone_core::error::DbContextExt;
@@ -26,7 +26,9 @@ use openstack_keystone_core::projection_cache::{CacheKind, CacheLimits, Projecti
 use openstack_keystone_core::resource::{ResourceProviderError, backend::ResourceBackend};
 use openstack_keystone_core::table_watermark;
 use openstack_keystone_core::{
-    SqlDriver, SqlDriverRegistration, db::create_table, error::DatabaseError,
+    SqlDriver, SqlDriverRegistration,
+    db::{create_index, create_table},
+    error::DatabaseError,
 };
 use openstack_keystone_core_types::freshness::Freshness;
 use openstack_keystone_core_types::resource::*;
@@ -734,6 +736,20 @@ impl SqlDriver for SqlBackend {
         schema: &Schema,
     ) -> Result<(), DatabaseError> {
         create_table(connection, schema, crate::entity::prelude::Project).await?;
+        // The name of a project (or domain, which lives in the same table
+        // under the null domain) is unique within its domain, as in the
+        // python-keystone schema.
+        create_index(
+            connection,
+            Index::create()
+                .name("ixu_project_name_domain_id")
+                .table(crate::entity::prelude::Project)
+                .col(crate::entity::project::Column::DomainId)
+                .col(crate::entity::project::Column::Name)
+                .unique()
+                .to_owned(),
+        )
+        .await?;
         create_table(connection, schema, crate::entity::prelude::ProjectOption).await?;
         create_table(connection, schema, crate::entity::prelude::ProjectTag).await?;
 
