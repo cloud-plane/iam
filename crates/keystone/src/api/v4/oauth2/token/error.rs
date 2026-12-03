@@ -194,6 +194,20 @@ impl Oauth2TokenError {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, "server_error", description)
     }
 
+    /// `temporarily_unavailable` served as `503` with `Retry-After`: a client
+    /// assertion could not be checked (trust-domain bundle or replay store
+    /// unavailable, or the replay store is full). The assertion is never
+    /// accepted unchecked.
+    pub(crate) fn assertion_check_unavailable(retry_after: u64) -> Self {
+        Self {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            retry_after: Some(retry_after),
+            dpop_nonce: None,
+            error: "temporarily_unavailable",
+            error_description: "the client assertion cannot be checked right now".to_string(),
+        }
+    }
+
     /// RFC 6749 §5.2 `temporarily_unavailable` served as `503`: the Raft
     /// store backing the provider cannot be reached.
     pub(crate) fn raft_unavailable() -> Self {

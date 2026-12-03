@@ -24,8 +24,12 @@ use governor::clock::Clock as _;
 
 use openstack_keystone_config::Interface;
 use openstack_keystone_core::common::SpiffeId;
+use openstack_keystone_core::oauth2_client::jwt_svid_auth::{
+    CLIENT_ASSERTION_TYPE_JWT_BEARER, JwtSvidAuthError,
+};
 use openstack_keystone_core::service_grant::redeem::{
-    ServiceGrantRedeemError, build_service_grant_claims, redeem_service_grant,
+    ClientAuthentication, ServiceGrantRedeemError, build_service_grant_claims,
+    redeem_service_grant_as,
 };
 
 use crate::audit::{Oauth2Grant, build_initiator_from_vsc, emit_service_grant_event};
@@ -43,11 +47,18 @@ pub(super) const SERVICE_GRANT_GRANT_TYPE: &str =
 /// Redeem a service grant for a short-lived access token acting for the
 /// grantor (ADR 0036 §5).
 ///
-/// The grantee authenticates with `tls_client_auth`: the X.509-SVID of the
-/// TLS connection on the internal interface must match the grantee client's
-/// `spiffe_ids`. No client secret exists, and no refresh token is issued;
-/// the service redeems the grant again when the token nears expiry, which
-/// re-runs every check.
+/// The grantee authenticates one of two ways, and never both:
+///
+/// - `tls_client_auth`: the X.509-SVID of the TLS connection on the internal
+///   interface must match the grantee client's `spiffe_ids`.
+/// - `private_key_jwt` (ADR 0036 §5.1): on the public interface, a SPIRE
+///   JWT-SVID as the `client_assertion`, verified against the trust domain's
+///   bundle, recorded against replay, and matched with `spiffe_ids` exactly like
+///   an X.509-SVID.
+///
+/// No client secret exists, and no refresh token is issued; the service
+/// redeems the grant again when the token nears expiry, which re-runs every
+/// check.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_service_grant_grant(
     state: &ServiceState,
@@ -58,17 +69,64 @@ pub(super) async fn handle_service_grant_grant(
     correlation_id: &str,
     interface: Interface,
     svid: Option<&SpiffeId>,
+    peer_addr: Option<std::net::SocketAddr>,
 ) -> Result<Response, Oauth2TokenError> {
-    // `private_key_jwt` with a JWT-SVID on the public interface (§5.1) is
-    // not implemented; only `tls_client_auth` is.
-    let svid = match svid {
-        Some(svid) if interface == Interface::Internal => svid,
+    let assertion = form.client_assertion.as_deref().filter(|a| !a.is_empty());
+    let verified;
+    let runtime;
+    let auth = match (svid, interface, assertion) {
+        // The X.509-SVID of the internal interface; an assertion next to it
+        // is a confused request, never a second chance.
+        (Some(svid), Interface::Internal, None) => ClientAuthentication::X509Svid(svid),
+        (_, Interface::Public, Some(assertion)) => {
+            if form.client_secret.is_some()
+                || form.client_assertion_type.as_deref() != Some(CLIENT_ASSERTION_TYPE_JWT_BEARER)
+            {
+                return Err(Oauth2TokenError::invalid_client(
+                    "client authentication failed",
+                ));
+            }
+            // Pre-verification limit (ADR 0026 §7.A), keyed on the peer and
+            // checked before any bundle lookup or signature check: the SVID
+            // is not known yet.
+            let peer = peer_addr.map_or_else(|| "unknown".to_string(), |a| a.ip().to_string());
+            if let Err(not_until) = state
+                .oauth2_token_rate_limiter
+                .check_key(&rate_limit_key("service_grant_assertion", &peer))
+            {
+                let retry_after = not_until
+                    .wait_time_from(state.oauth2_token_rate_limiter.clock().now())
+                    .as_secs()
+                    .max(1);
+                return Err(Oauth2TokenError::too_many_requests(retry_after));
+            }
+            runtime = state
+                .jwt_svid_runtime()
+                .await
+                .ok_or_else(|| Oauth2TokenError::invalid_client("client authentication failed"))?;
+            verified = runtime.verify(assertion).await.map_err(|e| match e {
+                JwtSvidAuthError::Unavailable(reason) => {
+                    tracing::warn!(%reason, "client assertion check unavailable");
+                    Oauth2TokenError::assertion_check_unavailable(5)
+                }
+                other => {
+                    tracing::info!(error = %other, "client assertion refused");
+                    Oauth2TokenError::invalid_client("client authentication failed")
+                }
+            })?;
+            ClientAuthentication::JwtSvid {
+                verified: &verified,
+                runtime: &runtime,
+            }
+        }
         _ => {
             return Err(Oauth2TokenError::invalid_client(
-                "service grants are redeemed with an X.509-SVID on the internal interface",
+                "service grants are redeemed with an X.509-SVID on the internal interface \
+                 or a JWT-SVID client assertion on the public interface",
             ));
         }
     };
+    let svid = auth.svid();
     let Some(grant_id) = form.grant_id.as_deref().filter(|g| !g.is_empty()) else {
         return Err(Oauth2TokenError::invalid_request(
             "missing required parameter: grant_id",
@@ -92,10 +150,10 @@ pub(super) async fn handle_service_grant_grant(
         return Err(Oauth2TokenError::too_many_requests(retry_after));
     }
 
-    let redeemed = redeem_service_grant(
+    let redeemed = redeem_service_grant_as(
         state,
         domain_id,
-        svid,
+        &auth,
         form.client_id.as_deref(),
         grant_id,
         roles,
@@ -185,8 +243,12 @@ fn redeem_error(e: ServiceGrantRedeemError) -> Oauth2TokenError {
         ServiceGrantRedeemError::UnknownGrant | ServiceGrantRedeemError::Authentication(_) => {
             Oauth2TokenError::invalid_grant("the service grant is unknown or not redeemable here")
         }
-        ServiceGrantRedeemError::InvalidClient => {
-            Oauth2TokenError::invalid_client("the client is not the grant's grantee")
+        ServiceGrantRedeemError::InvalidClient | ServiceGrantRedeemError::AssertionReplayed => {
+            Oauth2TokenError::invalid_client("client authentication failed")
+        }
+        ServiceGrantRedeemError::AssertionCheckUnavailable(reason) => {
+            tracing::warn!(%reason, "client assertion replay check unavailable");
+            Oauth2TokenError::assertion_check_unavailable(5)
         }
         ServiceGrantRedeemError::Disabled(_) | ServiceGrantRedeemError::RoleLost => {
             Oauth2TokenError::grant_disabled()
@@ -253,10 +315,10 @@ mod tests {
         }
     }
 
-    async fn service_client() -> OAuth2ClientResource {
+    async fn service_client(method: &str) -> OAuth2ClientResource {
         OAuth2ClientResource {
             client_secret_hash: None,
-            token_endpoint_auth_method: "tls_client_auth".into(),
+            token_endpoint_auth_method: method.into(),
             grant_types: vec![],
             spiffe_ids: vec!["spiffe://td/service/heat-engine/host/*".into()],
             delegation: Some(DelegationPolicy {
@@ -272,6 +334,15 @@ mod tests {
         stored: Option<ServiceGrant>,
         roles: &'static [&'static str],
     ) -> crate::provider::ProviderBuilder {
+        provider_for(stored, roles, "tls_client_auth").await
+    }
+
+    /// [`provider`] with a grantee client registered for `method`.
+    async fn provider_for(
+        stored: Option<ServiceGrant>,
+        roles: &'static [&'static str],
+        method: &str,
+    ) -> crate::provider::ProviderBuilder {
         let mut grants = MockServiceGrantProvider::default();
         grants
             .expect_get_service_grant()
@@ -279,7 +350,7 @@ mod tests {
         grants
             .expect_update_service_grant()
             .returning(|_, _, _, _, _| Ok(grant(false)));
-        let client = service_client().await;
+        let client = service_client(method).await;
         let mut clients = MockOauth2ClientProvider::default();
         clients
             .expect_get_by_client_id()
@@ -483,5 +554,314 @@ mod tests {
         .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert_eq!(json_body(response).await["error"], "invalid_request");
+    }
+
+    // --- JWT-SVID `private_key_jwt` on the public interface (ADR 0036 §5.1)
+
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+    use openstack_keystone_config::{JwtSvidBundle, JwtSvidBundleSource};
+    use openstack_keystone_core::oauth2_client::assertion_replay::{
+        AssertionReplayCache, AssertionReplayLimits,
+    };
+    use openstack_keystone_core::oauth2_client::jwt_svid_auth::JwtSvidRuntime;
+    use openstack_keystone_core::spiffe_bundle::{
+        BundleCacheConfig, BundleFetcher, SpiffeBundleCache,
+    };
+    use openstack_keystone_key_repository::asymmetric::{
+        ActiveKeys, SigningAlgorithm, generate_keypair, to_encoding_key,
+    };
+
+    const AUD: &str = "keystone-oauth2";
+    const ASSERTION_TYPE: &str = "urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer";
+
+    struct Signer {
+        kid: String,
+        key: EncodingKey,
+        bundle: Vec<u8>,
+    }
+
+    fn signer() -> Signer {
+        openstack_keystone_jwt_crypto::install().unwrap();
+        let material = generate_keypair(SigningAlgorithm::Es256).unwrap();
+        let jwks = openstack_keystone_core::oauth2_key::jwks::active_keys_to_jwk_set(&ActiveKeys {
+            primary: material.clone(),
+            previous: None,
+        })
+        .unwrap();
+        let mut doc = serde_json::to_value(&jwks).unwrap();
+        for key in doc["keys"].as_array_mut().unwrap() {
+            key["use"] = "jwt-svid".into();
+        }
+        Signer {
+            kid: material.kid.clone(),
+            key: to_encoding_key(&material).unwrap(),
+            bundle: serde_json::to_vec(&doc).unwrap(),
+        }
+    }
+
+    fn assertion(signer: &Signer, sub: &str, aud: &str, ttl: i64) -> String {
+        let now = Utc::now().timestamp();
+        let mut header = Header::new(Algorithm::ES256);
+        header.kid = Some(signer.kid.clone());
+        encode(
+            &header,
+            &serde_json::json!({"sub": sub, "aud": [aud], "iat": now, "exp": now + ttl}),
+            &signer.key,
+        )
+        .unwrap()
+    }
+
+    struct Bundle(Result<Vec<u8>, String>);
+
+    #[async_trait]
+    impl BundleFetcher for Bundle {
+        async fn fetch(&self, _: &JwtSvidBundleSource) -> Result<Vec<u8>, String> {
+            self.0.clone()
+        }
+    }
+
+    fn svid_runtime(bundle: Result<Vec<u8>, String>) -> Arc<JwtSvidRuntime> {
+        let bundles = SpiffeBundleCache::new(
+            &[JwtSvidBundle {
+                trust_domain: "td".into(),
+                source: JwtSvidBundleSource::File("/unused".into()),
+            }],
+            Arc::new(Bundle(bundle)),
+            BundleCacheConfig {
+                refresh_interval: Duration::from_secs(300),
+                max_staleness: Duration::from_secs(3600),
+            },
+        );
+        let replay = AssertionReplayCache::local(AssertionReplayLimits {
+            max_per_issuer: 100,
+            max_per_domain: 100,
+            max_total: 100,
+        });
+        let config = openstack_keystone_config::Oauth2Provider {
+            jwt_svid_audience: Some(AUD.into()),
+            ..Default::default()
+        };
+        Arc::new(
+            JwtSvidRuntime::from_config(&config, bundles, replay)
+                .unwrap()
+                .unwrap(),
+        )
+    }
+
+    fn jwt_body(assertion: &str) -> String {
+        format!("{BODY}&client_assertion_type={ASSERTION_TYPE}&client_assertion={assertion}")
+    }
+
+    /// Send `body` to a state that may carry a JWT-SVID runtime.
+    async fn send(
+        state: &crate::keystone::ServiceState,
+        body: &str,
+        interface: Interface,
+        svid: Option<&str>,
+    ) -> axum::response::Response {
+        let mut req = request(body);
+        req.extensions_mut().insert(interface);
+        if let Some(svid) = svid {
+            req.extensions_mut().insert(SpiffeId::new(svid).unwrap());
+        }
+        openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state.clone())
+            .as_service()
+            .oneshot(req)
+            .await
+            .unwrap()
+    }
+
+    async fn jwt_state(
+        stored: Option<ServiceGrant>,
+        method: &str,
+        runtime: Option<Arc<JwtSvidRuntime>>,
+    ) -> crate::keystone::ServiceState {
+        let state =
+            get_mocked_state(provider_for(stored, &["member"], method).await, true, None).await;
+        state.set_jwt_svid_runtime(runtime).await;
+        state
+    }
+
+    #[tokio::test]
+    async fn test_redeem_with_jwt_svid_on_the_public_interface() {
+        let s = signer();
+        let state = jwt_state(
+            Some(grant(true)),
+            "private_key_jwt",
+            Some(svid_runtime(Ok(s.bundle.clone()))),
+        )
+        .await;
+        let body = jwt_body(&assertion(&s, SVID, AUD, 300));
+        let response = send(&state, &body, Interface::Public, None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let claims = jwt_claims(json_body(response).await["access_token"].as_str().unwrap());
+        assert_eq!(claims["sub"], "user-1");
+        assert_eq!(claims["act"]["sub"], SVID);
+        assert_eq!(claims["act"]["sub_type"], "spiffe");
+        assert_eq!(claims["delegation_context"]["grant_id"], "g1");
+    }
+
+    /// The same assertion cannot be used twice, and a grant check failing does
+    /// not give the assertion back.
+    #[tokio::test]
+    async fn test_jwt_svid_assertion_is_single_use() {
+        let s = signer();
+        let state = jwt_state(
+            Some(grant(true)),
+            "private_key_jwt",
+            Some(svid_runtime(Ok(s.bundle.clone()))),
+        )
+        .await;
+        let body = jwt_body(&assertion(&s, SVID, AUD, 300));
+        assert_eq!(
+            send(&state, &body, Interface::Public, None).await.status(),
+            StatusCode::OK
+        );
+        let again = send(&state, &body, Interface::Public, None).await;
+        assert_eq!(again.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(json_body(again).await["error"], "invalid_client");
+
+        // A disabled grant answers 403 and still spends the assertion.
+        let state = jwt_state(
+            Some(grant(false)),
+            "private_key_jwt",
+            Some(svid_runtime(Ok(s.bundle.clone()))),
+        )
+        .await;
+        let body = jwt_body(&assertion(&s, SVID, AUD, 300));
+        assert_eq!(
+            send(&state, &body, Interface::Public, None).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(&state, &body, Interface::Public, None).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn test_jwt_svid_is_refused_when_it_does_not_authenticate() {
+        let s = signer();
+        let other = signer();
+        let good = assertion(&s, SVID, AUD, 300);
+        let cases: Vec<(&str, String, &str, Option<Arc<JwtSvidRuntime>>)> = vec![
+            // Not enabled: no runtime installed.
+            ("disabled", jwt_body(&good), "private_key_jwt", None),
+            // Client registered for mTLS cannot be authenticated by a JWT.
+            (
+                "tls client",
+                jwt_body(&good),
+                "tls_client_auth",
+                Some(svid_runtime(Ok(s.bundle.clone()))),
+            ),
+            (
+                "wrong audience",
+                jwt_body(&assertion(&s, SVID, "other", 300)),
+                "private_key_jwt",
+                Some(svid_runtime(Ok(s.bundle.clone()))),
+            ),
+            (
+                "one hour ttl",
+                jwt_body(&assertion(&s, SVID, AUD, 3600)),
+                "private_key_jwt",
+                Some(svid_runtime(Ok(s.bundle.clone()))),
+            ),
+            // Signed by a key the bundle does not hold.
+            (
+                "foreign key",
+                jwt_body(&assertion(&other, SVID, AUD, 300)),
+                "private_key_jwt",
+                Some(svid_runtime(Ok(s.bundle.clone()))),
+            ),
+            // A SPIFFE ID that is not the grantee's.
+            (
+                "other workload",
+                jwt_body(&assertion(&s, "spiffe://td/service/nova/host/h1", AUD, 300)),
+                "private_key_jwt",
+                Some(svid_runtime(Ok(s.bundle.clone()))),
+            ),
+            (
+                "other trust domain",
+                jwt_body(&assertion(
+                    &s,
+                    "spiffe://other/service/heat-engine/host/h1",
+                    AUD,
+                    300,
+                )),
+                "private_key_jwt",
+                Some(svid_runtime(Ok(s.bundle.clone()))),
+            ),
+            (
+                "wrong assertion type",
+                format!("{BODY}&client_assertion_type=bogus&client_assertion={good}"),
+                "private_key_jwt",
+                Some(svid_runtime(Ok(s.bundle.clone()))),
+            ),
+            (
+                "with a client secret",
+                format!("{}&client_secret=s3cr3t", jwt_body(&good)),
+                "private_key_jwt",
+                Some(svid_runtime(Ok(s.bundle.clone()))),
+            ),
+        ];
+        for (name, body, method, runtime) in cases {
+            let state = jwt_state(Some(grant(true)), method, runtime).await;
+            let response = send(&state, &body, Interface::Public, None).await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{name}");
+            assert_eq!(
+                json_body(response).await["error"],
+                "invalid_client",
+                "{name}"
+            );
+        }
+    }
+
+    /// An assertion is for the public interface; next to an X.509-SVID, or on
+    /// the internal interface, it is refused.
+    #[tokio::test]
+    async fn test_jwt_svid_is_refused_on_the_internal_interface() {
+        let s = signer();
+        let state = jwt_state(
+            Some(grant(true)),
+            "private_key_jwt",
+            Some(svid_runtime(Ok(s.bundle.clone()))),
+        )
+        .await;
+        let body = jwt_body(&assertion(&s, SVID, AUD, 300));
+        for svid in [None, Some(SVID)] {
+            let response = send(&state, &body, Interface::Internal, svid).await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+    }
+
+    /// A bundle that cannot be had never lets an assertion through.
+    #[tokio::test]
+    async fn test_jwt_svid_bundle_outage_is_503_with_retry_after() {
+        let s = signer();
+        let state = jwt_state(
+            Some(grant(true)),
+            "private_key_jwt",
+            Some(svid_runtime(Err("connection refused".into()))),
+        )
+        .await;
+        let body = jwt_body(&assertion(&s, SVID, AUD, 300));
+        let response = send(&state, &body, Interface::Public, None).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(response.headers().contains_key("retry-after"));
+    }
+
+    /// The X.509 path is unchanged, and a `private_key_jwt` client does not
+    /// authenticate with it.
+    #[tokio::test]
+    async fn test_x509_svid_does_not_authenticate_a_private_key_jwt_client() {
+        let state = jwt_state(Some(grant(true)), "private_key_jwt", None).await;
+        let response = send(&state, BODY, Interface::Internal, Some(SVID)).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 }
