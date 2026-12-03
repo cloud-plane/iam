@@ -32,6 +32,7 @@ pub mod dpop_runtime;
 pub mod error;
 pub mod hook;
 pub mod id_token;
+pub mod jwt_svid_auth;
 pub mod on_behalf_of;
 pub mod pkce;
 mod provider_api;

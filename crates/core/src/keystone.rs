@@ -167,6 +167,13 @@ pub struct Service {
     /// without touching those listener-owned sources.
     pub spiffe_health_check: RwLock<Option<Arc<dyn Fn() -> SpiffeHealthStatus + Send + Sync>>>,
 
+    /// JWT-SVID client authentication (ADR 0036 §5.1). `None` until the server
+    /// startup installs it, and always `None` when `[oauth2]
+    /// jwt_svid_audience` is unset. Populated post-construction because the
+    /// bundle fetcher and the Raft replay store live in crates that depend on
+    /// this one.
+    pub jwt_svid: RwLock<Option<Arc<crate::oauth2_client::jwt_svid_auth::JwtSvidRuntime>>>,
+
     /// Shutdown flag.
     pub shutdown: bool,
 }
@@ -254,6 +261,7 @@ impl Service {
             rate_limiters,
             auth_plugin_limiters: RwLock::new(HashMap::new()),
             spiffe_health_check: RwLock::new(None),
+            jwt_svid: RwLock::new(None),
             shutdown: false,
         })
     }
@@ -290,6 +298,21 @@ impl Service {
         check: Arc<dyn Fn() -> SpiffeHealthStatus + Send + Sync>,
     ) {
         *self.spiffe_health_check.write().await = Some(check);
+    }
+
+    /// Install the JWT-SVID client authentication runtime.
+    pub async fn set_jwt_svid_runtime(
+        &self,
+        runtime: Option<Arc<crate::oauth2_client::jwt_svid_auth::JwtSvidRuntime>>,
+    ) {
+        *self.jwt_svid.write().await = runtime;
+    }
+
+    /// The JWT-SVID client authentication runtime, when it is enabled.
+    pub async fn jwt_svid_runtime(
+        &self,
+    ) -> Option<Arc<crate::oauth2_client::jwt_svid_auth::JwtSvidRuntime>> {
+        self.jwt_svid.read().await.clone()
     }
 
     /// Terminates the Keystone service.
