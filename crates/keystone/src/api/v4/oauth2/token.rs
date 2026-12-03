@@ -78,6 +78,14 @@ pub(super) struct TokenForm {
     client_id: Option<String>,
     #[serde(default)]
     client_secret: Option<String>,
+    /// RFC 7523 client assertion (`private_key_jwt`): a SPIRE JWT-SVID. Only
+    /// the service-grant redemption grant accepts it (ADR 0036 §5.1).
+    #[serde(default)]
+    client_assertion: Option<String>,
+    /// Must be the RFC 7523 `jwt-bearer` assertion type when
+    /// `client_assertion` is present.
+    #[serde(default)]
+    client_assertion_type: Option<String>,
     #[serde(default)]
     scope: Option<String>,
     /// `authorization_code` grant only (RFC 6749 §4.1.3).
@@ -337,6 +345,7 @@ pub(super) async fn token(
                     &correlation_id.0,
                     interface.map_or(Interface::Public, |Extension(i)| i),
                     svid.as_ref().map(|Extension(s)| s),
+                    peer_addr,
                 )
                 .await
             }
