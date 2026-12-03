@@ -240,21 +240,35 @@ impl RestEndpoint for DomainDeleteRequest {
 #[async_trait::async_trait]
 impl DeletableResource for Domain {
     async fn delete(&self, state: &Arc<AsyncOpenStack>) -> Result<()> {
-        Ok(openstack_sdk::api::ignore(DomainDeleteRequest {
-            id: self.id.clone(),
-        })
-        .query_async(state.as_ref())
-        .await?)
+        disable_and_delete_domain(state, self.id.clone()).await
     }
 }
 
-/// Delete a domain
+/// Delete a domain.
+///
+/// The domain is deleted as it is: an enabled domain is refused (403).
 pub async fn delete_domain(tc: &Arc<AsyncOpenStack>, id: impl Into<String>) -> Result<()> {
     Ok(
         openstack_sdk::api::ignore(DomainDeleteRequest { id: id.into() })
             .query_async(tc.as_ref())
             .await?,
     )
+}
+
+/// Disable the domain, then delete it: a domain must be disabled before it
+/// can be deleted.
+pub async fn disable_and_delete_domain(
+    tc: &Arc<AsyncOpenStack>,
+    id: impl Into<String>,
+) -> Result<()> {
+    let id = id.into();
+    update_domain(
+        tc,
+        id.clone(),
+        DomainUpdateBuilder::default().enabled(false).build()?,
+    )
+    .await?;
+    delete_domain(tc, id).await
 }
 
 pub async fn create_test_domain(tc: &Arc<AsyncOpenStack>) -> Result<AsyncResourceGuard<Domain>> {

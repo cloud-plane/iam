@@ -168,6 +168,10 @@ struct Fixture {
             ServiceState,
         >,
         crate::common::AsyncResourceGuard<openstack_keystone_core_types::role::Role, ServiceState>,
+        crate::common::AsyncResourceGuard<
+            openstack_keystone_core_types::resource::Domain,
+            ServiceState,
+        >,
     ),
 }
 
@@ -203,7 +207,7 @@ async fn fixture(max_operation_lifetime: u64) -> Result<Fixture> {
         encoded,
         state,
         _tmp: tmp,
-        _guards: (user, project, role),
+        _guards: (user, project, role, domain),
     })
 }
 

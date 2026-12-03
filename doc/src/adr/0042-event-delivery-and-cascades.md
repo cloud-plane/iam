@@ -96,7 +96,7 @@ The cascades:
 | group   | user-group memberships (direct and expiring), role assignments, id mapping                              |
 | project | credentials, application credentials, role assignments on the project                                   |
 | role    | role assignments of the role (direct and inheritable) and the application credentials granting it       |
-| domain  | projects (leaf first), users, groups, role assignments on the domain, id mappings                       |
+| domain  | projects (leaf first), users, groups, role assignments on the domain, domain configuration and its registration, id mappings |
 
 Rules that came out of implementing them:
 
@@ -126,16 +126,36 @@ Rules that came out of implementing them:
   still runs the cascade and only then returns `NotFound`; a retry finishes
   the cleanup and the caller still sees that the entity was already deleted.
 
-### 4. A destructive cascade needs the domain disabled
+### 4. A domain delete needs the domain disabled
 
 Before the cascade a domain delete removed one row. With it, one call can wipe a
-whole domain. Python Keystone refuses to delete an enabled domain; this
-implementation never had the check, and adding it unconditionally would break
-every caller that deletes an empty, freshly created domain.
+whole domain. Python Keystone refuses to delete an enabled domain, and this
+implementation now does the same for every domain delete: an **enabled** domain,
+empty or not, fails with `DomainEnabled` (HTTP 403) and nothing is looked up or
+touched. The domain has to be disabled first, which also keeps a user from
+deleting their own domain: once it is disabled they can no longer get a token to
+issue the delete.
 
-So the check is tied to the cascade: deleting an **enabled** domain that still
-owns projects, users or groups fails with `DomainEnabled` (HTTP 403) and touches
-nothing. An empty domain deletes as before, and a disabled domain cascades.
+The first version of this ADR tied the check to the cascade, so that an empty,
+freshly created domain still deleted in one call. That kept the callers working
+but was a Python Keystone incompatibility (tempest
+`test_delete_active_domain`), so the exception is gone. Tests and tooling that
+clean up a domain disable it first.
+
+The delete follows the Python Keystone order and rules:
+
+1. An **immutable** domain is refused (`Immutable`, 403), before the enabled
+   check.
+2. An **enabled** domain is refused (`DomainEnabled`, 403).
+3. The contents are deleted (§3).
+4. The **stored domain configuration is deleted and the identity driver
+   registration it held is released**, so the SQL identity driver can be
+   claimed by another domain, and a later domain that reuses the id does not
+   inherit the configuration. This is a cascade like the others: it runs
+   inline, before the domain row, and its error fails the delete (a retry
+   resumes). The file based configuration is read-only; its `Readonly` error
+   is not a failure.
+5. The domain row and its id mappings are deleted.
 
 ### 5. Orphan sweep as the safety net
 
@@ -163,8 +183,8 @@ deployments is known, because a wrong delete is a lost grant.
 - Deleting a user with many assignments or trusts issues one revocation event
   per item.
 - A domain delete of a large domain is a long synchronous request.
-- Deleting an enabled, non-empty domain now fails where it used to leave the
-  contents behind.
+- Deleting an enabled domain, empty or not, fails (HTTP 403) where it used to
+  succeed or to leave the contents behind. Callers disable the domain first.
 - Known gap: the users and groups of a read-only identity backend are skipped
   by a domain delete, so the grants they hold on targets outside the domain
   stay behind. The sweep reports them once the domain is gone.
