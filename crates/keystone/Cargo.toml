@@ -78,6 +78,7 @@ openstack-keystone-revoke-driver-sql.workspace = true
 openstack-keystone-role-driver-raft.workspace = true
 openstack-keystone-role-driver-sql.workspace = true
 openstack-keystone-scim-driver-raft.workspace = true
+openstack-keystone-single-use-driver-raft.workspace = true
 openstack-keystone-storage-api.workspace = true
 openstack-keystone-service-grant-driver-raft.workspace = true
 openstack-keystone-tls-provider.workspace = true
