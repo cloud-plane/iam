@@ -26,6 +26,7 @@ use openstack_keystone_core_types::auth::{AuthenticationError, ScopeInfo, Securi
 use openstack_keystone_core_types::mapping::IdentitySource;
 use openstack_keystone_core_types::mapping::auth::MappingAuthRequest;
 use openstack_keystone_core_types::mapping::authorization::Authorization;
+use openstack_keystone_core_types::mapping::rule::IdentityMode;
 use openstack_keystone_core_types::mapping::virtual_user::MatchResult;
 use openstack_keystone_core_types::oauth2_client::{
     Audience, DelegationContext, OAuth2ClientResource, OpenStackAccessTokenClaims,
@@ -135,15 +136,21 @@ pub async fn hydrate_client_credentials_context(
     Ok((vsc, ruleset.ruleset_version))
 }
 
-/// Run an external assertion's verified claims through the domain's token
-/// exchange mapping ruleset and return a fully hydrated security context.
-pub async fn hydrate_external_assertion_context(
+/// A matched external assertion ready for replay protection and hydration.
+pub struct PreparedExternalAssertion {
+    mapping_req: MappingAuthRequest,
+    scope: ScopeInfo,
+    ruleset: openstack_keystone_core_types::mapping::MappingRuleSet,
+}
+
+/// Evaluate an external assertion without creating or synchronizing identities.
+pub async fn prepare_external_assertion_context(
     state: &ServiceState,
     domain_id: &str,
     issuer: &str,
     subject: &str,
     claims: HashMap<String, Vec<String>>,
-) -> Result<(ValidatedSecurityContext, u128), AuthenticationError> {
+) -> Result<PreparedExternalAssertion, AuthenticationError> {
     let source = IdentitySource::TokenExchange {
         issuer: issuer.to_string(),
     };
@@ -172,6 +179,10 @@ pub async fn hydrate_external_assertion_context(
         )?;
     let authorization = match &match_result {
         None => return Err(AuthenticationError::NoAuthorizationsFound),
+        Some(mr) if mr.identity_mode.as_ref() == Some(&IdentityMode::Local) => {
+            warn!("local identity mappings are not supported for external assertion exchange");
+            return Err(AuthenticationError::Unauthorized);
+        }
         Some(mr) if mr.authorizations.is_empty() => {
             return Err(AuthenticationError::NoAuthorizationsFound);
         }
@@ -183,6 +194,15 @@ pub async fn hydrate_external_assertion_context(
 
     let scope = scope_info_from_authorization(state, &exec, authorization).await?;
     scope.validate()?;
+    let scope_domain = match &scope {
+        ScopeInfo::Domain(domain) => domain.id.as_str(),
+        ScopeInfo::Project { project_domain, .. } => project_domain.id.as_str(),
+        ScopeInfo::System(_) => domain_id,
+        _ => return Err(AuthenticationError::ScopeNotAllowed),
+    };
+    if scope_domain != domain_id {
+        return Err(AuthenticationError::ScopeNotAllowed);
+    }
 
     let mapping_req = MappingAuthRequest {
         domain_id: Some(domain_id.to_string()),
@@ -191,10 +211,23 @@ pub async fn hydrate_external_assertion_context(
         claims,
         rule_name: None,
     };
+    Ok(PreparedExternalAssertion {
+        mapping_req,
+        scope,
+        ruleset,
+    })
+}
+
+/// Hydrate an assertion after its replay key has been consumed.
+pub async fn hydrate_external_assertion_context(
+    state: &ServiceState,
+    prepared: PreparedExternalAssertion,
+) -> Result<(ValidatedSecurityContext, u128), AuthenticationError> {
+    let exec = ExecutionContext::internal(state);
     let auth_result = state
         .provider
         .get_mapping_provider()
-        .authenticate_by_mapping(&exec, &mapping_req)
+        .authenticate_by_mapping_with_ruleset(&exec, &prepared.mapping_req, &prepared.ruleset)
         .await
         .map_err(|e| AuthenticationError::Provider {
             source: Box::new(e),
@@ -202,8 +235,8 @@ pub async fn hydrate_external_assertion_context(
         })?;
 
     let ctx = SecurityContext::try_from(auth_result)?;
-    let vsc = ValidatedSecurityContext::new_for_scope(ctx, scope, state).await?;
-    Ok((vsc, ruleset.ruleset_version))
+    let vsc = ValidatedSecurityContext::new_for_scope(ctx, prepared.scope, state).await?;
+    Ok((vsc, prepared.ruleset.ruleset_version))
 }
 
 /// Resolve the mapping-matched [`Authorization`] into a [`ScopeInfo`] backed

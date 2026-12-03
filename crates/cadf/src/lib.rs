@@ -289,6 +289,6 @@ pub use spool::{HmacKeyStore, SpoolConfig, SpoolError};
 #[cfg(feature = "syslog")]
 pub use syslog::{SyslogSink, SyslogSinkConfig};
 pub use types::{
-    CadfEvent, CadfEventPayload, Host, Initiator, Observer, OnBehalfOfAudit, Outcome,
-    OutcomeReason, ServiceGrantAudit, Target,
+    AssertionReplayAudit, CadfEvent, CadfEventPayload, Host, Initiator, Observer, OnBehalfOfAudit,
+    Outcome, OutcomeReason, ServiceGrantAudit, Target,
 };
