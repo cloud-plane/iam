@@ -1082,4 +1082,43 @@ mod tests {
                 .is_err()
         );
     }
+
+    /// Unreachable once `DelegationPolicy::validate` runs on write; covers rows
+    /// stored before that or edited out of band. A server-side fault (HTTP 500),
+    /// so it must be `Provider`, never `Validation`.
+    #[tokio::test]
+    async fn test_create_zero_client_lifetime_is_a_provider_error() {
+        let policy = DelegationPolicy {
+            max_grant_lifetime: Some(0),
+            ..grants_policy()
+        };
+        let state = state(Some(client("d1", policy)), &["member"]).await;
+        let auth = vsc(AuthenticationContext::Password);
+        let ctx = ExecutionContext::from_auth(&state, &auth);
+        assert!(matches!(
+            service(0).create_service_grant(&ctx, create(None)).await,
+            Err(ServiceGrantProviderError::Provider(_))
+        ));
+    }
+
+    /// Unreachable while the config validator requires
+    /// `access_token_lifetime_minutes >= 1`; locks the error class of the
+    /// defensive path. This test is optional.
+    #[tokio::test]
+    async fn test_create_zero_access_token_lifetime_is_a_provider_error() {
+        let state = state(Some(client("d1", grants_policy())), &["member"]).await;
+        state
+            .config_manager
+            .config
+            .write()
+            .await
+            .oauth2
+            .access_token_lifetime_minutes = 0;
+        let auth = vsc(AuthenticationContext::Password);
+        let ctx = ExecutionContext::from_auth(&state, &auth);
+        assert!(matches!(
+            service(0).create_service_grant(&ctx, create(None)).await,
+            Err(ServiceGrantProviderError::Provider(_))
+        ));
+    }
 }
