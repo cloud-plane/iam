@@ -33,6 +33,7 @@ pub mod domain;
 pub mod domain_config;
 pub mod ec2tokens;
 pub mod endpoint;
+pub mod endpoint_group;
 pub mod group;
 pub mod os_trust;
 pub mod policy;
@@ -69,6 +70,10 @@ pub(super) fn openapi_router() -> OpenApiRouter<ServiceState> {
         .nest("/ec2tokens", ec2tokens::openapi_router())
         .nest("/endpoints", endpoint::openapi_router())
         .nest("/groups", group::openapi_router())
+        .nest(
+            "/OS-EP-FILTER/endpoint_groups",
+            endpoint_group::openapi_router(),
+        )
         .nest("/OS-TRUST", os_trust::openapi_router())
         .nest("/policies", policy::openapi_router())
         .nest("/projects", project::openapi_router())
