@@ -101,20 +101,6 @@ pub(super) async fn update(
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     let group = DomainConfigGroupName::from_str(&group)?;
 
-    let value = req
-        .config
-        .get(group.as_str())
-        .and_then(|options| options.get(&option))
-        .cloned()
-        .ok_or_else(|| {
-            KeystoneApiError::BadRequest(format!(
-                "the config body must carry {}.{option}",
-                group.as_str()
-            ))
-        })?;
-
-    let to_store = DomainConfigOption::new(group, option.clone(), value);
-
     // The value may be sensitive (`ldap.password`); never place it in the
     // policy input (security model, invariant 6).
     state
@@ -127,9 +113,22 @@ pub(super) async fn update(
         )
         .await?;
 
-    let stored = state
-        .provider
-        .get_domain_config_provider()
+    let value = req
+        .config
+        .as_object()
+        .filter(|options| options.len() == 1)
+        .and_then(|options| options.get(&option))
+        .cloned()
+        .ok_or_else(|| {
+            KeystoneApiError::BadRequest(format!(
+                "the config body must carry only the option {option}"
+            ))
+        })?;
+
+    let to_store = DomainConfigOption::new(group, option.clone(), value);
+
+    let provider = state.provider.get_domain_config_provider();
+    let stored = provider
         .update_domain_config_option(
             &ExecutionContext::from_auth(&state, &user_auth),
             &domain_id,
@@ -137,7 +136,36 @@ pub(super) async fn update(
         )
         .await?;
 
-    Ok((StatusCode::OK, Json(DomainConfigResponse::from(stored))))
+    // python-keystone answers an option update with the whole domain config.
+    // Echoing the other options is a read, so it needs the show policy as
+    // well; without it only the updated option is returned. Sensitive
+    // options are never serialized.
+    let may_read = state
+        .policy_enforcer
+        .enforce_serialized(
+            "identity/domain_config/show",
+            &user_auth,
+            &policy_object!({"domain_id": domain_id}),
+            None,
+        )
+        .await
+        .is_ok();
+    let full = if may_read {
+        provider.get_domain_config(&state, &domain_id).await?
+    } else {
+        None
+    };
+    let response = match full {
+        Some(config) => DomainConfigResponse::from(config),
+        None => {
+            let mut group = serde_json::Map::new();
+            group.insert(stored.option.clone(), stored.value.as_value().clone());
+            DomainConfigResponse {
+                config: serde_json::json!({ stored.group.to_string(): group }),
+            }
+        }
+    };
+    Ok((StatusCode::OK, Json(response)))
 }
 
 /// Delete a single configuration option of a domain.
@@ -189,7 +217,9 @@ pub(super) async fn remove(
 
 #[cfg(test)]
 mod tests {
-    use openstack_keystone_core_types::domain_config::{DomainConfigGroupName, DomainConfigOption};
+    use openstack_keystone_core_types::domain_config::{
+        DomainConfig, DomainConfigGroupName, DomainConfigOption,
+    };
 
     use super::super::test_support::*;
 
@@ -221,10 +251,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let res: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            res["config"]["ldap"]["url"],
-            serde_json::json!("ldap://stored")
-        );
+        assert_eq!(res["config"]["url"], serde_json::json!("ldap://stored"));
     }
 
     #[tokio::test]
@@ -256,6 +283,12 @@ mod tests {
         let mut mock = MockDomainConfigProvider::default();
         mock.expect_update_domain_config_option()
             .returning(|_, _, option| Ok(option));
+        mock.expect_get_domain_config().returning(|_, _| {
+            Ok(Some(
+                DomainConfig::from_value(serde_json::json!({"ldap": {"url": "ldap://in"}}))
+                    .unwrap(),
+            ))
+        });
 
         let mut api = openapi_router()
             .layer(TraceLayer::new_for_http())
@@ -268,7 +301,7 @@ mod tests {
                     .uri("/did/config/ldap/url")
                     .extension(test_fixture_scoped())
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(r#"{"config":{"ldap":{"url":"ldap://in"}}}"#))
+                    .body(Body::from(r#"{"config":{"url":"ldap://in"}}"#))
                     .unwrap(),
             )
             .await
@@ -293,7 +326,7 @@ mod tests {
                     .uri("/did/config/ldap/url")
                     .extension(test_fixture_scoped())
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(r#"{"config":{"ldap":{"suffix":"dc=x"}}}"#))
+                    .body(Body::from(r#"{"config":{"suffix":"dc=x"}}"#))
                     .unwrap(),
             )
             .await
@@ -315,7 +348,7 @@ mod tests {
                     .uri("/did/config/ldap/url")
                     .extension(test_fixture_scoped())
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(r#"{"config":{"ldap":{"url":"ldap://in"}}}"#))
+                    .body(Body::from(r#"{"config":{"url":"ldap://in"}}"#))
                     .unwrap(),
             )
             .await

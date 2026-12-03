@@ -122,7 +122,7 @@ async fn test_a_non_system_caller_is_refused_the_assignment_binding() -> Result<
         &domain.id,
         "assignment",
         "driver",
-        driver_body("assignment", "openfga"),
+        serde_json::json!({"driver": "openfga"}),
     )
     .await;
 
