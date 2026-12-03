@@ -300,6 +300,17 @@ fn validate_require_pkce(
 /// mutual TLS with a SPIFFE X.509-SVID (ADR 0036 §3.1).
 pub const TLS_CLIENT_AUTH: &str = "tls_client_auth";
 
+/// Token endpoint authentication method of delegatable service clients that
+/// present a SPIRE JWT-SVID as the RFC 7523 client assertion on the public
+/// interface (ADR 0036 §5.1). Like [`TLS_CLIENT_AUTH`] it has no secret and is
+/// matched against the client's `spiffe_ids`.
+pub const PRIVATE_KEY_JWT: &str = "private_key_jwt";
+
+/// Whether `method` authenticates by a SPIFFE identity (no client secret).
+pub fn is_spiffe_auth_method(method: &str) -> bool {
+    method == TLS_CLIENT_AUTH || method == PRIVATE_KEY_JWT
+}
+
 /// Upper bound on `delegation.max_role_ids`.
 const MAX_DELEGATION_ROLE_IDS: usize = 64;
 
@@ -307,8 +318,10 @@ const MAX_DELEGATION_ROLE_IDS: usize = 64;
 /// its effective state.
 ///
 /// A client with `spiffe_ids` or a `delegation` policy must authenticate
-/// with `tls_client_auth`; a delegation policy needs at least one SPIFFE ID
-/// pattern; `on_behalf_of` needs `max_operation_lifetime`.
+/// with `tls_client_auth` or `private_key_jwt`, and a client using either needs
+/// `spiffe_ids`; a delegation policy needs at least one SPIFFE ID pattern;
+/// `on_behalf_of` needs `max_operation_lifetime` and `tls_client_auth` (it is
+/// served on the internal interface only).
 ///
 /// Patterns are checked against `trust_domains` (the internal interface's
 /// trust domains, i.e. the deployment's own) only when `check_patterns` is
@@ -324,15 +337,22 @@ fn validate_delegation(
 ) -> Result<(), Oauth2ClientProviderError> {
     let validation = |msg: String| Oauth2ClientProviderError::Validation(msg);
     if (delegation.is_some() || !spiffe_ids.is_empty())
-        && token_endpoint_auth_method != TLS_CLIENT_AUTH
+        && !is_spiffe_auth_method(token_endpoint_auth_method)
     {
         return Err(validation(format!(
-            "spiffe_ids and delegation require token_endpoint_auth_method `{TLS_CLIENT_AUTH}`"
+            "spiffe_ids and delegation require token_endpoint_auth_method `{TLS_CLIENT_AUTH}` \
+             or `{PRIVATE_KEY_JWT}`"
         )));
     }
-    if token_endpoint_auth_method == TLS_CLIENT_AUTH && spiffe_ids.is_empty() {
+    if is_spiffe_auth_method(token_endpoint_auth_method) && spiffe_ids.is_empty() {
         return Err(validation(format!(
-            "token_endpoint_auth_method `{TLS_CLIENT_AUTH}` requires spiffe_ids"
+            "token_endpoint_auth_method `{token_endpoint_auth_method}` requires spiffe_ids"
+        )));
+    }
+    if token_endpoint_auth_method == PRIVATE_KEY_JWT && delegation.is_some_and(|d| d.on_behalf_of) {
+        return Err(validation(format!(
+            "delegation.on_behalf_of requires token_endpoint_auth_method `{TLS_CLIENT_AUTH}`: \
+             it is served on the internal interface only"
         )));
     }
     if check_patterns {
@@ -401,17 +421,17 @@ async fn ensure_roles_exist(
     Ok(())
 }
 
-/// A `tls_client_auth` client has no secret and is exempt from the PKCE
-/// rule, so it must not use the browser and device grants, which rely on
-/// one of the two to bind the code to the client. Without those grants,
-/// redirect URIs are meaningless.
+/// A SPIFFE-authenticated client (`tls_client_auth` or `private_key_jwt`) has
+/// no secret and is exempt from the PKCE rule, so it must not use the browser
+/// and device grants, which rely on one of the two to bind the code to the
+/// client. Without those grants, redirect URIs are meaningless.
 fn validate_mtls_client(
     grant_types: &[GrantType],
     redirect_uris: &[String],
 ) -> Result<(), Oauth2ClientProviderError> {
     if !redirect_uris.is_empty() {
         return Err(Oauth2ClientProviderError::Validation(format!(
-            "a `{TLS_CLIENT_AUTH}` client cannot have redirect_uris"
+            "a `{TLS_CLIENT_AUTH}`/`{PRIVATE_KEY_JWT}` client cannot have redirect_uris"
         )));
     }
     if grant_types
@@ -419,22 +439,31 @@ fn validate_mtls_client(
         .any(|g| matches!(g, GrantType::AuthorizationCode | GrantType::DeviceCode))
     {
         return Err(Oauth2ClientProviderError::Validation(format!(
-            "a `{TLS_CLIENT_AUTH}` client cannot use the authorization_code or device_code grant"
+            "a `{TLS_CLIENT_AUTH}`/`{PRIVATE_KEY_JWT}` client cannot use the authorization_code \
+             or device_code grant"
         )));
     }
     Ok(())
 }
 
-/// SPIFFE trust domains of the internal interface, the only interface a
-/// delegatable service authenticates on. Empty when the interface is not
-/// configured with a SPIFFE listener.
+/// SPIFFE trust domains a delegatable service may authenticate from: those of
+/// the internal interface (`tls_client_auth`) and those of the configured
+/// JWT-SVID bundles (`private_key_jwt`, `[oauth2] jwt_svid_bundles`). Empty
+/// when neither is configured.
 fn internal_trust_domains(config: &Config) -> Vec<String> {
-    match config.interface_internal.as_ref().map(|i| &i.listener) {
+    let mut domains = match config.interface_internal.as_ref().map(|i| &i.listener) {
         Some(openstack_keystone_config::ListenerConfig::Spiffe(spiffe)) => {
             spiffe.trust_domains.clone()
         }
         _ => Vec::new(),
+    };
+    // A malformed entry is rejected at config load; ignore it here.
+    for bundle in config.oauth2.jwt_svid_bundle_sources().unwrap_or_default() {
+        if !domains.contains(&bundle.trust_domain) {
+            domains.push(bundle.trust_domain);
+        }
     }
+    domains
 }
 
 /// First of `candidates` overlapping a pattern of a different live client.
@@ -550,7 +579,7 @@ impl Oauth2ClientApi for Oauth2ClientService {
         ensure_roles_exist(ctx, data.delegation.as_ref(), &[]).await?;
         // A `tls_client_auth` client authenticates with its SVID: it never
         // gets a secret and is exempt from the PKCE rule.
-        let mtls = data.token_endpoint_auth_method == TLS_CLIENT_AUTH;
+        let mtls = is_spiffe_auth_method(&data.token_endpoint_auth_method);
         let confidential = confidential && !mtls;
         validate_redirect_uris(&data.redirect_uris, confidential)?;
         if mtls {
@@ -825,7 +854,7 @@ impl Oauth2ClientApi for Oauth2ClientService {
             ));
         }
         let confidential = current.client_secret_hash.is_some();
-        let mtls = current.token_endpoint_auth_method == TLS_CLIENT_AUTH;
+        let mtls = is_spiffe_auth_method(&current.token_endpoint_auth_method);
         if data.remove_delegation && data.delegation.is_some() {
             return Err(Oauth2ClientProviderError::Validation(
                 "delegation and remove_delegation are mutually exclusive".to_string(),
@@ -1081,6 +1110,61 @@ mod tests {
             None,
             Some(crate::provider::Provider::mocked_builder().mock_role(roles)),
         )
+    }
+
+    #[test]
+    fn test_validate_delegation_auth_methods() {
+        let td = vec!["cloud.example".to_string()];
+        let ids = vec!["spiffe://cloud.example/service/heat/*".to_string()];
+        let policy = DelegationPolicy {
+            service_grants: true,
+            ..Default::default()
+        };
+        let check = |method: &str, ids: &[String], d: Option<&DelegationPolicy>| {
+            validate_delegation(method, ids, d, &td, true)
+        };
+        for method in [TLS_CLIENT_AUTH, PRIVATE_KEY_JWT] {
+            assert!(check(method, &ids, Some(&policy)).is_ok(), "{method}");
+            // Both need SPIFFE ID patterns.
+            assert!(check(method, &[], None).is_err(), "{method}");
+            assert!(check(method, &[], Some(&policy)).is_err(), "{method}");
+        }
+        // Any other method cannot carry SPIFFE registration.
+        assert!(check("client_secret_basic", &ids, None).is_err());
+        assert!(check("client_secret_basic", &[], Some(&policy)).is_err());
+        assert!(check("none", &ids, Some(&policy)).is_err());
+        // On-behalf-of is internal-interface only.
+        let obo = DelegationPolicy {
+            service_grants: true,
+            on_behalf_of: true,
+            max_operation_lifetime: Some(600),
+            ..Default::default()
+        };
+        assert!(check(TLS_CLIENT_AUTH, &ids, Some(&obo)).is_ok());
+        assert!(matches!(
+            check(PRIVATE_KEY_JWT, &ids, Some(&obo)),
+            Err(Oauth2ClientProviderError::Validation(m)) if m.contains("internal interface")
+        ));
+        // Patterns are checked against the deployment's trust domains.
+        let foreign = vec!["spiffe://other.example/service/heat/*".to_string()];
+        assert!(check(PRIVATE_KEY_JWT, &foreign, Some(&policy)).is_err());
+    }
+
+    #[test]
+    fn test_spiffe_auth_method_predicate() {
+        assert!(is_spiffe_auth_method(TLS_CLIENT_AUTH));
+        assert!(is_spiffe_auth_method(PRIVATE_KEY_JWT));
+        for other in ["client_secret_basic", "client_secret_post", "none", ""] {
+            assert!(!is_spiffe_auth_method(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn test_trust_domains_include_jwt_svid_bundles() {
+        let mut config = Config::default();
+        assert!(internal_trust_domains(&config).is_empty());
+        config.oauth2.jwt_svid_bundles = vec!["td.example=file:/b.json".into()];
+        assert_eq!(internal_trust_domains(&config), vec!["td.example"]);
     }
 
     #[tokio::test]
