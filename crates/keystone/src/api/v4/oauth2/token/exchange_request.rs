@@ -11,7 +11,7 @@
 // limitations under the License.
 //
 // SPDX-License-Identifier: Apache-2.0
-//! Shared RFC 8693 request rules for native and external JWT exchange.
+//! Shared RFC 8693 request rules for native, external JWT, and on-behalf-of exchange.
 
 use super::{Oauth2TokenError, TokenForm};
 

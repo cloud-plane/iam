@@ -53,6 +53,7 @@ async fn create_test_state_with_config(
         storage: None,
         local_emergency_store: tokio::sync::RwLock::new(None),
         dpop: Default::default(),
+        assertion_replay: None,
         spiffe_health_check: tokio::sync::RwLock::new(None),
         local_emergency_leaderless_tracker:
             openstack_keystone_local_emergency_store::LeaderlessTracker::new(),
@@ -271,6 +272,7 @@ async fn test_spiffe_admin_shortcut() {
         storage: None,
         local_emergency_store: tokio::sync::RwLock::new(None),
         dpop: Default::default(),
+        assertion_replay: None,
         spiffe_health_check: tokio::sync::RwLock::new(None),
         local_emergency_leaderless_tracker:
             openstack_keystone_local_emergency_store::LeaderlessTracker::new(),
@@ -458,6 +460,7 @@ async fn test_admin_svid_on_public_interface_falls_to_mapping() {
         storage: None,
         local_emergency_store: tokio::sync::RwLock::new(None),
         dpop: Default::default(),
+        assertion_replay: None,
         spiffe_health_check: tokio::sync::RwLock::new(None),
         local_emergency_leaderless_tracker:
             openstack_keystone_local_emergency_store::LeaderlessTracker::new(),
@@ -542,6 +545,7 @@ async fn test_admin_svid_mismatch_falls_to_mapping() {
         storage: None,
         local_emergency_store: tokio::sync::RwLock::new(None),
         dpop: Default::default(),
+        assertion_replay: None,
         spiffe_health_check: tokio::sync::RwLock::new(None),
         local_emergency_leaderless_tracker:
             openstack_keystone_local_emergency_store::LeaderlessTracker::new(),
@@ -625,6 +629,7 @@ async fn test_x_auth_token_without_svid_authorizes_via_token() {
         storage: None,
         local_emergency_store: tokio::sync::RwLock::new(None),
         dpop: Default::default(),
+        assertion_replay: None,
         spiffe_health_check: tokio::sync::RwLock::new(None),
         local_emergency_leaderless_tracker:
             openstack_keystone_local_emergency_store::LeaderlessTracker::new(),
@@ -915,6 +920,7 @@ async fn test_bearer_without_x_auth_token_authorizes_via_token() {
         storage: None,
         local_emergency_store: tokio::sync::RwLock::new(None),
         dpop: Default::default(),
+        assertion_replay: None,
         spiffe_health_check: tokio::sync::RwLock::new(None),
         local_emergency_leaderless_tracker:
             openstack_keystone_local_emergency_store::LeaderlessTracker::new(),
@@ -995,6 +1001,7 @@ async fn test_non_bearer_authorization_is_not_a_token() {
         storage: None,
         local_emergency_store: tokio::sync::RwLock::new(None),
         dpop: Default::default(),
+        assertion_replay: None,
         spiffe_health_check: tokio::sync::RwLock::new(None),
         local_emergency_leaderless_tracker:
             openstack_keystone_local_emergency_store::LeaderlessTracker::new(),
@@ -1055,6 +1062,7 @@ async fn test_access_token_bearer_is_verified_not_trusted() {
         storage: None,
         local_emergency_store: tokio::sync::RwLock::new(None),
         dpop: Default::default(),
+        assertion_replay: None,
         spiffe_health_check: tokio::sync::RwLock::new(None),
         local_emergency_leaderless_tracker:
             openstack_keystone_local_emergency_store::LeaderlessTracker::new(),
@@ -1262,6 +1270,7 @@ async fn test_x_auth_token_ec2credential_rejected() {
         storage: None,
         local_emergency_store: tokio::sync::RwLock::new(None),
         dpop: Default::default(),
+        assertion_replay: None,
         spiffe_health_check: tokio::sync::RwLock::new(None),
         local_emergency_leaderless_tracker:
             openstack_keystone_local_emergency_store::LeaderlessTracker::new(),
@@ -1356,6 +1365,7 @@ async fn test_x_auth_token_ec2credential_method_rejected() {
         storage: None,
         local_emergency_store: tokio::sync::RwLock::new(None),
         dpop: Default::default(),
+        assertion_replay: None,
         spiffe_health_check: tokio::sync::RwLock::new(None),
         local_emergency_leaderless_tracker:
             openstack_keystone_local_emergency_store::LeaderlessTracker::new(),

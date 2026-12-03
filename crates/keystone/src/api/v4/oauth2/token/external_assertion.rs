@@ -18,24 +18,29 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use cadf::Outcome;
+use cadf::AssertionReplayAudit;
 use serde_json::Value;
 
 use openstack_keystone_config::Oauth2Provider;
 use openstack_keystone_core::auth::ExecutionContext;
+use openstack_keystone_core::oauth2_client::assertion_replay::AssertionReplayCache;
 use openstack_keystone_core::oauth2_client::{
     SubjectTokenValidationProfile, verify_subject_token_jwt,
 };
+use openstack_keystone_core::oauth2_metrics::OAUTH2_METRICS;
+use openstack_keystone_core::single_use::{MAX_ID_LEN, SingleUseError};
 use openstack_keystone_core_types::auth::AuthenticationError;
 use openstack_keystone_core_types::federation::IdentityProvider;
 use openstack_keystone_core_types::oauth2_client::{Confirmation, OAuth2ClientResource};
 
-use crate::audit::{build_initiator_from_vsc, emit_oauth2_session_event};
+use crate::audit::{
+    build_initiator_from_vsc, emit_assertion_exchange_event, emit_assertion_replay_event,
+};
 use crate::federation::api::oidc_utils;
 use crate::keystone::ServiceState;
 
 use super::exchange_request::ACCESS_TOKEN_TYPE;
-use super::token_exchange::{requested_audience, subject_token_carries_cnf};
+use super::token_exchange::requested_audience;
 use super::{Oauth2TokenError, TokenForm, TokenResponse};
 
 #[allow(clippy::too_many_arguments)]
@@ -62,7 +67,7 @@ pub(super) async fn handle_external_assertion_exchange(
         confirmation,
         scope,
         oauth2_cfg,
-        &ReplayProtectionUnavailable,
+        state.assertion_replay.as_ref(),
     )
     .await
 }
@@ -79,9 +84,17 @@ async fn handle_external_assertion_exchange_with_replay(
     confirmation: Option<Confirmation>,
     scope: String,
     oauth2_cfg: &Oauth2Provider,
-    replay_protection: &dyn AssertionReplayProtection,
+    replay_protection: Option<&AssertionReplayCache>,
 ) -> Result<Response, Oauth2TokenError> {
-    let unverified_issuer = extract_unverified_issuer(&subject_token)
+    let replay_protection = replay_protection.ok_or_else(|| {
+        Oauth2TokenError::temporarily_unavailable(
+            "external assertion replay protection is not available",
+            60,
+        )
+    })?;
+    let unverified_issuer = oidc_utils::extract_issuer(&subject_token)
+        .ok()
+        .filter(|issuer| issuer.len() <= 2048)
         .ok_or_else(|| Oauth2TokenError::invalid_grant("subject_token is not a valid JWT"))?;
     let exec = ExecutionContext::internal(state);
     let idp = state
@@ -110,7 +123,7 @@ async fn handle_external_assertion_exchange_with_replay(
             )
         })?;
 
-    if subject_token_carries_cnf(&subject_token) {
+    if verified_claims.get("cnf").is_some() {
         return Err(Oauth2TokenError::invalid_request(
             "a DPoP-bound subject_token cannot be exchanged",
         ));
@@ -123,13 +136,11 @@ async fn handle_external_assertion_exchange_with_replay(
     let assertion_jti = verified_claims
         .get("jti")
         .and_then(Value::as_str)
-        .filter(|jti| !jti.is_empty() && jti.len() <= 256)
+        .filter(|jti| !jti.is_empty() && jti.len() <= MAX_ID_LEN)
         .ok_or_else(|| Oauth2TokenError::invalid_grant("subject_token has no valid jti"))?;
-
-    replay_protection
-        .check_and_record(domain_id, &unverified_issuer, assertion_jti, assertion_exp)
-        .await
-        .map_err(map_replay_protection_error)?;
+    if assertion_exp <= chrono::Utc::now().timestamp() {
+        return Err(Oauth2TokenError::invalid_grant("subject_token has expired"));
+    }
 
     let subject = verified_claims
         .get("sub")
@@ -140,18 +151,52 @@ async fn handle_external_assertion_exchange_with_replay(
             tracing::warn!(error = %error, "external assertion claims could not be mapped");
             Oauth2TokenError::invalid_grant("subject_token claims could not be mapped")
         })?;
-    let (vsc, ruleset_version) =
-        openstack_keystone_core::oauth2_client::hydrate_external_assertion_context(
-            state,
-            domain_id,
-            &unverified_issuer,
-            subject,
-            flattened,
-        )
-        .await
-        .map_err(map_mapping_error)?;
+    let prepared = openstack_keystone_core::oauth2_client::prepare_external_assertion_context(
+        state,
+        domain_id,
+        &unverified_issuer,
+        subject,
+        flattened,
+    )
+    .await
+    .map_err(map_mapping_error)?;
 
     let audience = requested_audience(state, &form.audience).await?;
+    let now = chrono::Utc::now().timestamp();
+    if assertion_exp <= now {
+        return Err(Oauth2TokenError::invalid_grant("subject_token has expired"));
+    }
+    if let Err(error) = replay_protection
+        .check_and_insert(
+            domain_id,
+            &unverified_issuer,
+            assertion_jti,
+            assertion_exp,
+            now,
+        )
+        .await
+    {
+        if matches!(error, SingleUseError::Replayed) {
+            OAUTH2_METRICS.record_assertion_replay();
+            tracing::warn!(
+                domain_id,
+                store = "local",
+                "external assertion replay detected"
+            );
+            emit_assertion_replay_event(
+                &state.audit_dispatcher,
+                correlation_id,
+                &client.client_id,
+                AssertionReplayAudit::new(domain_id, &unverified_issuer, assertion_jti, "local"),
+            );
+        }
+        return Err(map_replay_protection_error(error));
+    }
+    let (vsc, ruleset_version) =
+        openstack_keystone_core::oauth2_client::hydrate_external_assertion_context(state, prepared)
+            .await
+            .map_err(map_mapping_error)?;
+
     let issuer = format!("{base}/v4/oauth2/{domain_id}");
     let now = chrono::Utc::now().timestamp();
     let access_lifetime = i64::from(oauth2_cfg.access_token_lifetime_minutes) * 60;
@@ -175,14 +220,12 @@ async fn handle_external_assertion_exchange_with_replay(
     claims.cnf = confirmation;
     let access_token = super::common::sign_jwt(state, domain_id, &claims).await?;
 
-    emit_oauth2_session_event(
+    emit_assertion_exchange_event(
         &state.audit_dispatcher,
         correlation_id,
-        "authenticate",
-        build_initiator_from_vsc(&vsc),
         &client.client_id,
-        Outcome::Success,
-        None,
+        build_initiator_from_vsc(&vsc),
+        AssertionReplayAudit::new(domain_id, &unverified_issuer, assertion_jti, "local"),
     );
 
     let response = TokenResponse {
@@ -197,25 +240,6 @@ async fn handle_external_assertion_exchange_with_replay(
     Ok((StatusCode::OK, Json(response)).into_response())
 }
 
-fn extract_unverified_issuer(token: &str) -> Option<String> {
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-
-    let mut parts = token.split('.');
-    let (Some(_), Some(payload), Some(_), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return None;
-    };
-    let claims: Value =
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?)
-            .ok()?;
-    claims
-        .get("iss")
-        .and_then(Value::as_str)
-        .filter(|issuer| !issuer.is_empty() && issuer.len() <= 2048)
-        .map(str::to_string)
-}
-
 async fn load_identity_provider_jwks(
     idp: &IdentityProvider,
 ) -> Result<jsonwebtoken::jwk::JwkSet, Oauth2TokenError> {
@@ -226,13 +250,12 @@ async fn load_identity_provider_jwks(
     let jwks_uri = if let Some(jwks_url) = idp.jwks_url.as_deref() {
         jwks_url.to_string()
     } else if let Some(discovery_url) = idp.oidc_discovery_url.as_deref() {
-        oidc_utils::discover(discovery_url, &client)
+        oidc_utils::discover_jwks(discovery_url, &client)
             .await
             .map_err(|error| {
                 tracing::error!(error = %error, "external assertion discovery failed");
                 Oauth2TokenError::internal("subject_token validation failed")
             })?
-            .jwks_uri
     } else {
         tracing::error!(
             identity_provider_id = %idp.id,
@@ -251,46 +274,21 @@ async fn load_identity_provider_jwks(
         })
 }
 
-#[async_trait::async_trait]
-trait AssertionReplayProtection: Send + Sync {
-    async fn check_and_record(
-        &self,
-        domain_id: &str,
-        issuer: &str,
-        jti: &str,
-        expires_at: i64,
-    ) -> Result<(), ReplayProtectionError>;
-}
-
-#[derive(Debug)]
-enum ReplayProtectionError {
-    Unavailable,
-    #[cfg_attr(not(test), allow(dead_code))]
-    Replayed,
-}
-
-struct ReplayProtectionUnavailable;
-
-#[async_trait::async_trait]
-impl AssertionReplayProtection for ReplayProtectionUnavailable {
-    async fn check_and_record(
-        &self,
-        _domain_id: &str,
-        _issuer: &str,
-        _jti: &str,
-        _expires_at: i64,
-    ) -> Result<(), ReplayProtectionError> {
-        Err(ReplayProtectionError::Unavailable)
-    }
-}
-
-fn map_replay_protection_error(error: ReplayProtectionError) -> Oauth2TokenError {
+fn map_replay_protection_error(error: SingleUseError) -> Oauth2TokenError {
     match error {
-        ReplayProtectionError::Unavailable => Oauth2TokenError::server_error_unavailable(
-            "external assertion replay protection is not available",
-        ),
-        ReplayProtectionError::Replayed => {
-            Oauth2TokenError::invalid_grant("subject_token assertion has already been used")
+        SingleUseError::Replayed => Oauth2TokenError::invalid_grant("subject_token is invalid"),
+        SingleUseError::Capacity | SingleUseError::Unavailable(_) => {
+            tracing::warn!(error = %error, "external assertion replay protection unavailable");
+            Oauth2TokenError::temporarily_unavailable(
+                "external assertion replay protection is unavailable",
+                60,
+            )
+        }
+        SingleUseError::InvalidLifetime
+        | SingleUseError::EmptyId
+        | SingleUseError::MalformedScope => {
+            tracing::error!(error = %error, "invalid external assertion replay record");
+            Oauth2TokenError::invalid_grant("subject_token is invalid")
         }
     }
 }
@@ -318,49 +316,62 @@ fn map_mapping_error(error: AuthenticationError) -> Oauth2TokenError {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashSet, sync::Mutex};
+    use std::sync::Arc;
 
     use httpmock::prelude::*;
     use serde_json::json;
 
+    use openstack_keystone_core::oauth2_client::assertion_replay::AssertionReplayLimits;
+    use openstack_keystone_core::single_use::SingleUseStore;
     use openstack_keystone_core_types::mapping::resolution::IdentitySource;
     use openstack_keystone_core_types::{
-        federation::IdentityProvider, oauth2_client::OAuth2ClientResource,
+        federation::IdentityProvider,
+        oauth2_client::{GrantType, OAuth2ClientResource},
+        token::TokenProviderError,
     };
+    use tower::ServiceExt;
 
     use super::*;
     use crate::api::v4::oauth2::token::test_fixtures::{
-        confidential_client, json_body, jwt_claims, matching_ruleset, ok_key_mock,
+        confidential_client, json_body, jwt_claims, matching_ruleset, ok_key_mock, request,
         successful_auth_result,
     };
     use crate::federation::MockFederationProvider;
     use crate::federation::api::oidc_utils::fixtures::{TEST_KID, make_jwt, rsa_jwk};
     use crate::mapping::MockMappingProvider;
+    use crate::oauth2_client::MockOauth2ClientProvider;
     use crate::provider::Provider;
     use crate::resource::MockResourceProvider;
+    use crate::token::MockTokenProvider;
 
     const EXTERNAL_ISSUER: &str = "https://issuer.example";
 
-    #[derive(Default)]
-    struct TestReplayProtection(Mutex<HashSet<(String, String, String)>>);
+    fn test_replay_cache() -> AssertionReplayCache {
+        AssertionReplayCache::local(AssertionReplayLimits {
+            max_per_issuer: 10,
+            max_per_domain: 10,
+            max_total: 10,
+        })
+    }
+
+    struct UnavailableStore;
 
     #[async_trait::async_trait]
-    impl AssertionReplayProtection for TestReplayProtection {
-        async fn check_and_record(
+    impl SingleUseStore for UnavailableStore {
+        async fn consume(
             &self,
-            domain_id: &str,
-            issuer: &str,
-            jti: &str,
-            _expires_at: i64,
-        ) -> Result<(), ReplayProtectionError> {
-            let Ok(mut seen) = self.0.lock() else {
-                return Err(ReplayProtectionError::Unavailable);
-            };
-            if seen.insert((domain_id.to_string(), issuer.to_string(), jti.to_string())) {
-                Ok(())
-            } else {
-                Err(ReplayProtectionError::Replayed)
-            }
+            _scope: &str,
+            _id: &str,
+            _expires: i64,
+            _now: i64,
+        ) -> Result<(), SingleUseError> {
+            Err(SingleUseError::Unavailable(Box::new(
+                std::io::Error::other("test backend failure"),
+            )))
+        }
+
+        async fn cleanup(&self, _now: i64) -> Result<(), SingleUseError> {
+            Ok(())
         }
     }
 
@@ -368,6 +379,8 @@ mod tests {
         issuer: &str,
         idp: Option<IdentityProvider>,
         configure_mapping: bool,
+        allow_local: bool,
+        expected_authentications: usize,
     ) -> crate::keystone::ServiceState {
         let expected_issuer = issuer.to_string();
         let mut federation = MockFederationProvider::default();
@@ -397,17 +410,23 @@ mod tests {
             let expected_source = source.clone();
             let expected_issuer = issuer.to_string();
             mapping
-                .expect_authenticate_by_mapping()
-                .returning(move |_, request| {
+                .expect_authenticate_by_mapping_with_ruleset()
+                .times(expected_authentications)
+                .returning(move |_, request, ruleset| {
                     assert_eq!(request.domain_id.as_deref(), Some("domain-1"));
                     assert_eq!(request.source, expected_source);
                     assert_eq!(request.unique_workload_id, "external-user");
+                    assert_eq!(ruleset.ruleset_version, 7);
                     assert!(request.claims["iss"].contains(&expected_issuer));
                     assert!(request.claims["sub"].contains(&"external-user".to_string()));
                     assert!(request.claims["aud"].contains(&assertion_audience()));
                     assert!(request.claims["jti"].contains(&"assertion-1".to_string()));
                     Ok(successful_auth_result())
                 });
+        } else {
+            mapping
+                .expect_get_ruleset_by_source()
+                .returning(|_, _, _| Ok(None));
         }
 
         let mut resource = MockResourceProvider::default();
@@ -419,12 +438,37 @@ mod tests {
             }))
         });
 
+        let client = OAuth2ClientResource {
+            grant_types: vec![GrantType::TokenExchange],
+            ..confidential_client().await
+        };
+        let mut clients = MockOauth2ClientProvider::default();
+        clients
+            .expect_get_by_client_id()
+            .returning(move |_, _| Ok(Some(client.clone())));
+        clients
+            .expect_effective_dpop_mode()
+            .returning(|_, _, _| Ok(openstack_keystone_config::DpopMode::Disabled));
+        let mut tokens = MockTokenProvider::default();
+        tokens.expect_validate_to_context().returning(|_, _, _, _| {
+            Err(TokenProviderError::InvalidToken {
+                source: "not a native token".into(),
+            })
+        });
         let provider = Provider::mocked_builder()
             .mock_federation(federation)
             .mock_mapping(mapping)
             .mock_resource(resource)
+            .mock_oauth2_client(clients)
+            .mock_token(tokens)
             .mock_oauth2_key(ok_key_mock());
-        openstack_keystone_core::api::tests::get_mocked_state(provider, true, None).await
+        let mut config = openstack_keystone_config::Config::default();
+        config.oauth2.allow_host_header_issuer = true;
+        config.oauth2.allow_per_node_assertion_replay = allow_local;
+        openstack_keystone_core::api::tests::get_mocked_state_with_config(
+            provider, true, None, config,
+        )
+        .await
     }
 
     fn test_idp(issuer: &str, jwks_url: &str) -> IdentityProvider {
@@ -440,7 +484,7 @@ mod tests {
     async fn exchange(
         state: &crate::keystone::ServiceState,
         subject_token: String,
-        replay_protection: &dyn AssertionReplayProtection,
+        replay_protection: &AssertionReplayCache,
     ) -> Result<Response, Oauth2TokenError> {
         let client: OAuth2ClientResource = confidential_client().await;
         handle_external_assertion_exchange_with_replay(
@@ -457,7 +501,7 @@ mod tests {
                 access_token_lifetime_minutes: 1,
                 ..Default::default()
             },
-            replay_protection,
+            Some(replay_protection),
         )
         .await
     }
@@ -516,24 +560,11 @@ mod tests {
         "http://localhost/v4/oauth2/domain-1/token".to_string()
     }
 
-    #[test]
-    fn issuer_extraction_only_selects_a_candidate() {
-        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-
-        let payload = URL_SAFE_NO_PAD.encode(br#"{"iss":"https://issuer.example"}"#);
-        assert_eq!(
-            extract_unverified_issuer(&format!("header.{payload}.signature")),
-            Some("https://issuer.example".to_string())
-        );
-        assert_eq!(extract_unverified_issuer("not.a.jwt.extra"), None);
-        assert_eq!(extract_unverified_issuer("header.e30.signature"), None);
-    }
-
     #[tokio::test]
     async fn production_handler_fails_closed_before_mapping_without_replay_cache() {
         let (_server, jwks_url) = jwks_server().await;
         let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
-        let state = test_state(EXTERNAL_ISSUER, Some(idp), false).await;
+        let state = test_state(EXTERNAL_ISSUER, Some(idp), false, false, 0).await;
         let (token, _) = assertion_token(
             EXTERNAL_ISSUER,
             &assertion_audience(),
@@ -544,7 +575,7 @@ mod tests {
         let Err(error) = production_exchange(&state, token).await else {
             panic!("production exchange must fail closed without replay protection");
         };
-        assert_eq!(error.error_code(), "server_error");
+        assert_eq!(error.error_code(), "temporarily_unavailable");
         assert_eq!(error.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
@@ -552,18 +583,18 @@ mod tests {
     async fn external_exchange_verifies_maps_mints_claims_and_rejects_replay() {
         let (_server, jwks_url) = jwks_server().await;
         let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
-        let state = test_state(EXTERNAL_ISSUER, Some(idp), true).await;
+        let state = test_state(EXTERNAL_ISSUER, Some(idp), true, true, 1).await;
         let (token, assertion_exp) = assertion_token(
             EXTERNAL_ISSUER,
             &assertion_audience(),
             "assertion-1",
             TEST_KID,
         );
-        let replay_protection = TestReplayProtection::default();
-
-        let Ok(response) = exchange(&state, token.clone(), &replay_protection).await else {
-            panic!("valid external assertion exchange should succeed");
-        };
+        let form_body = format!(
+            "grant_type=urn:ietf:params:oauth:grant-type:token-exchange&client_id=client-1&client_secret=s3cr3t&subject_token={token}&subject_token_type=urn:ietf:params:oauth:token-type:jwt"
+        );
+        let mut api = crate::api::v4::oauth2::openapi_router().with_state(state);
+        let response = api.as_service().oneshot(request(&form_body)).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let body = json_body(response).await;
         let Some(access_token) = body["access_token"].as_str() else {
@@ -579,17 +610,42 @@ mod tests {
         assert_eq!(claims["user_id"], "shadow-1");
         assert_eq!(claims["roles"][0], "member");
 
-        let Err(error) = exchange(&state, token, &replay_protection).await else {
-            panic!("replayed assertion should be rejected");
+        let response = api.as_service().oneshot(request(&form_body)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(json_body(response).await["error"], "invalid_grant");
+    }
+
+    #[tokio::test]
+    async fn concurrent_exchange_consumes_assertion_only_once() {
+        let (_server, jwks_url) = jwks_server().await;
+        let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
+        let state = test_state(EXTERNAL_ISSUER, Some(idp), true, true, 1).await;
+        let (token, _) = assertion_token(
+            EXTERNAL_ISSUER,
+            &assertion_audience(),
+            "assertion-1",
+            TEST_KID,
+        );
+        let (first, second) = tokio::join!(
+            production_exchange(&state, token.clone()),
+            production_exchange(&state, token),
+        );
+        assert!(matches!(
+            (&first, &second),
+            (Ok(_), Err(_)) | (Err(_), Ok(_))
+        ));
+        let error = if let Err(error) = first {
+            error
+        } else {
+            second.unwrap_err()
         };
         assert_eq!(error.error_code(), "invalid_grant");
-        assert_eq!(error.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
     async fn external_exchange_rejects_untrusted_issuer_before_mapping() {
         let untrusted_issuer = "https://untrusted.example";
-        let state = test_state(untrusted_issuer, None, false).await;
+        let state = test_state(untrusted_issuer, None, false, false, 0).await;
         let (token, _) = assertion_token(
             untrusted_issuer,
             &assertion_audience(),
@@ -597,7 +653,7 @@ mod tests {
             TEST_KID,
         );
 
-        let Err(error) = exchange(&state, token, &TestReplayProtection::default()).await else {
+        let Err(error) = exchange(&state, token, &test_replay_cache()).await else {
             panic!("untrusted issuer should be rejected");
         };
         assert_eq!(error.error_code(), "invalid_grant");
@@ -605,10 +661,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn external_exchange_rejects_oversized_issuer_before_lookup() {
+        let state = test_state("unused", None, false, false, 0).await;
+        let (token, _) = assertion_token(
+            &"a".repeat(2049),
+            &assertion_audience(),
+            "assertion-1",
+            TEST_KID,
+        );
+
+        let Err(error) = exchange(&state, token, &test_replay_cache()).await else {
+            panic!("oversized issuer should be rejected");
+        };
+        assert_eq!(error.error_code(), "invalid_grant");
+    }
+
+    #[tokio::test]
+    async fn external_exchange_rejects_bound_subject_before_mapping() {
+        let (_server, jwks_url) = jwks_server().await;
+        let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
+        let state = test_state(EXTERNAL_ISSUER, Some(idp), false, false, 0).await;
+        let claims = json!({
+            "iss": EXTERNAL_ISSUER,
+            "sub": "external-user",
+            "aud": assertion_audience(),
+            "exp": chrono::Utc::now().timestamp() + 45,
+            "jti": "bound",
+            "cnf": {"jkt": "proof-key"},
+        });
+        let token = make_jwt(&claims, Some(TEST_KID));
+
+        let Err(error) = exchange(&state, token, &test_replay_cache()).await else {
+            panic!("bound subject should be rejected");
+        };
+        assert_eq!(error.error_code(), "invalid_request");
+    }
+
+    #[tokio::test]
     async fn external_exchange_rejects_bad_signatures_audiences_and_expired_tokens() {
         let (_server, jwks_url) = jwks_server().await;
         let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
-        let state = test_state(EXTERNAL_ISSUER, Some(idp), false).await;
+        let state = test_state(EXTERNAL_ISSUER, Some(idp), false, false, 0).await;
 
         let (wrong_audience, _) = assertion_token(
             EXTERNAL_ISSUER,
@@ -641,12 +734,244 @@ mod tests {
         };
         bad_signature.replace_range(signature_start..signature_start + 1, replacement);
         for token in [bad_signature, wrong_audience, expired] {
-            let Err(error) = exchange(&state, token, &TestReplayProtection::default()).await else {
+            let Err(error) = exchange(&state, token, &test_replay_cache()).await else {
                 panic!("invalid assertion should be rejected");
             };
             assert_eq!(error.error_code(), "invalid_grant");
             assert_eq!(error.status(), StatusCode::BAD_REQUEST);
         }
+    }
+
+    #[tokio::test]
+    async fn unmatched_assertion_does_not_consume_a_replay_entry() {
+        let (_server, jwks_url) = jwks_server().await;
+        let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
+        let state = test_state(EXTERNAL_ISSUER, Some(idp), false, false, 0).await;
+        let cache = test_replay_cache();
+        let (token, exp) = assertion_token(
+            EXTERNAL_ISSUER,
+            &assertion_audience(),
+            "assertion-1",
+            TEST_KID,
+        );
+        let error = exchange(&state, token, &cache).await.unwrap_err();
+        assert_eq!(error.error_code(), "invalid_grant");
+        assert!(
+            cache
+                .check_and_insert(
+                    "domain-1",
+                    EXTERNAL_ISSUER,
+                    "assertion-1",
+                    exp,
+                    chrono::Utc::now().timestamp(),
+                )
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn local_mapping_is_rejected_before_hydration_or_replay_consumption() {
+        let (_server, jwks_url) = jwks_server().await;
+        let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
+        let mut federation = MockFederationProvider::default();
+        federation
+            .expect_get_identity_provider_by_issuer()
+            .returning(move |_, _, _| Ok(Some(idp.clone())));
+        let mut ruleset = matching_ruleset();
+        ruleset.source = IdentitySource::TokenExchange {
+            issuer: EXTERNAL_ISSUER.to_string(),
+        };
+        ruleset.rules[0].identity.identity_mode =
+            Some(openstack_keystone_core_types::mapping::rule::IdentityMode::Local);
+        let mut mapping = MockMappingProvider::default();
+        mapping
+            .expect_get_ruleset_by_source()
+            .returning(move |_, _, _| Ok(Some(ruleset.clone())));
+        mapping
+            .expect_authenticate_by_mapping_with_ruleset()
+            .times(0);
+        let state = openstack_keystone_core::api::tests::get_mocked_state(
+            Provider::mocked_builder()
+                .mock_federation(federation)
+                .mock_mapping(mapping),
+            true,
+            None,
+        )
+        .await;
+        let cache = test_replay_cache();
+        let (token, exp) = assertion_token(
+            EXTERNAL_ISSUER,
+            &assertion_audience(),
+            "assertion-1",
+            TEST_KID,
+        );
+        let error = exchange(&state, token, &cache).await.unwrap_err();
+        assert_eq!(error.error_code(), "invalid_grant");
+        assert!(
+            cache
+                .check_and_insert(
+                    "domain-1",
+                    EXTERNAL_ISSUER,
+                    "assertion-1",
+                    exp,
+                    chrono::Utc::now().timestamp(),
+                )
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn foreign_mapping_scope_is_rejected_without_consuming_replay() {
+        let (_server, jwks_url) = jwks_server().await;
+        let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
+        let mut federation = MockFederationProvider::default();
+        federation
+            .expect_get_identity_provider_by_issuer()
+            .returning(move |_, _, _| Ok(Some(idp.clone())));
+        let mut ruleset = matching_ruleset();
+        ruleset.source = IdentitySource::TokenExchange {
+            issuer: EXTERNAL_ISSUER.to_string(),
+        };
+        let openstack_keystone_core_types::mapping::authorization::Authorization::Domain {
+            domain_id,
+            ..
+        } = &mut ruleset.rules[0].authorizations[0]
+        else {
+            panic!("fixture must use domain scope");
+        };
+        *domain_id = "other-domain".to_string();
+        let mut mapping = MockMappingProvider::default();
+        mapping
+            .expect_get_ruleset_by_source()
+            .returning(move |_, _, _| Ok(Some(ruleset.clone())));
+        let mut resource = MockResourceProvider::default();
+        resource.expect_get_domain_ref().returning(|_, domain_id| {
+            Ok(Some(openstack_keystone_core_types::resource::DomainRef {
+                id: domain_id.to_string(),
+                name: domain_id.to_string(),
+                enabled: true,
+            }))
+        });
+        let state = openstack_keystone_core::api::tests::get_mocked_state(
+            Provider::mocked_builder()
+                .mock_federation(federation)
+                .mock_mapping(mapping)
+                .mock_resource(resource),
+            true,
+            None,
+        )
+        .await;
+        let cache = test_replay_cache();
+        let (token, exp) = assertion_token(
+            EXTERNAL_ISSUER,
+            &assertion_audience(),
+            "assertion-1",
+            TEST_KID,
+        );
+        let error = exchange(&state, token, &cache).await.unwrap_err();
+        assert_eq!(error.error_code(), "invalid_grant");
+        assert!(
+            cache
+                .check_and_insert(
+                    "domain-1",
+                    EXTERNAL_ISSUER,
+                    "assertion-1",
+                    exp,
+                    chrono::Utc::now().timestamp(),
+                )
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn full_replay_cache_rejects_before_identity_hydration() {
+        let (_server, jwks_url) = jwks_server().await;
+        let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
+        let state = test_state(EXTERNAL_ISSUER, Some(idp), true, false, 0).await;
+        let cache = AssertionReplayCache::local(AssertionReplayLimits {
+            max_per_issuer: 1,
+            max_per_domain: 1,
+            max_total: 1,
+        });
+        let now = chrono::Utc::now().timestamp();
+        cache
+            .check_and_insert("domain-1", EXTERNAL_ISSUER, "occupied", now + 60, now)
+            .await
+            .unwrap();
+        let (token, _) = assertion_token(
+            EXTERNAL_ISSUER,
+            &assertion_audience(),
+            "assertion-1",
+            TEST_KID,
+        );
+        let error = exchange(&state, token, &cache).await.unwrap_err();
+        assert_eq!(error.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let response = error.into_response();
+        assert_eq!(
+            response
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok()),
+            Some("60")
+        );
+    }
+
+    #[tokio::test]
+    async fn unavailable_replay_store_rejects_before_identity_hydration() {
+        let (_server, jwks_url) = jwks_server().await;
+        let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
+        let state = test_state(EXTERNAL_ISSUER, Some(idp), true, false, 0).await;
+        let cache = AssertionReplayCache::new(Arc::new(UnavailableStore));
+        let (token, _) = assertion_token(
+            EXTERNAL_ISSUER,
+            &assertion_audience(),
+            "assertion-1",
+            TEST_KID,
+        );
+        let error = exchange(&state, token, &cache).await.unwrap_err();
+        assert_eq!(error.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(error.error_code(), "temporarily_unavailable");
+        assert_eq!(
+            error
+                .into_response()
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok()),
+            Some("60")
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_jti_and_expired_within_skew_do_not_consume_entries() {
+        let (_server, jwks_url) = jwks_server().await;
+        let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
+        let state = test_state(EXTERNAL_ISSUER, Some(idp), false, false, 0).await;
+        let cache = test_replay_cache();
+        let now = chrono::Utc::now().timestamp();
+        for (jti, exp) in [
+            (Value::Null, now + 30),
+            (json!(""), now + 30),
+            (json!("x".repeat(MAX_ID_LEN + 1)), now + 30),
+            (json!("within-skew"), now - 1),
+        ] {
+            let claims = json!({
+                "iss": EXTERNAL_ISSUER, "sub": "external-user",
+                "aud": assertion_audience(), "exp": exp, "jti": jti,
+            });
+            let error = exchange(&state, make_jwt(&claims, Some(TEST_KID)), &cache)
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_code(), "invalid_grant");
+        }
+        assert!(
+            cache
+                .check_and_insert("domain-1", EXTERNAL_ISSUER, "within-skew", now + 30, now,)
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -656,8 +981,6 @@ mod tests {
         let jwks_uri = format!("{server_base_url}/keys");
         let discovery_document = json!({
             "issuer": server_base_url,
-            "authorization_endpoint": format!("{server_base_url}/authorize"),
-            "token_endpoint": format!("{server_base_url}/token"),
             "jwks_uri": jwks_uri,
         });
         let jwks = json!({"keys": [rsa_jwk(TEST_KID)]});

@@ -229,4 +229,13 @@ pub trait MappingApi: Send + Sync {
         ctx: &ExecutionContext<'a>,
         req: &'a MappingAuthRequest,
     ) -> Result<AuthenticationResult, MappingProviderError>;
+
+    /// Authenticate only if the current ruleset equals the previously matched
+    /// ruleset, checking before identity synchronization or other side effects.
+    async fn authenticate_by_mapping_with_ruleset<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        req: &'a MappingAuthRequest,
+        ruleset: &'a MappingRuleSet,
+    ) -> Result<AuthenticationResult, MappingProviderError>;
 }

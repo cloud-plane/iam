@@ -59,6 +59,8 @@ pub struct CadfEventPayload {
     pub(crate) service_grant: Option<ServiceGrantAudit>,
     /// The on-behalf-of chain a delegated request was made under, if any.
     pub(crate) on_behalf_of: Option<OnBehalfOfAudit>,
+    /// External assertion replay protection details, if present.
+    pub(crate) assertion_replay: Option<AssertionReplayAudit>,
     /// Per-boot sequence number; filled in at signing.
     pub(crate) seq: u64,
     /// The resource the action was on.
@@ -85,6 +87,28 @@ const SERVICE_GRANT_ATTACHMENT: &str = "service_grant";
 /// Name of the optional attachment carrying the on-behalf-of chain of a
 /// delegated request.
 const ON_BEHALF_OF_ATTACHMENT: &str = "on_behalf_of";
+const ASSERTION_REPLAY_ATTACHMENT: &str = "assertion_replay";
+
+/// External assertion identifiers and replay store, reduced to audit-safe text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssertionReplayAudit {
+    domain_id: String,
+    issuer: String,
+    jti: String,
+    store: String,
+}
+
+impl AssertionReplayAudit {
+    /// Build a sanitized replay attachment.
+    pub fn new(domain_id: &str, issuer: &str, jti: &str, store: &str) -> Self {
+        Self {
+            domain_id: sanitize_audit_value(domain_id),
+            issuer: sanitize_audit_value(issuer),
+            jti: sanitize_audit_value(jti),
+            store: sanitize_audit_value(store),
+        }
+    }
+}
 
 /// The delegation facts of an event recorded under a service grant (ADR
 /// 0036 §8). Every value is reduced to the audit-safe character set.
@@ -352,6 +376,42 @@ impl CadfEventPayload {
                 }
             }
         };
+        let assertion_replay = match value
+            .get("attachments")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|a| {
+                a.iter().find(|a| {
+                    a.get("name").and_then(serde_json::Value::as_str)
+                        == Some(ASSERTION_REPLAY_ATTACHMENT)
+                })
+            }) {
+            None => None,
+            Some(attachment) => {
+                let content = attachment.get("content");
+                let field = |key: &str| {
+                    content
+                        .and_then(|c| c.get(key))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string)
+                };
+                match (
+                    field("domain_id"),
+                    field("issuer"),
+                    field("jti"),
+                    field("store"),
+                ) {
+                    (Some(domain_id), Some(issuer), Some(jti), Some(store)) => {
+                        Some(AssertionReplayAudit {
+                            domain_id,
+                            issuer,
+                            jti,
+                            store,
+                        })
+                    }
+                    _ => return Err(wire_err("malformed `assertion_replay` attachment")),
+                }
+            }
+        };
         let number = |key: &str| -> Result<u64, WireError> {
             integrity
                 .get(key)
@@ -393,6 +453,7 @@ impl CadfEventPayload {
             oauth2,
             service_grant,
             on_behalf_of,
+            assertion_replay,
             seq: number("seq")?,
             // In-crate struct literals on purpose: wire values are kept
             // verbatim so a record round-trips byte-exact — its signature
@@ -483,6 +544,21 @@ impl CadfEventPayload {
                 "name": ON_BEHALF_OF_ATTACHMENT,
                 "contentType": "application/json",
                 "content": content,
+            }));
+        }
+        if let (Some(replay), Some(attachments)) = (
+            &self.assertion_replay,
+            event.get_mut("attachments").and_then(Value::as_array_mut),
+        ) {
+            attachments.push(json!({
+                "name": ASSERTION_REPLAY_ATTACHMENT,
+                "contentType": "application/json",
+                "content": {
+                    "domain_id": replay.domain_id,
+                    "issuer": replay.issuer,
+                    "jti": replay.jti,
+                    "store": replay.store,
+                },
             }));
         }
         if let (Some(reason), Value::Object(map)) = (&self.outcome_reason, &mut event) {
@@ -576,6 +652,7 @@ impl CadfEventPayload {
             oauth2: None,
             service_grant: None,
             on_behalf_of: None,
+            assertion_replay: None,
             seq: 0,
             target,
             version: sanitize_audit_value(&version),
@@ -613,6 +690,13 @@ impl CadfEventPayload {
     /// The on-behalf-of chain attached to the event, if any.
     pub fn on_behalf_of(&self) -> Option<&OnBehalfOfAudit> {
         self.on_behalf_of.as_ref()
+    }
+
+    /// Attach the assertion identifiers and resolved replay store.
+    #[must_use]
+    pub fn with_assertion_replay(mut self, audit: AssertionReplayAudit) -> Self {
+        self.assertion_replay = Some(audit);
+        self
     }
 
     /// The service grant attached to the event, if any.
@@ -1137,6 +1221,29 @@ mod tests {
         );
         assert!(dispatcher.verify_hmac(&parsed, &key));
         assert_eq!(serde_json::to_value(&parsed).unwrap(), json);
+    }
+
+    #[test]
+    fn assertion_replay_context_is_signed_and_round_trips() {
+        let key: Arc<[u8]> = Arc::from(b"test-key-32-bytes-0123456789abcd".as_slice());
+        let (dispatcher, _rx) = make_dispatcher("node-a", key.clone());
+        let event = make_payload(&dispatcher)
+            .with_assertion_replay(AssertionReplayAudit::new(
+                "d1",
+                "https://issuer.example",
+                "id\n1",
+                "local",
+            ))
+            .sign(&dispatcher);
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["attachments"][1]["content"]["jti"], "id1");
+        let parsed: CadfEvent = serde_json::from_value(json.clone()).unwrap();
+        assert!(dispatcher.verify_hmac(&parsed, &key));
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), json);
+        let mut tampered = json;
+        tampered["attachments"][1]["content"]["store"] = serde_json::json!("raft");
+        let tampered: CadfEvent = serde_json::from_value(tampered).unwrap();
+        assert!(!dispatcher.verify_hmac(&tampered, &key));
     }
 
     #[test]
