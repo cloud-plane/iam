@@ -48,7 +48,7 @@ serde.workspace = true
 sha2.workspace = true
 serde_json.workspace = true
 serde_urlencoded.workspace = true
-time = { version = "0.3", default-features = true }
+time.workspace = true
 tempfile.workspace = true
 tower.workspace = true
 tracing.workspace = true

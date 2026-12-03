@@ -139,7 +139,7 @@ minijinja = { version = "3", features = ["serde"] }
 mockall = { version = "0.15" }
 nix = { version = "0.32", default-features = false }
 notify = { version = "9.0" }
-openraft = { version = "0.10" }
+openraft = { version = "0.10.2" }
 openstack-keystone-alloc-profile = { version = "0.1.0", path = "crates/alloc-profile" }
 openstack-keystone-api-key-driver-raft = { version = "0.1", path = "crates/api-key-driver-raft/" }
 openstack-keystone-api-types = { version = "0.1", features = ["openapi", "validate", "conv"], path = "crates/api-types" }
