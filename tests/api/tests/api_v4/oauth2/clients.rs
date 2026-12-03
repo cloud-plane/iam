@@ -16,8 +16,10 @@
 //! each with allow, policy-deny and unauthenticated cases.
 
 use eyre::{Result, eyre};
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::{RequestBuilder, StatusCode};
 use serde_json::{Value, json};
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 use uuid::Uuid;
 
@@ -55,6 +57,8 @@ fn authed(rb: RequestBuilder, token: Option<&str>) -> RequestBuilder {
 }
 
 struct Actors {
+    domain_id_guard: AsyncResourceGuard<Domain>,
+    other_domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     other_domain_id: String,
     admin: String,
@@ -63,8 +67,10 @@ struct Actors {
 }
 
 async fn actors() -> Result<Actors> {
-    let domain_id = create_ready_domain("clients").await?;
-    let other_domain_id = create_ready_domain("clients-other").await?;
+    let domain_id_guard = create_ready_domain("clients").await?;
+    let domain_id = domain_id_guard.id.clone();
+    let other_domain_id_guard = create_ready_domain("clients-other").await?;
+    let other_domain_id = other_domain_id_guard.id.clone();
     let mut admin = TestClient::new()?;
     admin.auth_admin_system().await?;
     let admin_token = {
@@ -83,6 +89,8 @@ async fn actors() -> Result<Actors> {
     let plain = user_token(&domain_id, &plain_name, PASSWORD, None).await?;
 
     Ok(Actors {
+        domain_id_guard,
+        other_domain_id_guard,
         domain_id,
         other_domain_id,
         admin: admin_token,
@@ -121,6 +129,8 @@ async fn test_client_create_admin_allowed() -> Result<()> {
     assert!(rsp["oauth2_client"]["client_id"].as_str().is_some());
     // The secret is only ever shown once, never as a hash.
     assert!(rsp["oauth2_client"].get("client_secret_hash").is_none());
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -139,6 +149,8 @@ async fn test_client_create_denied_for_plain_user_and_project_manager() -> Resul
         let (status, _) = create(&a, domain, Some(&a.manager), &pid()).await?;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -154,6 +166,8 @@ async fn test_client_create_unauthenticated_and_duplicate() -> Result<()> {
     assert_eq!(status, StatusCode::CREATED);
     let (status, _) = create(&a, &a.domain_id, Some(&a.admin), &p).await?;
     assert_eq!(status, StatusCode::CONFLICT);
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -186,6 +200,8 @@ async fn test_client_create_pre_authorized_requires_admin() -> Result<()> {
     assert_eq!(rsp.status(), StatusCode::CREATED);
     let created: Value = rsp.json().await?;
     assert_eq!(created["oauth2_client"]["pre_authorized"], true);
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -230,6 +246,8 @@ async fn test_client_list_and_show() -> Result<()> {
         .send()
         .await?;
     assert_eq!(rsp.status(), StatusCode::NOT_FOUND);
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -257,6 +275,8 @@ async fn test_client_list_show_denied_and_unauthenticated() -> Result<()> {
             assert!(expected.contains(&rsp.status()), "{tail}: {}", rsp.status());
         }
     }
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -298,6 +318,8 @@ async fn test_client_update_allowed_denied_unauthenticated() -> Result<()> {
         .send()
         .await?;
     assert_eq!(rsp.status(), StatusCode::UNAUTHORIZED);
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -321,6 +343,8 @@ async fn test_client_update_cannot_enable_pre_authorized_as_manager() -> Result<
         "{}",
         rsp.status()
     );
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -369,6 +393,8 @@ async fn test_client_delete_allowed_denied_unauthenticated() -> Result<()> {
         body["oauth2_client"]["deleted_at"].is_i64(),
         "client not marked revoked: {body}"
     );
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -402,6 +428,8 @@ async fn test_client_delete_stops_token_issuance() -> Result<()> {
     )
     .await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -444,6 +472,8 @@ async fn test_client_rotate_secret_invalidates_old_secret() -> Result<()> {
         test_api::oauth2::post_introspect_form(&a.domain_id, &client_id, &new, &[("token", "x")])
             .await?;
     assert_eq!(status, StatusCode::OK);
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -470,5 +500,7 @@ async fn test_client_rotate_secret_denied_and_unauthenticated() -> Result<()> {
         .await?;
         assert!(expected.contains(&rsp.status()), "{}", rsp.status());
     }
+    a.domain_id_guard.delete().await?;
+    a.other_domain_id_guard.delete().await?;
     Ok(())
 }

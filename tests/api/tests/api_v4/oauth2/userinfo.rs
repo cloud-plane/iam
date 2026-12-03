@@ -26,11 +26,14 @@ use uuid::Uuid;
 
 use openstack_keystone_api_types::v4::oauth2_client::GrantType;
 
+use openstack_keystone_api_types::v3::domain::Domain;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use test_api::oauth2::*;
 
 /// Returns `(domain_id, username, access_token, id_token)`.
-async fn device_tokens() -> Result<(String, String, String, String)> {
-    let domain_id = create_test_domain(&format!("userinfo-{}", Uuid::new_v4().simple())).await?;
+async fn device_tokens() -> Result<(AsyncResourceGuard<Domain>, String, String, String)> {
+    let domain_guard = create_test_domain(&format!("userinfo-{}", Uuid::new_v4().simple())).await?;
+    let domain_id = domain_guard.id.clone();
     let mut provisioned = false;
     for _ in 0..40 {
         let (status, _) = get_well_known(&domain_id).await?;
@@ -83,13 +86,14 @@ async fn device_tokens() -> Result<(String, String, String, String)> {
         .as_str()
         .ok_or_else(|| eyre!("no id_token in {body}"))?
         .to_string();
-    Ok((domain_id, username, access, id))
+    Ok((domain_guard, username, access, id))
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_userinfo_returns_claims_for_get_and_post() -> Result<()> {
-    let (domain_id, username, access, _id) = device_tokens().await?;
+    let (domain_guard, username, access, _id) = device_tokens().await?;
+    let domain_id = domain_guard.id.clone();
 
     for post in [false, true] {
         let (status, _, body) = call_userinfo(&domain_id, post, Some(&access)).await?;
@@ -98,13 +102,15 @@ async fn test_userinfo_returns_claims_for_get_and_post() -> Result<()> {
         assert_eq!(body["name"], username.as_str());
         assert_eq!(body["preferred_username"], username.as_str());
     }
+    domain_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_userinfo_rejects_missing_invalid_and_id_tokens() -> Result<()> {
-    let (domain_id, _username, access, id_token) = device_tokens().await?;
+    let (domain_guard, _username, access, id_token) = device_tokens().await?;
+    let domain_id = domain_guard.id.clone();
 
     let (status, www, _) = call_userinfo(&domain_id, false, None).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -120,13 +126,15 @@ async fn test_userinfo_rejects_missing_invalid_and_id_tokens() -> Result<()> {
     let tampered = format!("{access}x");
     let (status, _, _) = call_userinfo(&domain_id, false, Some(&tampered)).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    domain_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_discovery_advertises_userinfo_endpoint() -> Result<()> {
-    let (domain_id, _username, _access, _id) = device_tokens().await?;
+    let (domain_guard, _username, _access, _id) = device_tokens().await?;
+    let domain_id = domain_guard.id.clone();
     let (status, doc) = get_well_known(&domain_id).await?;
     assert_eq!(status, StatusCode::OK);
     let endpoint = doc["userinfo_endpoint"]
@@ -137,5 +145,6 @@ async fn test_discovery_advertises_userinfo_endpoint() -> Result<()> {
         doc["userinfo_signing_alg_values_supported"],
         serde_json::json!(["none"])
     );
+    domain_guard.delete().await?;
     Ok(())
 }

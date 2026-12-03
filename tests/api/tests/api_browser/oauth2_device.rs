@@ -15,7 +15,9 @@
 //! browser: code entry, login, consent and the result page.
 
 use eyre::Result;
+use openstack_keystone_api_types::v3::domain::Domain;
 use serde_json::json;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use thirtyfour::prelude::*;
 use tracing_test::traced_test;
 
@@ -26,6 +28,7 @@ use test_api::oauth2::{
 use test_api::oauth2_browser::*;
 
 struct Fixture {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     username: String,
@@ -33,7 +36,8 @@ struct Fixture {
 }
 
 async fn fixture() -> Result<Fixture> {
-    let domain_id = create_ready_domain("brwdev").await?;
+    let domain_id_guard = create_ready_domain("brwdev").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(
         &domain_id,
         json!({
@@ -47,6 +51,7 @@ async fn fixture() -> Result<Fixture> {
     let (_, username) = create_browser_user(&domain_id).await?;
     let start = start_device_authorization(&domain_id, &client.client_id, Some("openid")).await?;
     Ok(Fixture {
+        domain_id_guard,
         domain_id,
         client,
         username,
@@ -93,6 +98,7 @@ async fn test_browser_device_flow_allow() -> Result<()> {
     }
     .await;
     driver.quit().await?;
+    f.domain_id_guard.delete().await?;
     res
 }
 
@@ -117,6 +123,7 @@ async fn test_browser_device_flow_deny() -> Result<()> {
     }
     .await;
     driver.quit().await?;
+    f.domain_id_guard.delete().await?;
     res
 }
 
@@ -140,5 +147,6 @@ async fn test_browser_device_verification_uri_complete_prefills_code() -> Result
     }
     .await;
     driver.quit().await?;
+    f.domain_id_guard.delete().await?;
     res
 }

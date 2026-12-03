@@ -28,11 +28,12 @@ async fn test_create() -> Result<()> {
     let test_client = Arc::new(AsyncOpenStack::new(&CloudConfig::from_env()?).await?);
     //test_client.auth_admin().await?;
     let name = uuid::Uuid::new_v4().to_string();
-    let _role: Role = create_role(
+    let role: Role = create_role(
         &test_client,
         RoleCreateBuilder::default().name(name).build()?,
     )
     .await?;
+    delete_role(&test_client, &role.id).await?;
     Ok(())
 }
 

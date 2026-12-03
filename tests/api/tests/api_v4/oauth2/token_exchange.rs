@@ -15,8 +15,10 @@
 //! (application credential) for an OAuth2 access token.
 
 use eyre::{Result, eyre};
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::oauth2_browser::*;
@@ -25,6 +27,7 @@ const GRANT: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
 const SUBJECT_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
 
 struct Fixture {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     /// A delegated (application credential) token of a user in the domain.
@@ -54,10 +57,12 @@ async fn delegated_token(domain_id: &str) -> Result<String> {
 }
 
 async fn fixture() -> Result<Fixture> {
-    let domain_id = create_ready_domain("xchg").await?;
+    let domain_id_guard = create_ready_domain("xchg").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = exchange_client(&domain_id, json!([GRANT])).await?;
     let subject_token = delegated_token(&domain_id).await?;
     Ok(Fixture {
+        domain_id_guard,
         domain_id,
         client,
         subject_token,
@@ -132,6 +137,7 @@ async fn assert_successful_exchange(subject_type: &str) -> Result<()> {
     );
     assert!(claims["sub"].is_string(), "{claims}");
     assert!(claims["exp"].is_i64(), "{claims}");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -152,6 +158,7 @@ async fn test_token_exchange_requires_subject_token_type() -> Result<()> {
         body["error_description"],
         "missing required parameter: subject_token_type"
     );
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -175,6 +182,7 @@ async fn test_token_exchange_rejects_unsupported_subject_token_type() -> Result<
         body["error_description"],
         "subject_token_type `urn:example:token-type:unsupported` is not supported"
     );
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -185,6 +193,7 @@ async fn test_token_exchange_requires_subject_token() -> Result<()> {
     let (status, body) = exchange(&f.domain_id, &f.client, None, &[]).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_request");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -204,6 +213,7 @@ async fn test_token_exchange_rejects_garbage_subject_token() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_request");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -226,6 +236,7 @@ async fn test_token_exchange_rejects_non_delegated_subject_token() -> Result<()>
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_request");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -245,6 +256,7 @@ async fn test_token_exchange_wrong_secret_is_invalid_client() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert_eq!(body["error"], "invalid_client");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -265,6 +277,7 @@ async fn test_token_exchange_requires_grant_on_client() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "unauthorized_client");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -272,7 +285,8 @@ async fn test_token_exchange_requires_grant_on_client() -> Result<()> {
 #[traced_test]
 async fn test_token_exchange_subject_token_of_other_domain_is_rejected() -> Result<()> {
     let f = fixture().await?;
-    let other_domain = create_ready_domain("xchg-other").await?;
+    let other_domain_guard = create_ready_domain("xchg-other").await?;
+    let other_domain = other_domain_guard.id.clone();
     let foreign_subject = delegated_token(&other_domain).await?;
     let (status, body) = exchange(
         &f.domain_id,
@@ -286,6 +300,8 @@ async fn test_token_exchange_subject_token_of_other_domain_is_rejected() -> Resu
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_request");
+    other_domain_guard.delete().await?;
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -306,6 +322,7 @@ async fn test_token_exchange_unknown_audience_is_invalid_target() -> Result<()> 
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_target");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -341,6 +358,7 @@ async fn test_token_exchange_rejects_unsupported_rfc8693_parameters() -> Result<
         assert_eq!(body["error"], code, "{name}: {body}");
         assert!(body.get("access_token").is_none(), "{body}");
     }
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -363,6 +381,7 @@ async fn test_token_exchange_accepts_requested_output_type_and_scope() -> Result
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["issued_token_type"], SUBJECT_TOKEN_TYPE);
     assert_eq!(body["scope"], "openstack:api");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -370,7 +389,8 @@ async fn test_token_exchange_accepts_requested_output_type_and_scope() -> Result
 #[traced_test]
 async fn test_token_exchange_grant_is_admin_only_for_clients() -> Result<()> {
     // Enabling the grant on a client is a system-admin operation.
-    let domain_id = create_ready_domain("xchg-gate").await?;
+    let domain_id_guard = create_ready_domain("xchg-gate").await?;
+    let domain_id = domain_id_guard.id.clone();
     let manager = project_role_token(&domain_id, "manager").await?;
     let rsp = test_api::common::http_client()
         .post(base_url()?.join(&format!("v4/oauth2/{domain_id}/clients"))?)
@@ -391,5 +411,6 @@ async fn test_token_exchange_grant_is_admin_only_for_clients() -> Result<()> {
         "{}",
         rsp.status()
     );
+    domain_id_guard.delete().await?;
     Ok(())
 }

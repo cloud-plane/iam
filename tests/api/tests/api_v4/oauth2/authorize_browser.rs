@@ -17,24 +17,29 @@
 //! client with redirects disabled.
 
 use eyre::{Result, eyre};
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use serde_json::json;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::oauth2::{call_userinfo, get_well_known};
 use test_api::oauth2_browser::*;
 
 struct Fixture {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     username: String,
 }
 
 async fn fixture() -> Result<Fixture> {
-    let domain_id = create_ready_domain("authz-browser").await?;
+    let domain_id_guard = create_ready_domain("authz-browser").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(&domain_id, json!({})).await?;
     let (_id, username) = create_browser_user(&domain_id).await?;
     Ok(Fixture {
+        domain_id_guard,
         domain_id,
         client,
         username,
@@ -87,6 +92,7 @@ async fn test_authorization_code_pkce_full_flow() -> Result<()> {
         claims["amr"].as_array().is_some_and(|a| !a.is_empty()),
         "amr missing: {claims}"
     );
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -105,6 +111,7 @@ async fn test_authorize_rejects_plain_pkce_method() -> Result<()> {
         Some("invalid_request")
     );
     assert_eq!(rsp.location_param("state"), Some(params.state));
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -123,6 +130,7 @@ async fn test_authorize_without_code_challenge_is_rejected() -> Result<()> {
         Some("invalid_request")
     );
     assert!(rsp.location_param("code").is_none());
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -137,6 +145,7 @@ async fn test_authorize_unregistered_redirect_uri_renders_error_not_redirect() -
     let rsp = browser.authorize(&params).await?;
     assert_eq!(rsp.status, StatusCode::BAD_REQUEST, "{}", rsp.body);
     assert!(rsp.location().is_none(), "must never redirect to {rsp:?}");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -149,6 +158,7 @@ async fn test_authorize_unknown_client_is_bad_request() -> Result<()> {
     let rsp = browser.authorize(&params).await?;
     assert_eq!(rsp.status, StatusCode::BAD_REQUEST, "{}", rsp.body);
     assert!(rsp.location().is_none());
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -156,11 +166,14 @@ async fn test_authorize_unknown_client_is_bad_request() -> Result<()> {
 #[traced_test]
 async fn test_authorize_client_from_other_domain_is_rejected() -> Result<()> {
     let f = fixture().await?;
-    let other = create_ready_domain("authz-other").await?;
+    let other_guard = create_ready_domain("authz-other").await?;
+    let other = other_guard.id.clone();
     let browser = AuthorizeBrowser::new(&other)?;
     let (params, _) = AuthorizeParams::new(&f.client.client_id);
     let rsp = browser.authorize(&params).await?;
     assert_eq!(rsp.status, StatusCode::BAD_REQUEST, "{}", rsp.body);
+    other_guard.delete().await?;
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -181,6 +194,7 @@ async fn test_authorize_wrong_password_rerenders_login() -> Result<()> {
         rsp.status,
         rsp.body
     );
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -194,6 +208,7 @@ async fn test_authorize_login_with_bad_csrf_is_rejected() -> Result<()> {
     let rsp = browser.login("forged-csrf", &f.username, PASSWORD).await?;
     assert!(rsp.location_param("code").is_none());
     assert!(!rsp.is_consent(), "{}: {}", rsp.status, rsp.body);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -213,6 +228,7 @@ async fn test_authorize_consent_deny_redirects_access_denied() -> Result<()> {
     );
     assert_eq!(rsp.location_param("state"), Some(params.state));
     assert!(rsp.location_param("code").is_none());
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -229,6 +245,7 @@ async fn test_authorization_code_cannot_be_reused() -> Result<()> {
     let (status, body) = exchange_code(&f.domain_id, &f.client.client_id, &code, &verifier).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_grant");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -243,6 +260,7 @@ async fn test_authorization_code_with_wrong_verifier_is_invalid_grant() -> Resul
     let (status, body) = exchange_code(&f.domain_id, &f.client.client_id, &code, &wrong).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_grant");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -265,6 +283,7 @@ async fn test_authorization_code_with_wrong_redirect_uri_is_invalid_grant() -> R
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -278,6 +297,7 @@ async fn test_authorization_code_cannot_be_redeemed_by_other_client() -> Result<
     let code = browser.obtain_code(&params, &f.username, PASSWORD).await?;
     let (status, body) = exchange_code(&f.domain_id, &other.client_id, &code, &verifier).await?;
     assert!(status.is_client_error(), "{status}: {body}");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -347,5 +367,6 @@ async fn test_authorization_code_flow_id_token_interop() -> Result<()> {
     assert_eq!(status, StatusCode::OK, "{info}");
     assert_eq!(info["sub"], claims["sub"]);
     assert_eq!(info["preferred_username"], f.username.as_str());
+    f.domain_id_guard.delete().await?;
     Ok(())
 }

@@ -17,8 +17,10 @@
 //! `tests/api/fixtures/oauth2` and `ui_product_name = Fixture Cloud`.
 
 use eyre::Result;
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use serde_json::json;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::oauth2_browser::*;
@@ -26,16 +28,19 @@ use test_api::oauth2_browser::*;
 const PRODUCT: &str = "Fixture Cloud";
 
 struct Fixture {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     username: String,
 }
 
 async fn fixture(extra: serde_json::Value) -> Result<Fixture> {
-    let domain_id = create_ready_domain("ui").await?;
+    let domain_id_guard = create_ready_domain("ui").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(&domain_id, extra).await?;
     let (_, username) = create_browser_user(&domain_id).await?;
     Ok(Fixture {
+        domain_id_guard,
         domain_id,
         client,
         username,
@@ -67,6 +72,7 @@ async fn test_operator_login_template_is_used() -> Result<()> {
     // The override still carries the client identity and the form.
     assert!(rsp.body.contains("browser test client"), "{}", rsp.body);
     assert!(rsp.csrf().is_ok());
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -92,6 +98,7 @@ async fn test_branding_is_applied_to_pages() -> Result<()> {
         consent.body
     );
     assert!(!consent.body.contains("data-fixture"), "{}", consent.body);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -145,6 +152,7 @@ async fn test_ui_locales_selects_translation() -> Result<()> {
     // First available entry of a preference list wins.
     let rsp = login_page(&f, params.clone().with("ui_locales", "xx de")).await?;
     assert!(rsp.body.contains("Anmelden-Fixture"), "{}", rsp.body);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -156,6 +164,7 @@ async fn test_unknown_ui_locale_falls_back_to_default() -> Result<()> {
     let rsp = login_page(&f, params.with("ui_locales", "xx")).await?;
     assert!(rsp.body.contains("lang=\"en\""), "{}", rsp.body);
     assert!(!rsp.body.contains("Anmelden-Fixture"));
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -170,5 +179,6 @@ async fn test_client_logo_is_not_loaded_by_default() -> Result<()> {
         "client logo rendered with ui_show_client_logos off: {}",
         rsp.body
     );
+    f.domain_id_guard.delete().await?;
     Ok(())
 }

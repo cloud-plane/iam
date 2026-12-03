@@ -289,6 +289,8 @@ async fn test_project_delete() -> Result<()> {
             .build()?,
     )
     .await?;
+    // The delete endpoint is the subject: hand cleanup over to the test.
+    let project = project.into_inner();
     delete_project(&test_client, &project.id).await?;
     let result = get_project(&test_client, &project.id).await;
     assert!(result.is_err(), "project should be deleted");

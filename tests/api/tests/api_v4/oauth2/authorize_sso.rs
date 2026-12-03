@@ -16,8 +16,10 @@
 //! session revocation.
 
 use eyre::{Result, eyre};
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use serde_json::json;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::oauth2_browser::*;
@@ -25,6 +27,7 @@ use test_api::oauth2_browser::*;
 const SSO_COOKIE: &str = "keystone_oauth2_sso";
 
 struct Fixture {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     user_id: String,
@@ -32,10 +35,12 @@ struct Fixture {
 }
 
 async fn fixture() -> Result<Fixture> {
-    let domain_id = create_ready_domain("sso").await?;
+    let domain_id_guard = create_ready_domain("sso").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(&domain_id, json!({})).await?;
     let (user_id, username) = create_browser_user(&domain_id).await?;
     Ok(Fixture {
+        domain_id_guard,
         domain_id,
         client,
         user_id,
@@ -80,6 +85,7 @@ async fn test_sso_cookie_is_httponly_samesite_lax() -> Result<()> {
     assert!(sso.contains("httponly"), "{sso}");
     assert!(sso.contains("samesite=lax"), "{sso}");
     assert!(sso.contains("path=/"), "{sso}");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -93,6 +99,7 @@ async fn test_sso_second_authorize_resumes_without_credentials() -> Result<()> {
     assert_eq!(rsp.status, StatusCode::SEE_OTHER, "{}", rsp.body);
     assert!(rsp.location_param("code").is_some(), "{:?}", rsp.location());
     assert_eq!(rsp.location_param("state"), Some(params.state));
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -111,6 +118,7 @@ async fn test_sso_resume_without_remembered_consent_asks_only_consent() -> Resul
     let rsp = browser.authorize(&params).await?;
     assert!(!rsp.is_login(), "credentials asked again: {}", rsp.body);
     assert!(rsp.is_consent(), "{}: {}", rsp.status, rsp.body);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -122,6 +130,7 @@ async fn test_sso_prompt_login_forces_reauthentication() -> Result<()> {
     let (params, _) = AuthorizeParams::new(&f.client.client_id);
     let rsp = browser.authorize(&params.with("prompt", "login")).await?;
     assert!(rsp.is_login(), "{}: {}", rsp.status, rsp.body);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -138,6 +147,7 @@ async fn test_sso_max_age_zero_forces_reauthentication() -> Result<()> {
     let (params, _) = AuthorizeParams::new(&f.client.client_id);
     let rsp = browser.authorize(&params.with("max_age", "3600")).await?;
     assert!(rsp.location_param("code").is_some(), "{}", rsp.body);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -150,6 +160,7 @@ async fn test_sso_max_age_invalid_is_rejected() -> Result<()> {
     let rsp = browser.authorize(&params.with("max_age", "soon")).await?;
     assert!(rsp.location_param("code").is_none());
     assert!(!rsp.is_login(), "{}", rsp.body);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -170,6 +181,7 @@ async fn test_sso_prompt_none_without_session_is_login_required() -> Result<()> 
             .iter()
             .all(|c| !c.starts_with(SSO_COOKIE) || c.contains("Max-Age=0"))
     );
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -197,6 +209,7 @@ async fn test_sso_prompt_none_with_session() -> Result<()> {
         "{:?}",
         rsp.location()
     );
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -210,6 +223,7 @@ async fn test_sso_prompt_none_combined_with_other_value_is_rejected() -> Result<
         .authorize(&params.with("prompt", "none login"))
         .await?;
     assert!(rsp.location_param("code").is_none());
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -242,7 +256,9 @@ async fn test_sso_ends_when_user_disabled() -> Result<()> {
     assert_session_ends(&f, &browser, || {
         patch_user(&f.user_id, json!({"enabled": false}))
     })
-    .await
+    .await?;
+    f.domain_id_guard.delete().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -250,7 +266,9 @@ async fn test_sso_ends_when_user_disabled() -> Result<()> {
 async fn test_sso_ends_when_user_deleted() -> Result<()> {
     let f = fixture().await?;
     let browser = signed_in(&f).await?;
-    assert_session_ends(&f, &browser, || delete_user(&f.user_id)).await
+    assert_session_ends(&f, &browser, || delete_user(&f.user_id)).await?;
+    f.domain_id_guard.delete().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -261,7 +279,9 @@ async fn test_sso_ends_when_password_changed() -> Result<()> {
     assert_session_ends(&f, &browser, || {
         change_password(&f.user_id, PASSWORD, "N3w-S3cur3-P@ssw0rd!")
     })
-    .await
+    .await?;
+    f.domain_id_guard.delete().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -272,7 +292,9 @@ async fn test_sso_ends_when_domain_disabled() -> Result<()> {
     assert_session_ends(&f, &browser, || {
         patch_domain(&f.domain_id, json!({"enabled": false}))
     })
-    .await
+    .await?;
+    f.domain_id_guard.delete().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -280,7 +302,9 @@ async fn test_sso_ends_when_domain_disabled() -> Result<()> {
 async fn test_sso_ends_when_domain_deleted() -> Result<()> {
     let f = fixture().await?;
     let browser = signed_in(&f).await?;
-    assert_session_ends(&f, &browser, || delete_domain(&f.domain_id)).await
+    assert_session_ends(&f, &browser, || delete_domain(&f.domain_id)).await?;
+    let _ = f.domain_id_guard.into_inner();
+    Ok(())
 }
 
 #[tokio::test]
@@ -291,7 +315,8 @@ async fn test_sso_session_does_not_resume_on_other_domain() -> Result<()> {
 
     // The cookie jar of `browser` is host-wide, so replay the same cookie
     // against another domain's endpoint: it must not be honoured there.
-    let other_domain = create_ready_domain("sso-other").await?;
+    let other_domain_guard = create_ready_domain("sso-other").await?;
+    let other_domain = other_domain_guard.id.clone();
     let other_client = create_browser_client(&other_domain, json!({})).await?;
     let cookie = browser.cookie_value(SSO_COOKIE).await?;
     let foreign = AuthorizeBrowser::with_cookie(&other_domain, SSO_COOKIE, &cookie)?;
@@ -299,5 +324,7 @@ async fn test_sso_session_does_not_resume_on_other_domain() -> Result<()> {
     let rsp = foreign.authorize(&params).await?;
     assert!(rsp.is_login(), "{}: {}", rsp.status, rsp.body);
     assert!(rsp.location_param("code").is_none());
+    other_domain_guard.delete().await?;
+    f.domain_id_guard.delete().await?;
     Ok(())
 }

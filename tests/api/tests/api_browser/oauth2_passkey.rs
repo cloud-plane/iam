@@ -21,12 +21,14 @@ use tracing_test::traced_test;
 use url::Url;
 
 use test_api::browser::*;
+use test_api::guard::ResourceGuard;
 use test_api::oauth2_browser::*;
 
 #[tokio::test]
 #[traced_test]
 async fn test_browser_passkey_second_factor() -> Result<()> {
-    let domain_id = create_ready_domain("pk").await?;
+    let domain_guard = create_ready_domain("pk").await?;
+    let domain_id = domain_guard.id.clone();
     let callback = Callback::start().await?;
     let client = create_browser_client(
         &domain_id,
@@ -83,6 +85,7 @@ async fn test_browser_passkey_second_factor() -> Result<()> {
     }
     .await;
     driver.quit().await?;
+    domain_guard.delete().await?;
     res
 }
 

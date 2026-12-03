@@ -19,14 +19,17 @@
 //! multi-device race.
 
 use eyre::{Result, eyre};
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use serde_json::json;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::oauth2::post_token_form;
 use test_api::oauth2_browser::*;
 
 struct Fixture {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     refresh_token: String,
@@ -37,7 +40,8 @@ fn client_json() -> serde_json::Value {
 }
 
 async fn fixture() -> Result<Fixture> {
-    let domain_id = create_ready_domain("refresh").await?;
+    let domain_id_guard = create_ready_domain("refresh").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(&domain_id, client_json()).await?;
     let (_id, username) = create_browser_user(&domain_id).await?;
     let browser = AuthorizeBrowser::new(&domain_id)?;
@@ -50,6 +54,7 @@ async fn fixture() -> Result<Fixture> {
         .ok_or_else(|| eyre!("no refresh_token in {body}"))?
         .to_string();
     Ok(Fixture {
+        domain_id_guard,
         domain_id,
         client,
         refresh_token,
@@ -71,6 +76,7 @@ async fn test_refresh_rotates_and_chains() -> Result<()> {
     // The rotated token works again.
     let (status, second) = refresh(&f.domain_id, &f.client.client_id, second_rt).await?;
     assert_eq!(status, StatusCode::OK, "{second}");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -94,6 +100,7 @@ async fn test_refresh_predecessor_reuse_collapses_family() -> Result<()> {
     let (status, body) = refresh(&f.domain_id, &f.client.client_id, &child).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_grant");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -105,6 +112,7 @@ async fn test_refresh_token_is_bound_to_its_client() -> Result<()> {
     let (status, body) = refresh(&f.domain_id, &other.client_id, &f.refresh_token).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_grant");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -112,10 +120,13 @@ async fn test_refresh_token_is_bound_to_its_client() -> Result<()> {
 #[traced_test]
 async fn test_refresh_token_is_bound_to_its_domain() -> Result<()> {
     let f = fixture().await?;
-    let other_domain = create_ready_domain("refresh-other").await?;
+    let other_domain_guard = create_ready_domain("refresh-other").await?;
+    let other_domain = other_domain_guard.id.clone();
     let (status, body) = refresh(&other_domain, &f.client.client_id, &f.refresh_token).await?;
     assert!(status.is_client_error(), "{status}: {body}");
     assert!(body["access_token"].is_null());
+    other_domain_guard.delete().await?;
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -126,17 +137,20 @@ async fn test_refresh_with_garbage_token_is_invalid_grant() -> Result<()> {
     let (status, body) = refresh(&f.domain_id, &f.client.client_id, "not-a-refresh-token").await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_grant");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_refresh_requires_refresh_grant_on_client() -> Result<()> {
-    let domain_id = create_ready_domain("refresh-nogrant").await?;
+    let domain_id_guard = create_ready_domain("refresh-nogrant").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(&domain_id, json!({})).await?;
     let (status, body) = refresh(&domain_id, &client.client_id, "whatever").await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "unauthorized_client");
+    domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -154,5 +168,6 @@ async fn test_refresh_missing_token_is_invalid_request() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_request");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }

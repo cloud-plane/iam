@@ -23,14 +23,18 @@ use uuid::Uuid;
 
 use openstack_keystone_api_types::v4::oauth2_client::GrantType;
 
+use test_api::guard::ResourceGuard;
 use test_api::oauth2::*;
+use test_api::oauth2_browser::create_ready_domain;
 
 #[tokio::test]
 #[traced_test]
 async fn test_unknown_device_code_is_invalid_grant() -> Result<()> {
+    let domain_guard = create_ready_domain("dev").await?;
+    let domain_id = domain_guard.id.clone();
     let provider_id = format!("device-token-unknown-test-{}", Uuid::new_v4().simple());
     let (client_id, _secret) = register_client(
-        "default",
+        &domain_id,
         &provider_id,
         vec![GrantType::DeviceCode],
         vec!["openid".to_string()],
@@ -38,18 +42,21 @@ async fn test_unknown_device_code_is_invalid_grant() -> Result<()> {
     )
     .await?;
 
-    let (status, body) = poll_device_token("default", &client_id, "no-such-device-code").await?;
+    let (status, body) = poll_device_token(&domain_id, &client_id, "no-such-device-code").await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "invalid_grant");
+    domain_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_device_code_polled_by_wrong_client_is_invalid_grant() -> Result<()> {
+    let domain_guard = create_ready_domain("dev").await?;
+    let domain_id = domain_guard.id.clone();
     let provider_a = format!("device-token-owner-test-{}", Uuid::new_v4().simple());
     let (client_a, _) = register_client(
-        "default",
+        &domain_id,
         &provider_a,
         vec![GrantType::DeviceCode],
         vec!["openid".to_string()],
@@ -58,7 +65,7 @@ async fn test_device_code_polled_by_wrong_client_is_invalid_grant() -> Result<()
     .await?;
     let provider_b = format!("device-token-other-test-{}", Uuid::new_v4().simple());
     let (client_b, _) = register_client(
-        "default",
+        &domain_id,
         &provider_b,
         vec![GrantType::DeviceCode],
         vec!["openid".to_string()],
@@ -66,23 +73,26 @@ async fn test_device_code_polled_by_wrong_client_is_invalid_grant() -> Result<()
     )
     .await?;
 
-    let start = start_device_authorization("default", &client_a, Some("openid")).await?;
+    let start = start_device_authorization(&domain_id, &client_a, Some("openid")).await?;
 
     // client_b never received this device_code -- must not be able to
     // redeem a grant issued to a different client (RFC 8628 device_code
     // binding).
-    let (status, body) = poll_device_token("default", &client_b, &start.device_code).await?;
+    let (status, body) = poll_device_token(&domain_id, &client_b, &start.device_code).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "invalid_grant");
+    domain_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_slow_down_when_polling_faster_than_interval() -> Result<()> {
+    let domain_guard = create_ready_domain("dev").await?;
+    let domain_id = domain_guard.id.clone();
     let provider_id = format!("device-token-slowdown-test-{}", Uuid::new_v4().simple());
     let (client_id, _secret) = register_client(
-        "default",
+        &domain_id,
         &provider_id,
         vec![GrantType::DeviceCode],
         vec!["openid".to_string()],
@@ -90,18 +100,19 @@ async fn test_slow_down_when_polling_faster_than_interval() -> Result<()> {
     )
     .await?;
 
-    let start = start_device_authorization("default", &client_id, Some("openid")).await?;
+    let start = start_device_authorization(&domain_id, &client_id, Some("openid")).await?;
 
-    let (status1, body1) = poll_device_token("default", &client_id, &start.device_code).await?;
+    let (status1, body1) = poll_device_token(&domain_id, &client_id, &start.device_code).await?;
     assert_eq!(status1, StatusCode::BAD_REQUEST);
     assert_eq!(body1["error"], "authorization_pending");
 
     // Second poll, immediately after the first, faster than `interval`
     // allows -- RFC 8628 §3.5 requires `slow_down`, not another
     // `authorization_pending`.
-    let (status2, body2) = poll_device_token("default", &client_id, &start.device_code).await?;
+    let (status2, body2) = poll_device_token(&domain_id, &client_id, &start.device_code).await?;
     assert_eq!(status2, StatusCode::BAD_REQUEST);
     assert_eq!(body2["error"], "slow_down");
+    domain_guard.delete().await?;
     Ok(())
 }
 

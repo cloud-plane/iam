@@ -21,11 +21,18 @@ use eyre::{Result, eyre};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::env;
+use std::sync::Arc;
 use url::Url;
 
 use openstack_keystone_api_types::v4::oauth2_client::GrantType;
 
+use openstack_keystone_api_types::v3::domain::{Domain, DomainCreateBuilder};
+use openstack_sdk::AsyncOpenStack;
+
 use crate::common::TestClient;
+use crate::guard::AsyncResourceGuard;
+use crate::resource::domain::create_domain;
+use crate::resource::get_system_scope_config;
 
 /// `POST /v4/oauth2/{domain_id}/clients`, authenticated as SystemAdmin.
 /// Returns the created client's `client_id` and, for a confidential
@@ -101,55 +108,24 @@ pub async fn register_client(
     Ok((body.oauth2_client.client_id, body.client_secret))
 }
 
-/// `POST /v3/domains`, authenticated as SystemAdmin. Returns the created
-/// domain's `id`. `default` (DB-seeded at bootstrap, not created through
-/// this API) never fires `Oauth2KeyHook` and so never gets OAuth2 signing
-/// keys provisioned -- anything needing `jwks`/`well-known`/token signing
-/// to actually work must use a domain created through this call instead.
-pub async fn create_test_domain(name: &str) -> Result<String> {
-    let mut admin = TestClient::new()?;
-    admin.auth_admin_system().await?;
-
-    #[derive(Serialize)]
-    struct CreateBody {
-        domain: CreatePayload,
-    }
-    #[derive(Serialize)]
-    struct CreatePayload {
-        name: String,
-        enabled: bool,
-    }
-    #[derive(Deserialize)]
-    struct CreateResponse {
-        domain: DomainEnvelope,
-    }
-    #[derive(Deserialize)]
-    struct DomainEnvelope {
-        id: String,
-    }
-
-    let rsp = admin
-        .client
-        .post(admin.base_url.join("v3/domains")?)
-        .json(&CreateBody {
-            domain: CreatePayload {
-                name: name.to_string(),
-                enabled: true,
-            },
-        })
-        .send()
-        .await?;
-
-    if rsp.status() != StatusCode::CREATED && rsp.status() != StatusCode::OK {
-        return Err(eyre!(
-            "domain creation failed with {}: {}",
-            rsp.status(),
-            rsp.text().await.unwrap_or_default()
-        ));
-    }
-
-    let body: CreateResponse = rsp.json().await?;
-    Ok(body.domain.id)
+/// Create a domain as SystemAdmin and return it guarded; call
+/// `.delete().await?` at the end of the test (cascades to the users and
+/// OAuth2 clients created in it). `default` (DB-seeded at bootstrap, not
+/// created through this API) never fires `Oauth2KeyHook` and so never gets
+/// OAuth2 signing keys provisioned -- anything needing `jwks`/`well-known`/
+/// token signing to actually work must use a domain created through this
+/// call instead. Key provisioning is async; see
+/// [`crate::oauth2_browser::create_ready_domain`] to wait for it.
+pub async fn create_test_domain(name: &str) -> Result<AsyncResourceGuard<Domain>> {
+    let admin = Arc::new(AsyncOpenStack::new(&get_system_scope_config()?).await?);
+    create_domain(
+        &admin,
+        DomainCreateBuilder::default()
+            .name(name)
+            .enabled(true)
+            .build()?,
+    )
+    .await
 }
 
 /// `POST /v3/users`, authenticated as SystemAdmin. Returns the created

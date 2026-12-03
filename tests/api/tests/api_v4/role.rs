@@ -56,6 +56,7 @@ use openstack_sdk::{AsyncOpenStack, config::CloudConfig};
 use test_api::asserts::{assert_forbidden, assert_unauthorized};
 use test_api::common::raw_request;
 use test_api::fixtures::ProjectScopedUser;
+use test_api::guard::ResourceGuard;
 use test_api::role::v4::*;
 
 const DOMAIN: &str = "default";
@@ -93,7 +94,7 @@ async fn test_v4_role_create_success_admin() -> Result<()> {
     assert_eq!(role.name, name);
     assert!(!role.id.is_empty(), "created role must have an id");
 
-    delete_role_v4(&admin, &role.id).await?;
+    role.delete().await?;
     Ok(())
 }
 

@@ -16,8 +16,10 @@
 //! confirmation page shown when no hint is sent.
 
 use eyre::{Result, eyre};
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use serde_json::json;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::oauth2_browser::*;
@@ -26,6 +28,7 @@ const SSO_COOKIE: &str = "keystone_oauth2_sso";
 
 #[allow(dead_code)]
 struct Fixture {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     browser: AuthorizeBrowser,
@@ -35,7 +38,8 @@ struct Fixture {
 /// Sign a user in through the browser and redeem the code, keeping the
 /// browser (and its SSO cookie) plus the issued `id_token`.
 async fn fixture() -> Result<Fixture> {
-    let domain_id = create_ready_domain("logout").await?;
+    let domain_id_guard = create_ready_domain("logout").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(&domain_id, json!({})).await?;
     let (_, username) = create_browser_user(&domain_id).await?;
     let browser = AuthorizeBrowser::new(&domain_id)?;
@@ -48,6 +52,7 @@ async fn fixture() -> Result<Fixture> {
         .ok_or_else(|| eyre!("no id_token in {body}"))?
         .to_string();
     Ok(Fixture {
+        domain_id_guard,
         domain_id,
         client,
         browser,
@@ -95,7 +100,9 @@ async fn test_logout_with_id_token_hint_redirects_and_clears_session() -> Result
     assert!(location.starts_with(POST_LOGOUT_URI), "{location}");
     assert_eq!(rsp.location_param("state").as_deref(), Some("bye-state"));
     assert_sso_cookie_cleared(&rsp)?;
-    assert_session_ended(&f).await
+    assert_session_ended(&f).await?;
+    f.domain_id_guard.delete().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -115,6 +122,7 @@ async fn test_logout_unregistered_redirect_uri_is_rejected() -> Result<()> {
         "redirected to {:?}",
         rsp.location()
     );
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -136,6 +144,7 @@ async fn test_logout_with_garbage_hint_is_rejected_and_keeps_session() -> Result
     let (params, _) = AuthorizeParams::new(&f.client.client_id);
     let rsp = f.browser.authorize(&params).await?;
     assert!(!rsp.is_login(), "session ended by a rejected logout");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -152,6 +161,7 @@ async fn test_logout_with_tampered_hint_is_rejected() -> Result<()> {
         .logout(&[("id_token_hint", tampered.as_str())])
         .await?;
     assert_eq!(rsp.status, StatusCode::BAD_REQUEST, "{}", rsp.body);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -165,6 +175,8 @@ async fn test_logout_hint_from_other_domain_is_rejected() -> Result<()> {
         .logout(&[("id_token_hint", other.id_token.as_str())])
         .await?;
     assert_eq!(rsp.status, StatusCode::BAD_REQUEST, "{}", rsp.body);
+    f.domain_id_guard.delete().await?;
+    other.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -205,7 +217,9 @@ async fn test_logout_without_hint_asks_confirmation_then_ends_session() -> Resul
     assert!(location.starts_with(POST_LOGOUT_URI), "{location}");
     assert_eq!(rsp.location_param("state").as_deref(), Some("s1"));
     assert_sso_cookie_cleared(&rsp)?;
-    assert_session_ended(&f).await
+    assert_session_ended(&f).await?;
+    f.domain_id_guard.delete().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -224,5 +238,6 @@ async fn test_confirmed_logout_with_unregistered_redirect_uri_is_rejected() -> R
         .await?;
     assert_eq!(rsp.status, StatusCode::BAD_REQUEST, "{}", rsp.body);
     assert!(rsp.location().is_none());
+    f.domain_id_guard.delete().await?;
     Ok(())
 }

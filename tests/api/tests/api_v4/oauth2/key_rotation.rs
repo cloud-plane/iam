@@ -15,8 +15,10 @@
 //! staging, JWKS publication and authorization.
 
 use eyre::{Result, eyre};
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::common::TestClient;
@@ -24,16 +26,19 @@ use test_api::oauth2::get_well_known;
 use test_api::oauth2_browser::*;
 
 struct Fixture {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     username: String,
 }
 
 async fn fixture() -> Result<Fixture> {
-    let domain_id = create_ready_domain("keyrot").await?;
+    let domain_id_guard = create_ready_domain("keyrot").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(&domain_id, json!({})).await?;
     let (_, username) = create_browser_user(&domain_id).await?;
     Ok(Fixture {
+        domain_id_guard,
         domain_id,
         client,
         username,
@@ -137,6 +142,7 @@ async fn test_rotation_publishes_new_key_and_keeps_old_tokens_verifiable() -> Re
     // New tokens are signed with the new key.
     let new_token = issue_id_token(&f).await?;
     assert_eq!(jwt_header(&new_token)?["kid"], new_kid.as_str());
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -157,6 +163,7 @@ async fn test_ensure_signing_key_is_idempotent() -> Result<()> {
             .await?
             .contains(&first["kid"].as_str().unwrap_or_default().to_string())
     );
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -194,6 +201,7 @@ async fn test_emergency_rotation_is_staged_and_needs_second_operator() -> Result
     .await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(jwks_kids(&f.domain_id).await?, kids_before);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -228,6 +236,7 @@ async fn test_key_management_requires_system_admin() -> Result<()> {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
 
     assert_eq!(jwks_kids(&f.domain_id).await?, kids_before);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -244,5 +253,6 @@ async fn test_confirm_unknown_rotation_is_not_found() -> Result<()> {
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }

@@ -14,14 +14,17 @@
 //! Live-server remembered consent and the per-user consents API.
 
 use eyre::{Result, eyre};
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::{Method, StatusCode};
 use serde_json::json;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::common::TestClient;
 use test_api::oauth2_browser::*;
 
 struct Fixture {
+    domain_id_guard: Option<AsyncResourceGuard<Domain>>,
     domain_id: String,
     client: BrowserClient,
     user_id: String,
@@ -29,10 +32,12 @@ struct Fixture {
 }
 
 async fn fixture() -> Result<Fixture> {
-    let domain_id = create_ready_domain("consent").await?;
+    let domain_id_guard = create_ready_domain("consent").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(&domain_id, json!({})).await?;
     let (user_id, username) = create_browser_user(&domain_id).await?;
     Ok(Fixture {
+        domain_id_guard: Some(domain_id_guard),
         domain_id,
         client,
         user_id,
@@ -72,6 +77,9 @@ async fn test_remembered_consent_is_skipped_next_time() -> Result<()> {
     let rsp = after_login(&f, "openid").await?;
     assert!(!rsp.is_consent(), "consent asked again: {}", rsp.body);
     assert!(rsp.location_param("code").is_some(), "{:?}", rsp.location());
+    if let Some(guard) = f.domain_id_guard {
+        guard.delete().await?;
+    }
     Ok(())
 }
 
@@ -88,6 +96,9 @@ async fn test_consent_not_remembered_without_opt_in() -> Result<()> {
 
     let rsp = after_login(&f, "openid").await?;
     assert!(rsp.is_consent(), "{}: {}", rsp.status, rsp.body);
+    if let Some(guard) = f.domain_id_guard {
+        guard.delete().await?;
+    }
     Ok(())
 }
 
@@ -99,6 +110,9 @@ async fn test_wider_scope_asks_for_consent_again() -> Result<()> {
 
     let rsp = after_login(&f, "openid profile").await?;
     assert!(rsp.is_consent(), "{}: {}", rsp.status, rsp.body);
+    if let Some(guard) = f.domain_id_guard {
+        guard.delete().await?;
+    }
     Ok(())
 }
 
@@ -118,9 +132,13 @@ async fn test_consent_is_per_user() -> Result<()> {
         },
         user_id: String::new(),
         username: other_name,
+        domain_id_guard: None,
     };
     let rsp = after_login(&other, "openid").await?;
     assert!(rsp.is_consent(), "{}: {}", rsp.status, rsp.body);
+    if let Some(guard) = f.domain_id_guard {
+        guard.delete().await?;
+    }
     Ok(())
 }
 
@@ -172,6 +190,9 @@ async fn test_user_lists_and_withdraws_own_consent() -> Result<()> {
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    if let Some(guard) = f.domain_id_guard {
+        guard.delete().await?;
+    }
     Ok(())
 }
 
@@ -209,6 +230,9 @@ async fn test_consents_of_another_user_are_denied() -> Result<()> {
             .any(|c| c["client_id"] == f.client.client_id.as_str())),
         "{body}"
     );
+    if let Some(guard) = f.domain_id_guard {
+        guard.delete().await?;
+    }
     Ok(())
 }
 
@@ -239,6 +263,9 @@ async fn test_admin_can_list_and_withdraw_consent() -> Result<()> {
     )
     .await?;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    if let Some(guard) = f.domain_id_guard {
+        guard.delete().await?;
+    }
     Ok(())
 }
 
@@ -264,5 +291,8 @@ async fn test_delegated_token_cannot_manage_consents() -> Result<()> {
     )
     .await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    if let Some(guard) = f.domain_id_guard {
+        guard.delete().await?;
+    }
     Ok(())
 }

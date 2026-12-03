@@ -18,6 +18,7 @@
 //! follow redirects, so tests can inspect every `Location` header and
 //! `Set-Cookie` the server emits.
 
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -31,8 +32,14 @@ use sha2::{Digest, Sha256};
 use url::Url;
 use uuid::Uuid;
 
+use openstack_keystone_api_types::v3::domain::{Domain, DomainCreateBuilder};
+use openstack_sdk::AsyncOpenStack;
+
 use crate::common::TestClient;
+use crate::guard::AsyncResourceGuard;
 use crate::oauth2::{extract_hidden_value, get_well_known, post_token_form};
+use crate::resource::domain::create_domain;
+use crate::resource::get_system_scope_config;
 
 /// The redirect URI used by every browser-flow test client.
 pub const REDIRECT_URI: &str = "https://rp.example.com/callback";
@@ -54,11 +61,21 @@ pub fn pkce() -> (String, String) {
 
 /// Create a fresh domain and wait until its OAuth2 signing keys are
 /// provisioned (`Oauth2KeyHook` runs asynchronously after domain creation).
-pub async fn create_ready_domain(prefix: &str) -> Result<String> {
-    let domain_id =
-        crate::oauth2::create_test_domain(&format!("{prefix}-{}", Uuid::new_v4().simple())).await?;
-    wait_for_domain_keys(&domain_id).await?;
-    Ok(domain_id)
+///
+/// Returns a guard: call `.delete().await?` at the end of the test. Deleting
+/// the domain cascades to the users and OAuth2 clients created inside it.
+pub async fn create_ready_domain(prefix: &str) -> Result<AsyncResourceGuard<Domain>> {
+    let admin = Arc::new(AsyncOpenStack::new(&get_system_scope_config()?).await?);
+    let domain = create_domain(
+        &admin,
+        DomainCreateBuilder::default()
+            .name(format!("{prefix}-{}", Uuid::new_v4().simple()))
+            .enabled(true)
+            .build()?,
+    )
+    .await?;
+    wait_for_domain_keys(&domain.id).await?;
+    Ok(domain)
 }
 
 /// Poll the discovery document until the domain's keys exist.
