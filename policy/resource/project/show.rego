@@ -3,6 +3,7 @@
 package identity.resource.project.show
 
 import data.common.identity_domain
+import data.common.tag as tag
 
 # Show a project.
 #
@@ -34,6 +35,13 @@ allow if {
 allow if {
 	"reader" in input.credentials.roles
 	identity_domain.domain_matches_domain_scope
+}
+
+# A caller scoped to the project itself may show it, as in python-keystone
+# (`project_id:%(target.project.id)s`). A delegated caller must match the
+# delegation's own project.
+allow if {
+	tag.is_own_project
 }
 
 violation contains {"field": "domain_id", "msg": "showing a project in a domain different from the domain scope requires system admin."} if {

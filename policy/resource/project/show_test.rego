@@ -9,6 +9,20 @@ test_allowed if {
 	show.allow with input as {"credentials": {"roles": ["reader"], "domain_id": "foo"}, "existing": {"project": {"domain_id": "foo"}}}
 }
 
+test_own_project_allowed if {
+	show.allow with input as {"credentials": {"roles": ["member"], "project_id": "p1"}, "existing": {"project": {"id": "p1", "domain_id": "foo"}}}
+	show.allow with input as {"credentials": {"roles": ["member"], "project_id": "p1", "is_delegated": true, "delegated_project_id": "p1"}, "existing": {"project": {"id": "p1", "domain_id": "foo"}}}
+}
+
+test_own_project_not_allowed if {
+	not show.allow with input as {"credentials": {"roles": ["member"], "project_id": "p1"}, "existing": {"project": {"id": "p2", "domain_id": "foo"}}}
+	not show.allow with input as {"credentials": {"roles": ["member"]}, "existing": {"project": {"id": "p1", "domain_id": "foo"}}}
+	# Delegation bound to another project than the token scope.
+	not show.allow with input as {"credentials": {"roles": ["member"], "project_id": "p1", "is_delegated": true, "delegated_project_id": "p2"}, "existing": {"project": {"id": "p1", "domain_id": "foo"}}}
+	# A domain reader does not gain access through a null domain.
+	not show.allow with input as {"credentials": {"roles": ["reader"], "domain_id": "foo"}, "existing": {"project": {"id": "p2", "domain_id": null}}}
+}
+
 test_not_allowed if {
 	not show.allow with input as {"credentials": {"roles": []}}
 	not show.allow with input as {"credentials": {"roles": ["manager"]}}
