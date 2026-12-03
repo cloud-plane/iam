@@ -19,6 +19,7 @@ use crate::keystone::ServiceState;
 
 mod create;
 mod delete;
+mod domain;
 mod list;
 pub(crate) mod show;
 mod tag;

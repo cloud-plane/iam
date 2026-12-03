@@ -255,6 +255,28 @@ pub struct ProjectResponse {
     pub project: Project,
 }
 
+/// The entity a project create or update request produced.
+///
+/// A project acting as a domain (`is_domain=true`) is returned as a domain,
+/// without the `domain_id`, as python keystone does.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(untagged)]
+pub enum ProjectOrDomain {
+    /// A project.
+    Project(Project),
+    /// A project acting as a domain.
+    Domain(super::domain::Domain),
+}
+
+/// Complete response with the project or domain data.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProjectOrDomainResponse {
+    /// Project object, or domain object for a project acting as a domain.
+    pub project: ProjectOrDomain,
+}
+
 /// Parameters controlling the hierarchy data returned together with a single
 /// project.
 ///
@@ -448,6 +470,15 @@ pub struct ProjectListParameters {
     /// Filter projects by name.
     #[cfg_attr(feature = "validate", validate(length(max = 255)))]
     pub name: Option<String>,
+
+    /// List the projects acting as domains (`true`) instead of the regular
+    /// projects (`false`, the default).
+    #[serde(default, deserialize_with = "crate::deserialize_lenient_bool_opt")]
+    pub is_domain: Option<bool>,
+
+    /// Filter projects by the parent project (or domain) ID.
+    #[cfg_attr(feature = "validate", validate(length(max = 64)))]
+    pub parent_id: Option<String>,
 
     /// Filter projects by the `enabled` flag.
     #[serde(default, deserialize_with = "crate::deserialize_lenient_bool_opt")]

@@ -98,7 +98,7 @@ impl From<&Domain> for DomainRef {
 }
 
 /// New domain data.
-#[derive(Builder, Clone, Debug, Default, PartialEq, Validate)]
+#[derive(Builder, Clone, Debug, Default, PartialEq, Serialize, Validate)]
 #[builder(build_fn(error = "BuilderError"))]
 #[builder(setter(strip_option, into))]
 pub struct DomainCreate {
@@ -131,7 +131,7 @@ pub struct DomainCreate {
 }
 
 /// Domain update data.
-#[derive(Builder, Clone, Debug, Default, PartialEq, Validate)]
+#[derive(Builder, Clone, Debug, Default, PartialEq, Serialize, Validate)]
 #[builder(build_fn(error = "BuilderError"))]
 #[builder(setter(strip_option, into))]
 pub struct DomainUpdate {

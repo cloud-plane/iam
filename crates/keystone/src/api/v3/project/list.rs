@@ -24,6 +24,7 @@ use validator::Validate;
 
 use openstack_keystone_api_types::PaginationQuery;
 use openstack_keystone_core_types::ListPagination;
+use openstack_keystone_core_types::resource::DomainListParameters;
 
 use super::types::{Project, ProjectList, ProjectListParameters};
 use crate::api::auth::Auth;
@@ -53,15 +54,20 @@ pub(super) async fn list(
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     query.validate()?;
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/resource/project/list",
-            &user_auth,
-            &policy_object!({"project": query}),
-            None,
-        )
-        .await?;
+    // A listing of projects acting as domains is a listing of domains: the
+    // domain API rules apply.
+    let lists_domains = query.is_domain == Some(true);
+    if !lists_domains {
+        state
+            .policy_enforcer
+            .enforce_serialized(
+                "identity/resource/project/list",
+                &user_auth,
+                &policy_object!({"project": query}),
+                None,
+            )
+            .await?;
+    }
 
     let config = state.config_manager.config.read().await;
     let mut provider_params =
@@ -72,17 +78,41 @@ pub(super) async fn list(
         page_reverse: false,
     };
 
-    let projects: Vec<Project> = state
-        .provider
-        .get_resource_provider()
-        .list_projects(
-            &ExecutionContext::from_auth(&state, &user_auth),
-            &provider_params,
-        )
-        .await?
-        .into_iter()
-        .map(Into::into)
-        .collect();
+    let ctx = ExecutionContext::from_auth(&state, &user_auth);
+    let resource = state.provider.get_resource_provider();
+    let projects: Vec<Project> = if lists_domains {
+        state
+            .policy_enforcer
+            .enforce_serialized(
+                "identity/resource/domain/list",
+                &user_auth,
+                &policy_object!({"domain": {
+                    "ids": provider_params.ids,
+                    "name": provider_params.name,
+                }}),
+                None,
+            )
+            .await?;
+        let domain_params = DomainListParameters {
+            ids: provider_params.ids,
+            name: provider_params.name,
+            enabled: provider_params.enabled,
+            pagination: provider_params.pagination,
+        };
+        resource
+            .list_domains(&ctx, &domain_params)
+            .await?
+            .into_iter()
+            .map(Project::from)
+            .collect()
+    } else {
+        resource
+            .list_projects(&ctx, &provider_params)
+            .await?
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    };
 
     let (projects, links) = paginate_forward(
         &config,
@@ -106,7 +136,7 @@ mod tests {
     use tower_http::trace::TraceLayer;
 
     use openstack_keystone_core_types::resource::{
-        Project as ProviderProject, ProjectListParameters,
+        Domain, DomainListParameters, Project as ProviderProject, ProjectListParameters,
     };
 
     use super::super::openapi_router;
@@ -210,6 +240,85 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let _res: ProjectShortList = serde_json::from_slice(&body).unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_list_is_domain_lists_domains() {
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_list_projects().never();
+        resource_mock
+            .expect_list_domains()
+            .withf(|_, qp: &DomainListParameters| qp.name == Some("dname".into()))
+            .returning(|_, _| {
+                Ok(vec![Domain {
+                    description: None,
+                    enabled: true,
+                    extra: std::collections::HashMap::new(),
+                    id: "d1".into(),
+                    name: "dname".into(),
+                    options: Default::default(),
+                }])
+            });
+
+        let state = get_mocked_state(
+            Provider::mocked_builder().mock_resource(resource_mock),
+            true,
+            None,
+        )
+        .await;
+
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .uri("/?is_domain=true&name=dname")
+                    .extension(test_fixture_scoped())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let res: ProjectShortList = serde_json::from_slice(&body).unwrap();
+        assert_eq!(1, res.projects.len());
+        assert_eq!("d1", res.projects[0].id);
+        assert_eq!("d1", res.projects[0].domain_id);
+    }
+
+    #[tokio::test]
+    async fn test_list_is_domain_enforces_domain_policy() {
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock
+            .expect_list_domains()
+            .returning(|_, _| Ok(Vec::new()));
+        let (state, policy) = crate::api::tests::get_capturing_state(
+            Provider::mocked_builder().mock_resource(resource_mock),
+        )
+        .await;
+        let mut api = openapi_router().with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .uri("/?is_domain=true")
+                    .extension(test_fixture_scoped())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let names: Vec<_> = policy.calls().into_iter().map(|c| c.policy_name).collect();
+        // Projects acting as domains are domains: only the domain rules apply.
+        assert_eq!(vec!["identity/resource/domain/list"], names);
     }
 
     #[tokio::test]

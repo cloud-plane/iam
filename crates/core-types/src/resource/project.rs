@@ -323,6 +323,16 @@ pub struct ProjectListParameters {
     #[validate(length(min = 1, max = 64))]
     pub ids: Option<HashSet<String>>,
 
+    /// List the projects acting as domains instead of the regular projects.
+    #[builder(default)]
+    pub is_domain: Option<bool>,
+
+    /// Filter projects by the parent. A domain id selects its top-level
+    /// projects, which carry no stored parent.
+    #[builder(default)]
+    #[validate(length(max = 64))]
+    pub parent_id: Option<String>,
+
     /// Filter projects by the name attribute.
     #[builder(default)]
     #[validate(length(max = 255))]

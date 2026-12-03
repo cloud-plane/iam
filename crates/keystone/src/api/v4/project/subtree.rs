@@ -81,6 +81,7 @@ mod tests {
 
     fn mock() -> MockResourceProvider {
         let mut m = MockResourceProvider::default();
+        m.expect_get_domain().returning(|_, _| Ok(None));
         m.expect_get_project()
             .withf(|_, id: &'_ str| id == "p1")
             .returning(|_, _| Ok(Some(proj("p1", Some("did")))));
