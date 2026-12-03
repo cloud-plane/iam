@@ -1129,6 +1129,18 @@ impl IdentityApi for IdentityService {
             let cfg = ctx.state().config_manager.config.read().await;
             cfg.security_compliance.validate_password(password)?;
         }
+        // A user can only be created in an existing domain.
+        if let Some(domain_id) = mod_user.domain_id.as_deref()
+            && ctx
+                .state()
+                .provider
+                .get_resource_provider()
+                .get_domain(ctx, domain_id)
+                .await?
+                .is_none()
+        {
+            return Err(ResourceProviderError::DomainNotFound(domain_id.to_string()).into());
+        }
         let backend_driver = self
             .driver_for(ctx.state(), mod_user.domain_id.as_deref())
             .await?;

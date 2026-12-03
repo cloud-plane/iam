@@ -67,6 +67,15 @@ fn make_domain(id: &str) -> openstack_keystone_core_types::resource::Domain {
         .unwrap()
 }
 
+/// Resource provider knowing every domain.
+fn existing_domains() -> MockResourceProvider {
+    let mut resource_mock = MockResourceProvider::default();
+    resource_mock
+        .expect_get_domain()
+        .returning(|_, id| Ok(Some(make_domain(id))));
+    resource_mock
+}
+
 fn get_config_with_password_regex(regex_str: &str) -> Config {
     let mut config = Config::default();
     config.security_compliance.password_regex = Some(regex_str.to_string());
@@ -77,7 +86,11 @@ fn get_config_with_password_regex(regex_str: &str) -> Config {
 
 #[tokio::test]
 async fn test_create_user() {
-    let state = get_mocked_state(None, None).await;
+    let state = get_mocked_state(
+        None,
+        Some(Provider::mocked_builder().mock_resource(existing_domains())),
+    )
+    .await;
     let mut backend = MockIdentityBackend::default();
     backend.expect_create_user().returning(|_, _| {
         Ok(UserResponseBuilder::default()
@@ -112,13 +125,51 @@ async fn test_create_user() {
     );
 }
 
+/// A user cannot be created in a domain that does not exist.
+#[tokio::test]
+async fn test_create_user_in_missing_domain() {
+    let mut resource_mock = MockResourceProvider::default();
+    resource_mock.expect_get_domain().returning(|_, _| Ok(None));
+    let state = get_mocked_state(
+        None,
+        Some(Provider::mocked_builder().mock_resource(resource_mock)),
+    )
+    .await;
+    // The backend has no expectations: reaching it panics the test.
+    let provider = IdentityService::from_driver(MockIdentityBackend::default());
+
+    let res = provider
+        .create_user(
+            &ExecutionContext::internal(&state),
+            UserCreateBuilder::default()
+                .name("uname")
+                .domain_id("missing")
+                .build()
+                .unwrap(),
+        )
+        .await;
+    assert!(
+        matches!(
+            res,
+            Err(IdentityProviderError::ResourceProvider {
+                source: ResourceProviderError::DomainNotFound(ref id)
+            }) if id == "missing"
+        ),
+        "{res:?}"
+    );
+}
+
 #[tokio::test]
 async fn test_create_user_defaults_domain_id_from_scope() {
     // Real clients (tempest, python-openstackclient) omit `domain_id` on
     // user create and expect the server to infer it from the caller's
     // token scope, matching python-keystone. Regression test for the
     // 422 "missing field `domain_id`" compatibility gap.
-    let state = get_mocked_state(None, None).await;
+    let state = get_mocked_state(
+        None,
+        Some(Provider::mocked_builder().mock_resource(existing_domains())),
+    )
+    .await;
     let mut backend = MockIdentityBackend::default();
     backend
         .expect_create_user()
@@ -991,7 +1042,11 @@ async fn test_create_user_password_regex_rejected() {
 #[tokio::test]
 async fn test_create_user_password_regex_accepted() {
     let config = get_config_with_password_regex(r"^.{3,}$");
-    let state = get_mocked_state(Some(config), None).await;
+    let state = get_mocked_state(
+        Some(config),
+        Some(Provider::mocked_builder().mock_resource(existing_domains())),
+    )
+    .await;
     let mut backend = MockIdentityBackend::default();
     backend.expect_create_user().returning(|_, _| {
         Ok(UserResponseBuilder::default()
@@ -1025,7 +1080,11 @@ async fn test_create_user_password_regex_accepted() {
 #[tokio::test]
 async fn test_create_user_no_password() {
     let config = get_config_with_password_regex(r"^.{7,}$");
-    let state = get_mocked_state(Some(config), None).await;
+    let state = get_mocked_state(
+        Some(config),
+        Some(Provider::mocked_builder().mock_resource(existing_domains())),
+    )
+    .await;
     let mut backend = MockIdentityBackend::default();
     backend.expect_create_user().returning(|_, _| {
         Ok(UserResponseBuilder::default()
