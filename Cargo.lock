@@ -811,7 +811,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "shlex",
- "syn 3.0.9",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -10444,9 +10444,9 @@ dependencies = [
 
 [[package]]
 name = "url-macro"
-version = "0.2.5"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eef11d8fb2f916e16b8ee3e71226505a754c457510c443170b3f0e1d8b58507f"
+checksum = "da593fb8edb8583e3a2ec2d97c734fc052aaa6270860dcbebd0c2a862a603ef0"
 dependencies = [
  "url",
 ]
