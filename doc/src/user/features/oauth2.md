@@ -80,16 +80,17 @@ this grant.
 ## Token exchange (RFC 8693)
 
 A client enabled for `urn:ietf:params:oauth:grant-type:token-exchange` may
-exchange an existing delegated Keystone credential. Services authenticated by
-an SVID on the internal interface use the on-behalf-of path instead. Both paths
-apply the same request-envelope rules from [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html).
-Neither path creates additional delegation rights from request parameters.
+exchange an existing delegated Keystone credential or a trusted external JWT.
+Services authenticated by an SVID on the internal interface use the
+on-behalf-of path instead. Both paths apply the same request-envelope rules
+from [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html). Neither path
+creates additional delegation rights from request parameters.
 
 | Parameter | Supported behavior |
 | --- | --- |
 | `subject_token` | Required and non-empty. Existing token validation and delegation rules still apply. |
 | `subject_token_type` | Required. `urn:ietf:params:oauth:token-type:access_token` and `urn:openstack:params:oauth:token-type:keystone` identify supported native inputs. |
-| JWT subject type | The secret-authenticated path retains the `urn:ietf:params:oauth:token-type:jwt` compatibility arm for JWTs accepted by the native validator. This does not enable external-issuer JWT ingress; its mapping-engine dispatch is tracked in #1018. The SVID path retains its native-versus-hop dispatch. |
+| JWT subject type | The secret-authenticated path accepts native JWTs and, when enabled by the operator, trusted external assertions using `urn:ietf:params:oauth:token-type:jwt`. The SVID path retains its native-versus-hop dispatch. |
 | `requested_token_type` | Omit or use `urn:ietf:params:oauth:token-type:access_token`. Other values, including an empty value, return `invalid_request`. |
 | `scope` | Only `openstack:api` is implemented by exchange. Explicit requests must also be allowed by the client. Other values, including empty and mixed scopes, return `invalid_scope`; they are never silently ignored. Omission retains the existing `openstack:api` exchange default. OAuth scope does not select projects or grant extra roles. |
 | `audience` | Optional, repeatable service types from the catalog. Requests narrow the audience; unknown or empty values and excessive lists return `invalid_target`. On-behalf-of renewal also preserves the subject's audience boundary. |
@@ -122,11 +123,26 @@ Successful exchange responses include the RFC 8693 `issued_token_type`:
 DPoP-bound output uses `token_type: DPoP` and the same `issued_token_type`.
 Other grant responses omit `issued_token_type`.
 
+An external assertion must have a trusted issuer, a valid signature, the
+domain's exact token endpoint URL as its audience, a future expiry and a
+non-empty `jti` of at most 256 bytes. When `iat` is present, its age must not
+exceed 300 seconds and the assertion lifetime must not exceed 300 seconds.
+The age limit is strict; a future `iat` is allowed up to 60 seconds of clock
+skew. Without `iat`, the assertion must expire within 300 seconds. RS256 and
+ES256 signatures are accepted; the trusted identity provider must supply a
+JWKS URL or OIDC discovery URL (static keys alone are not supported for this
+exchange). Its claims must match that issuer's token-exchange mapping ruleset.
+Only ephemeral identity mappings are supported; local identity mappings are
+rejected. The issued token cannot outlive the assertion. A replay is rejected
+with `invalid_grant`; an unavailable or full replay store returns `503` with
+`Retry-After`. Currently the store is node-local and must be explicitly enabled
+by the operator; it does not prevent replay across nodes or restarts.
+
 Malformed or unsupported request parameters use `invalid_request`, unsupported
 scope uses `invalid_scope`, and unsupported targets use `invalid_target`.
-Invalid/expired/revoked or policy-rejected subject credentials use
-`invalid_request` (RFC 8693 §2.2.2); client
-credentials and grant authorization use `invalid_client` and
+Invalid/expired/revoked or policy-rejected native subject credentials use
+`invalid_request` (RFC 8693 §2.2.2); invalid external assertions use
+`invalid_grant`. Client credentials and grant authorization use `invalid_client` and
 `unauthorized_client`. A provider failure is a server error, not evidence of an
 invalid subject token. Rate limiting runs before exchange parameter
 validation, and existing nonce and DPoP checks still apply.
