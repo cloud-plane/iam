@@ -76,9 +76,4 @@ impl RaftEntry for pb::raft::Entry {
             }
         }
     }
-
-    fn set_log_id(&mut self, new: LogIdOf<TypeConfig>) {
-        self.term = new.leader_id;
-        self.index = new.index;
-    }
 }

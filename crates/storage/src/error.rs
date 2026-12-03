@@ -257,6 +257,17 @@ impl From<openraft::errors::NodeNotFound<NodeId>> for StoreError {
     }
 }
 
+/// `Raft::new()` fails with a config error or a fatal error since openraft
+/// 0.10.2.
+impl From<openraft::errors::RaftError<TypeConfig, openraft::ConfigError>> for StoreError {
+    fn from(value: openraft::errors::RaftError<TypeConfig, openraft::ConfigError>) -> Self {
+        match value {
+            openraft::errors::RaftError::APIError(e) => e.into(),
+            openraft::errors::RaftError::Fatal(e) => e.into(),
+        }
+    }
+}
+
 impl From<openraft::ConfigError> for StoreError {
     fn from(value: openraft::ConfigError) -> Self {
         Self::RaftConfig {
