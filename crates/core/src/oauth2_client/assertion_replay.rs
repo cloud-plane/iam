@@ -11,7 +11,7 @@
 // limitations under the License.
 //
 // SPDX-License-Identifier: Apache-2.0
-// Crypto inventory: none (bookkeeping of identifiers only).
+// Crypto inventory: TOK-5 (SHA-256 of a JWT-SVID payload as its replay id).
 //! # Replay check for external assertions (ADR 0026 §1, ADR 0044)
 //!
 //! A JWT from an external IdP can be presented to the token endpoint more
@@ -41,6 +41,9 @@
 //! - Map [`SingleUseError`] to the responses of ADR 0044 §6.
 use std::sync::Arc;
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use sha2::{Digest, Sha256};
+
 use super::verify::{EXTERNAL_MAX_AGE, PROFILE_CLOCK_SKEW};
 use crate::single_use::{
     LocalSingleUseStore, ReplayCache, ReplayLimits, SingleUseError, SingleUseStore, assertion_scope,
@@ -55,6 +58,29 @@ const SKEW_SECS: i64 = PROFILE_CLOCK_SKEW.as_secs() as i64;
 /// `exp - iat` up to 300 seconds, so `exp <= now + skew + 300`
 /// and the entry dies at `exp + skew + 1`.
 pub const ASSERTION_MAX_LIFETIME_SECS: i64 = EXTERNAL_MAX_AGE.as_secs() as i64 + 2 * SKEW_SECS + 1;
+
+/// The `issuer` slot of the replay scope of JWT-SVID assertions. A fixed
+/// string no external `iss` can equal, as it is not a URL.
+pub const JWT_SVID_REPLAY_ISSUER: &str = "spiffe:jwt-svid";
+
+/// Replay id of a SPIRE JWT-SVID, which has no `jti`: the base64url SHA-256 of
+/// the payload segment (the claims exactly as signed), 43 characters.
+///
+/// The payload and not the whole token: an ECDSA signature can be rewritten
+/// (`s` to `n - s`) into another valid signature of the same message without
+/// the key, so an id over the signature would let a captured assertion
+/// through a second time. The payload cannot change without invalidating the
+/// signature.
+///
+/// `None` when `token` does not have three dot-separated segments.
+pub fn jwt_svid_replay_id(token: &str) -> Option<String> {
+    let mut parts = token.split('.');
+    let (_header, payload, signature) = (parts.next()?, parts.next()?, parts.next()?);
+    if payload.is_empty() || signature.is_empty() || parts.next().is_some() {
+        return None;
+    }
+    Some(URL_SAFE_NO_PAD.encode(Sha256::digest(payload.as_bytes())))
+}
 
 /// Bounds of the local store, from `[oauth2]
 /// assertion_replay_cache_max_entries_per_issuer`,
@@ -129,6 +155,34 @@ impl AssertionReplayCache {
             .await
     }
 
+    /// Record a verified SPIRE JWT-SVID client assertion, refusing a replay
+    /// (ADR 0036 §5.1).
+    ///
+    /// SPIRE JWT-SVIDs carry no `jti`, so the replay id is derived from the
+    /// token by [`jwt_svid_replay_id`]. The entry is scoped by the SPIFFE
+    /// `trust_domain` named in `sub`, not by the domain of the token endpoint
+    /// that received it: the audience is the same at every endpoint, so a
+    /// per-endpoint scope would let one captured assertion be used once at
+    /// each of them.
+    ///
+    /// Call it after the signature, audience and lifetime verified **and** the
+    /// SPIFFE ID matched a client, never before (ADR 0044 §5).
+    ///
+    /// # Errors
+    /// [`SingleUseError::EmptyId`] when `token` is not a compact JWT; otherwise
+    /// as [`Self::check_and_insert`].
+    pub async fn check_and_insert_jwt_svid(
+        &self,
+        trust_domain: &str,
+        token: &str,
+        exp: i64,
+        now: i64,
+    ) -> Result<(), SingleUseError> {
+        let id = jwt_svid_replay_id(token).ok_or(SingleUseError::EmptyId)?;
+        self.check_and_insert(trust_domain, JWT_SVID_REPLAY_ISSUER, &id, exp, now)
+            .await
+    }
+
     /// Drop expired entries; meant for a periodic background task.
     ///
     /// # Errors
@@ -161,6 +215,54 @@ mod tests {
 
     fn is_capacity(result: Result<(), SingleUseError>) -> bool {
         matches!(result, Err(SingleUseError::Capacity))
+    }
+
+    #[test]
+    fn test_jwt_svid_replay_id_ignores_the_signature() {
+        let id = jwt_svid_replay_id("h.cGF5bG9hZA.sig1").unwrap();
+        assert_eq!(id.len(), 43);
+        assert!(id.len() <= crate::single_use::MAX_ID_LEN);
+        // Same claims, another signature (ECDSA malleability): same id.
+        assert_eq!(jwt_svid_replay_id("h.cGF5bG9hZA.sig2").unwrap(), id);
+        assert_ne!(jwt_svid_replay_id("h.b3RoZXI.sig1").unwrap(), id);
+        for bad in ["", "a", "a.b", "a..c", "a.b.", "a.b.c.d"] {
+            assert!(jwt_svid_replay_id(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_jwt_svid_is_refused_a_second_time_across_nodes_of_one_trust_domain() {
+        let cache = cache();
+        let exp = NOW + 300;
+        let token = "h.eyJzdWIiOiJ4In0.sig";
+        cache
+            .check_and_insert_jwt_svid("td", token, exp, NOW)
+            .await
+            .unwrap();
+        assert!(is_replayed(
+            cache
+                .check_and_insert_jwt_svid("td", token, exp, NOW + 1)
+                .await
+        ));
+        // A re-signed copy of the same claims is the same assertion.
+        assert!(is_replayed(
+            cache
+                .check_and_insert_jwt_svid("td", "h.eyJzdWIiOiJ4In0.other", exp, NOW + 1)
+                .await
+        ));
+        // Another trust domain is another scope.
+        assert!(
+            cache
+                .check_and_insert_jwt_svid("td2", token, exp, NOW + 1)
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            cache
+                .check_and_insert_jwt_svid("td", "garbage", exp, NOW)
+                .await,
+            Err(SingleUseError::EmptyId)
+        ));
     }
 
     #[tokio::test]
