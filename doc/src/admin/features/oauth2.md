@@ -82,6 +82,10 @@ header instead of a 500.
 | `dpop_nonce_lifetime_seconds`           | 300     | Length of one DPoP nonce slot. A nonce is valid for the rest of its slot and the next one.                                                       |
 | `dpop_replay_cache_max_entries`         | 100000  | Live entries of the DPoP replay cache. When full, new proofs are rejected instead of evicting entries.                                           |
 | `dpop_replay_cache_max_entries_per_key` | 256     | Live replay cache entries one proof key may hold.                                                                                                |
+| `allow_per_node_assertion_replay`       | `false` | Explicitly accept node-local replay protection for external JWT exchange. Entries are lost on restart and not shared across nodes.              |
+| `assertion_replay_cache_max_entries`    | 100000  | Maximum live assertion replay entries across this node.                                                                                          |
+| `assertion_replay_cache_max_entries_per_domain` | 10000 | Maximum live assertion replay entries per domain.                                                                                         |
+| `assertion_replay_cache_max_entries_per_issuer` | 10000 | Maximum live assertion replay entries per issuer within a domain.                                                                        |
 | `allow_host_header_issuer`              | `false` | **Development only.** Lets the issuer and cookie `Secure` flag follow the request `Host`/`X-Forwarded-Proto` headers when `[DEFAULT] public_endpoint` is unset. |
 | `templates_dir`                         | unset   | Directory with operator-supplied page templates (see [Customising the login pages](#customising-the-login-pages)). Read once at startup. |
 | `static_dir`                            | unset   | Directory with operator static assets (stylesheets, logos) served at `/v4/oauth2/static/`.                                                       |
@@ -97,6 +101,28 @@ header instead of a 500.
 | `sso_session_lifetime_minutes`        | 480     | Lifetime of the browser SSO session started by a successful sign-in. Later authorization requests in the same browser skip the login form while it lives. `0` is not allowed. |
 
 Exceeding a rate limit returns `429 Too Many Requests`.
+
+### External JWT exchange replay protection
+
+External JWT exchange supports ephemeral mappings only. A matching local
+identity mapping is rejected before the assertion is consumed or an identity
+is provisioned. Discovery for exchange requires `issuer` and `jwks_uri`, but
+does not require the interactive OIDC authorization and token endpoints.
+Currently, a mapping update can leave the persisted ruleset version unchanged;
+issued tokens report that persisted version rather than the version returned by
+the update. Do not rely on the version claim to detect mapping updates.
+
+External JWT exchange fails closed with `503` unless
+`allow_per_node_assertion_replay = true`. The only currently available store is
+local, even on a Raft deployment: the same assertion can be exchanged once on
+each node and again after a restart. Enable this option only if that risk is
+acceptable; a durable cluster-wide single-use store is not yet implemented.
+These settings are read at startup and require a restart to change.
+
+The local cache never evicts live entries. When full, exchange returns `503`
+with `Retry-After`. A matched assertion is consumed before identity hydration
+and remains consumed if a later step fails. Replay detections emit a signed
+audit event and increment `keystone_single_use_replay_total`.
 
 ## Second factor (TOTP and passkeys)
 
