@@ -69,6 +69,7 @@ openstack-keystone-mapping-driver-raft.workspace = true
 openstack-keystone-oauth2-client-driver-raft.workspace = true
 openstack-keystone-oauth2-key-driver-raft.workspace = true
 openstack-keystone-oauth2-session-driver-raft.workspace = true
+openstack-keystone-single-use-driver-raft.workspace = true
 openstack-keystone-password-hashing.workspace = true
 openstack-keystone-policy-regorus = { workspace = true, optional = true }
 openstack-keystone-policy-store-driver-sql.workspace = true

@@ -39,6 +39,7 @@ pub mod args;
 pub mod audit;
 pub mod background;
 pub mod bootstrap;
+pub mod jwt_svid;
 pub mod listeners;
 pub mod opa;
 pub mod raft;
@@ -163,6 +164,7 @@ pub async fn run() -> Result<(), Report> {
     let startup_timer = Instant::now();
 
     let mut startup = bootstrap::run(cfg_mgr, cfg, startup_timer).await?;
+    jwt_svid::install(&startup.state, &startup.token).await?;
 
     // Phase timings from here on are measured relative to the start of the
     // listen phase (matching the original `main`), not process start.
