@@ -399,6 +399,74 @@ pub struct Oauth2Provider {
     #[serde(default = "default_assertion_replay_cache_max_entries_per_issuer")]
     #[validate(range(min = 1))]
     pub assertion_replay_cache_max_entries_per_issuer: u32,
+
+    /// Fixed, deployment-wide audience every SPIRE JWT-SVID presented as a
+    /// `private_key_jwt` client assertion must contain (ADR 0036 §5.1), for
+    /// example `keystone-oauth2`. It is the same at every domain's token
+    /// endpoint. Unset disables JWT-SVID client authentication: the token
+    /// endpoint then refuses every client assertion.
+    #[serde(default)]
+    pub jwt_svid_audience: Option<String>,
+
+    /// SPIRE trust-domain bundles to verify JWT-SVIDs against, as
+    /// `<trust_domain>=<source>` entries where `<source>` is `file:<path>` or
+    /// an `https://` URL of the bundle endpoint. An assertion whose `sub`
+    /// names another trust domain is refused without any key lookup, and
+    /// Keystone's own domain keys are never used to verify it.
+    #[serde(default)]
+    pub jwt_svid_bundles: Vec<String>,
+
+    /// Optional allowlist of the `iss` claim of JWT-SVIDs. SPIRE sets `iss`
+    /// only when the server has `jwt_issuer` configured, so an assertion
+    /// without `iss` is accepted; one with `iss` must be listed here when this
+    /// list is not empty.
+    #[serde(default)]
+    pub jwt_svid_issuers: Vec<String>,
+
+    /// Signing algorithms accepted for JWT-SVIDs. Empty means `ES256` and
+    /// `RS256`. Only asymmetric algorithms are allowed.
+    #[serde(default)]
+    pub jwt_svid_algorithms: Vec<String>,
+
+    /// Upper bound, in seconds, between two fetches of a trust-domain bundle.
+    /// The `spiffe_refresh_hint` of the bundle shortens it, never lengthens it.
+    #[serde(default = "default_jwt_svid_bundle_refresh_seconds")]
+    #[validate(range(min = 30, max = 86400))]
+    pub jwt_svid_bundle_refresh_seconds: u32,
+
+    /// How long, in seconds, a cached bundle is still used after its last
+    /// successful refresh when the source is unreachable. Past it assertions
+    /// are refused (fail closed).
+    #[serde(default = "default_jwt_svid_bundle_max_staleness_seconds")]
+    #[validate(range(min = 60, max = 604800))]
+    pub jwt_svid_bundle_max_staleness_seconds: u32,
+}
+
+/// Where the JWT-SVID keys of one trust domain come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JwtSvidBundleSource {
+    /// A bundle file kept up to date by the operator (SPIRE agent, a mounted
+    /// ConfigMap).
+    File(PathBuf),
+    /// The `https://` URL of a SPIRE bundle endpoint.
+    Url(String),
+}
+
+/// A parsed `[oauth2] jwt_svid_bundles` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JwtSvidBundle {
+    /// SPIFFE trust domain name, without scheme.
+    pub trust_domain: String,
+    /// Key source.
+    pub source: JwtSvidBundleSource,
+}
+
+fn default_jwt_svid_bundle_refresh_seconds() -> u32 {
+    300
+}
+
+fn default_jwt_svid_bundle_max_staleness_seconds() -> u32 {
+    3600
 }
 
 fn default_assertion_replay_cache_max_entries() -> u32 {
@@ -582,6 +650,12 @@ impl Default for Oauth2Provider {
                 default_assertion_replay_cache_max_entries_per_domain(),
             assertion_replay_cache_max_entries_per_issuer:
                 default_assertion_replay_cache_max_entries_per_issuer(),
+            jwt_svid_audience: None,
+            jwt_svid_bundles: Vec::new(),
+            jwt_svid_issuers: Vec::new(),
+            jwt_svid_algorithms: Vec::new(),
+            jwt_svid_bundle_refresh_seconds: default_jwt_svid_bundle_refresh_seconds(),
+            jwt_svid_bundle_max_staleness_seconds: default_jwt_svid_bundle_max_staleness_seconds(),
         }
     }
 }
@@ -647,6 +721,106 @@ impl Oauth2Provider {
                  exceed assertion_replay_cache_max_entries_per_domain"
                     .to_string(),
             );
+        }
+        Ok(())
+    }
+
+    /// Parse `jwt_svid_bundles`.
+    ///
+    /// # Errors
+    /// An entry that is not `<trust_domain>=file:<path>` or
+    /// `<trust_domain>=https://<url>`, an empty or `/`-containing trust
+    /// domain, or a trust domain listed twice.
+    pub fn jwt_svid_bundle_sources(&self) -> Result<Vec<JwtSvidBundle>, String> {
+        let mut bundles: Vec<JwtSvidBundle> = Vec::new();
+        for entry in &self.jwt_svid_bundles {
+            let bad = |why: &str| format!("[oauth2] jwt_svid_bundles entry `{entry}`: {why}");
+            let (trust_domain, source) = entry
+                .split_once('=')
+                .ok_or_else(|| bad("expected `<trust_domain>=<source>`"))?;
+            let trust_domain = trust_domain.trim();
+            let source = source.trim();
+            if trust_domain.is_empty() || trust_domain.contains(['/', ':', '*']) {
+                return Err(bad("the trust domain must be a bare name"));
+            }
+            let source = if let Some(path) = source.strip_prefix("file:") {
+                if path.is_empty() {
+                    return Err(bad("empty file path"));
+                }
+                JwtSvidBundleSource::File(PathBuf::from(path))
+            } else if source.starts_with("https://") && source.len() > "https://".len() {
+                JwtSvidBundleSource::Url(source.to_string())
+            } else {
+                return Err(bad("the source must be `file:<path>` or an `https://` URL"));
+            };
+            if bundles.iter().any(|b| b.trust_domain == trust_domain) {
+                return Err(bad("the trust domain is listed twice"));
+            }
+            bundles.push(JwtSvidBundle {
+                trust_domain: trust_domain.to_string(),
+                source,
+            });
+        }
+        Ok(bundles)
+    }
+
+    /// Cross-section check of the JWT-SVID client authentication settings
+    /// (ADR 0036 §5.1): `internal_trust_domains` are the trust domains of the
+    /// internal interface, i.e. the deployment's own.
+    ///
+    /// Bundles need an audience, an audience is not empty or a URL (it is a
+    /// fixed name, not a per-endpoint address), every bundle trust domain is
+    /// one of the deployment's, and only asymmetric algorithms are named.
+    pub fn validate_jwt_svid(&self, internal_trust_domains: &[String]) -> Result<(), String> {
+        let bundles = self.jwt_svid_bundle_sources()?;
+        match &self.jwt_svid_audience {
+            Some(aud) if aud.trim().is_empty() || aud.contains("://") => {
+                return Err(
+                    "[oauth2] jwt_svid_audience must be a non-empty name, not a URL: \
+                     it is the same at every domain's token endpoint"
+                        .to_string(),
+                );
+            }
+            None if !bundles.is_empty() => {
+                return Err("[oauth2] jwt_svid_bundles requires jwt_svid_audience".to_string());
+            }
+            _ => {}
+        }
+        if self.jwt_svid_audience.is_some() && bundles.is_empty() {
+            return Err("[oauth2] jwt_svid_audience requires jwt_svid_bundles".to_string());
+        }
+        if !internal_trust_domains.is_empty() {
+            for bundle in &bundles {
+                if !internal_trust_domains.contains(&bundle.trust_domain) {
+                    return Err(format!(
+                        "[oauth2] jwt_svid_bundles trust domain `{}` is not a trust domain of \
+                         the internal interface",
+                        bundle.trust_domain
+                    ));
+                }
+            }
+        }
+        if self.jwt_svid_issuers.iter().any(|i| i.trim().is_empty()) {
+            return Err("[oauth2] jwt_svid_issuers must not contain empty entries".to_string());
+        }
+        for alg in &self.jwt_svid_algorithms {
+            if !matches!(
+                alg.as_str(),
+                "RS256"
+                    | "RS384"
+                    | "RS512"
+                    | "PS256"
+                    | "PS384"
+                    | "PS512"
+                    | "ES256"
+                    | "ES384"
+                    | "EdDSA"
+            ) {
+                return Err(format!(
+                    "[oauth2] jwt_svid_algorithms: `{alg}` is not an accepted asymmetric \
+                     algorithm"
+                ));
+            }
         }
         Ok(())
     }
@@ -784,6 +958,123 @@ mod tests {
             ..Default::default()
         };
         assert!(cfg.validate_dpop(false).is_err());
+    }
+
+    fn svid_cfg(bundles: &[&str], audience: Option<&str>) -> Oauth2Provider {
+        Oauth2Provider {
+            jwt_svid_bundles: bundles.iter().map(|s| (*s).to_string()).collect(),
+            jwt_svid_audience: audience.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_jwt_svid_defaults_disabled() {
+        let cfg = Oauth2Provider::default();
+        assert!(cfg.jwt_svid_audience.is_none());
+        assert!(cfg.jwt_svid_bundle_sources().unwrap().is_empty());
+        assert!(cfg.validate_jwt_svid(&["td".into()]).is_ok());
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn test_jwt_svid_bundle_sources() {
+        let cfg = svid_cfg(
+            &[
+                "td=file:/var/lib/bundle.json",
+                "td2=https://spire.example/bundle",
+            ],
+            Some("keystone-oauth2"),
+        );
+        let parsed = cfg.jwt_svid_bundle_sources().unwrap();
+        assert_eq!(
+            parsed[0].source,
+            JwtSvidBundleSource::File("/var/lib/bundle.json".into())
+        );
+        assert_eq!(
+            parsed[1].source,
+            JwtSvidBundleSource::Url("https://spire.example/bundle".into())
+        );
+        for bad in [
+            "td",
+            "=file:/x",
+            "td=file:",
+            "td=http://spire.example/bundle",
+            "td=/x",
+            "spiffe://td=file:/x",
+            "t/d=file:/x",
+            "*=file:/x",
+            "td=https://",
+        ] {
+            assert!(
+                svid_cfg(&[bad], Some("a"))
+                    .jwt_svid_bundle_sources()
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        assert!(
+            svid_cfg(&["td=file:/a", "td=file:/b"], Some("a"))
+                .jwt_svid_bundle_sources()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn test_validate_jwt_svid() {
+        let td = vec!["td".to_string()];
+        let ok = svid_cfg(&["td=file:/a"], Some("keystone-oauth2"));
+        assert!(ok.validate_jwt_svid(&td).is_ok());
+        // Without an internal interface there is nothing to compare to.
+        assert!(ok.validate_jwt_svid(&[]).is_ok());
+        assert!(
+            svid_cfg(&["td=file:/a"], None)
+                .validate_jwt_svid(&td)
+                .is_err()
+        );
+        assert!(svid_cfg(&[], Some("a")).validate_jwt_svid(&td).is_err());
+        for aud in ["", "  ", "https://ks.example/v4/oauth2/d/token"] {
+            assert!(
+                svid_cfg(&["td=file:/a"], Some(aud))
+                    .validate_jwt_svid(&td)
+                    .is_err(),
+                "{aud:?}"
+            );
+        }
+        // A trust domain that is not the deployment's.
+        assert!(
+            svid_cfg(&["other=file:/a"], Some("a"))
+                .validate_jwt_svid(&td)
+                .is_err()
+        );
+        for alg in ["HS256", "none", "es256"] {
+            let cfg = Oauth2Provider {
+                jwt_svid_algorithms: vec![alg.into()],
+                ..ok.clone()
+            };
+            assert!(cfg.validate_jwt_svid(&td).is_err(), "{alg}");
+        }
+        let bad_issuer = Oauth2Provider {
+            jwt_svid_issuers: vec![" ".into()],
+            ..ok.clone()
+        };
+        assert!(bad_issuer.validate_jwt_svid(&td).is_err());
+    }
+
+    #[test]
+    fn test_jwt_svid_bundle_timing_ranges() {
+        for cfg in [
+            Oauth2Provider {
+                jwt_svid_bundle_refresh_seconds: 29,
+                ..Default::default()
+            },
+            Oauth2Provider {
+                jwt_svid_bundle_max_staleness_seconds: 59,
+                ..Default::default()
+            },
+        ] {
+            assert!(cfg.validate().is_err());
+        }
     }
 
     #[test]

@@ -396,6 +396,15 @@ impl Config {
             .validate_assertion_replay()
             .map_err(Report::msg)
             .wrap_err("validating [oauth2] assertion replay configuration")?;
+        let internal_trust_domains = match cfg.interface_internal.as_ref().map(|i| &i.listener) {
+            Some(ListenerConfig::Spiffe(l)) => l.trust_domains.clone(),
+            Some(ListenerConfig::UnixSocket(l)) => l.trust_domains.clone(),
+            _ => Vec::new(),
+        };
+        cfg.oauth2
+            .validate_jwt_svid(&internal_trust_domains)
+            .map_err(Report::msg)
+            .wrap_err("validating [oauth2] JWT-SVID configuration")?;
         cfg.token
             .validate_federation_groups()
             .map_err(Report::msg)

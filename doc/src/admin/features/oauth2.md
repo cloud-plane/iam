@@ -82,6 +82,12 @@ header instead of a 500.
 | `dpop_nonce_lifetime_seconds`           | 300     | Length of one DPoP nonce slot. A nonce is valid for the rest of its slot and the next one.                                                       |
 | `dpop_replay_cache_max_entries`         | 100000  | Live entries of the DPoP replay cache. When full, new proofs are rejected instead of evicting entries.                                           |
 | `dpop_replay_cache_max_entries_per_key` | 256     | Live replay cache entries one proof key may hold.                                                                                                |
+| `jwt_svid_audience`                     | unset   | Fixed audience a SPIRE JWT-SVID client assertion must contain (ADR 0036 §5.1), for example `keystone-oauth2`; the same at every domain's token endpoint. Unset disables JWT-SVID client authentication. Needs `jwt_svid_bundles`. |
+| `jwt_svid_bundles`                      | empty   | Trust-domain bundles to verify JWT-SVIDs against, as `<trust_domain>=file:<path>` or `<trust_domain>=https://<url>` entries. Each trust domain must be one of the internal interface's. Keystone's own domain keys are never used. |
+| `jwt_svid_issuers`                      | empty   | Optional allowlist for the `iss` claim. SPIRE sets `iss` only with `jwt_issuer`; a token without `iss` is accepted, one with `iss` must be listed when this is not empty. |
+| `jwt_svid_algorithms`                   | `ES256`, `RS256` | Accepted JWT-SVID signing algorithms (asymmetric only). |
+| `jwt_svid_bundle_refresh_seconds`       | 300     | Longest time between bundle fetches (30 to 86400). A shorter `spiffe_refresh_hint` of the bundle wins. |
+| `jwt_svid_bundle_max_staleness_seconds` | 3600    | How long a cached bundle is served while its source is unreachable (60 to 604800). After that assertions are refused. |
 | `allow_host_header_issuer`              | `false` | **Development only.** Lets the issuer and cookie `Secure` flag follow the request `Host`/`X-Forwarded-Proto` headers when `[DEFAULT] public_endpoint` is unset. |
 | `templates_dir`                         | unset   | Directory with operator-supplied page templates (see [Customising the login pages](#customising-the-login-pages)). Read once at startup. |
 | `static_dir`                            | unset   | Directory with operator static assets (stylesheets, logos) served at `/v4/oauth2/static/`.                                                       |
