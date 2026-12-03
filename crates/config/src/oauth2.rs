@@ -428,6 +428,20 @@ pub struct Oauth2Provider {
     #[serde(default)]
     pub jwt_svid_algorithms: Vec<String>,
 
+    /// Store of the assertion replay check (ADR 0044 §4): `raft` or `local`.
+    /// Unset means `raft` when `[distributed_storage]` is configured and
+    /// `local` otherwise. An explicit `raft` without Raft storage is a
+    /// start-up error, and so is `local` for JWT-SVID assertions unless
+    /// `allow_per_node_assertion_replay` is set.
+    #[serde(default)]
+    pub assertion_replay_store: Option<AssertionReplayStore>,
+
+    /// Accept that an assertion can be replayed once on every node when the
+    /// replay store is `local`. A JWT-SVID is a bare bearer credential for up
+    /// to five minutes, so the operator must state this explicitly.
+    #[serde(default)]
+    pub allow_per_node_assertion_replay: bool,
+
     /// Upper bound, in seconds, between two fetches of a trust-domain bundle.
     /// The `spiffe_refresh_hint` of the bundle shortens it, never lengthens it.
     #[serde(default = "default_jwt_svid_bundle_refresh_seconds")]
@@ -440,6 +454,19 @@ pub struct Oauth2Provider {
     #[serde(default = "default_jwt_svid_bundle_max_staleness_seconds")]
     #[validate(range(min = 60, max = 604800))]
     pub jwt_svid_bundle_max_staleness_seconds: u32,
+}
+
+/// Store of the assertion replay check (ADR 0044 §4).
+#[derive(Debug, Default, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AssertionReplayStore {
+    /// One entry set per Keystone process: an assertion can be used once on
+    /// each node.
+    #[default]
+    Local,
+    /// Replicated through Raft storage: an assertion is used once per
+    /// cluster while its entry is retained.
+    Raft,
 }
 
 /// Where the JWT-SVID keys of one trust domain come from.
@@ -654,6 +681,8 @@ impl Default for Oauth2Provider {
             jwt_svid_bundles: Vec::new(),
             jwt_svid_issuers: Vec::new(),
             jwt_svid_algorithms: Vec::new(),
+            assertion_replay_store: None,
+            allow_per_node_assertion_replay: false,
             jwt_svid_bundle_refresh_seconds: default_jwt_svid_bundle_refresh_seconds(),
             jwt_svid_bundle_max_staleness_seconds: default_jwt_svid_bundle_max_staleness_seconds(),
         }
@@ -866,6 +895,41 @@ impl Oauth2Provider {
             }
         }
         Ok(())
+    }
+
+    /// Resolve the assertion replay store against the deployment
+    /// (ADR 0044 §4): `raft_configured` states whether `[distributed_storage]`
+    /// is configured.
+    ///
+    /// # Errors
+    /// An explicit `raft` without Raft storage, or `local` with JWT-SVID
+    /// assertions enabled and `allow_per_node_assertion_replay` unset.
+    pub fn resolve_assertion_replay_store(
+        &self,
+        raft_configured: bool,
+    ) -> Result<AssertionReplayStore, String> {
+        let store = match self.assertion_replay_store {
+            Some(AssertionReplayStore::Raft) if !raft_configured => {
+                return Err("[oauth2] assertion_replay_store = raft requires \
+                     [distributed_storage]"
+                    .to_string());
+            }
+            Some(store) => store,
+            None if raft_configured => AssertionReplayStore::Raft,
+            None => AssertionReplayStore::Local,
+        };
+        if store == AssertionReplayStore::Local
+            && self.jwt_svid_audience.is_some()
+            && !self.allow_per_node_assertion_replay
+        {
+            return Err(
+                "[oauth2] JWT-SVID client assertions with a local replay store \
+                 can be replayed once on every node: use assertion_replay_store = raft \
+                 or set allow_per_node_assertion_replay = true"
+                    .to_string(),
+            );
+        }
+        Ok(store)
     }
 
     /// Whether requests for `domain_id` may be served, per `enabled_domains`.
@@ -1143,6 +1207,41 @@ mod tests {
             !cfg.jwt_svid_bundle_sources()
                 .unwrap_err()
                 .contains("s3cret")
+        );
+    }
+
+    #[test]
+    fn test_resolve_assertion_replay_store() {
+        use AssertionReplayStore::{Local, Raft};
+        let off = Oauth2Provider::default();
+        // JWT-SVID off: the choice is free, the default follows Raft.
+        assert_eq!(off.resolve_assertion_replay_store(true).unwrap(), Raft);
+        assert_eq!(off.resolve_assertion_replay_store(false).unwrap(), Local);
+        let on = svid_cfg(&["td=file:/a"], Some("keystone-oauth2"));
+        assert_eq!(on.resolve_assertion_replay_store(true).unwrap(), Raft);
+        // Local without Raft needs the explicit per-node acknowledgement.
+        assert!(on.resolve_assertion_replay_store(false).is_err());
+        let ack = Oauth2Provider {
+            allow_per_node_assertion_replay: true,
+            ..on.clone()
+        };
+        assert_eq!(ack.resolve_assertion_replay_store(false).unwrap(), Local);
+        // An explicit local store, with Raft available, also needs it.
+        let explicit_local = Oauth2Provider {
+            assertion_replay_store: Some(Local),
+            ..on.clone()
+        };
+        assert!(explicit_local.resolve_assertion_replay_store(true).is_err());
+        // An explicit raft without Raft storage never falls back.
+        let explicit_raft = Oauth2Provider {
+            assertion_replay_store: Some(Raft),
+            allow_per_node_assertion_replay: true,
+            ..on
+        };
+        assert!(explicit_raft.resolve_assertion_replay_store(false).is_err());
+        assert_eq!(
+            explicit_raft.resolve_assertion_replay_store(true).unwrap(),
+            Raft
         );
     }
 
