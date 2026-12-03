@@ -131,6 +131,7 @@ pub mod scim_realm;
 pub mod scim_resource;
 pub mod service_grant;
 pub mod single_use;
+pub mod spiffe_bundle;
 pub mod spiffe_key;
 pub mod table_watermark;
 pub(crate) mod table_watermark_metrics;
