@@ -77,6 +77,12 @@ pub async fn start_axum_app(
                                 id
                             });
 
+                            info!(
+                                "SPIFFE mTLS handshake accepted from {} peer_spiffe_id={}",
+                                peer_addr,
+                                spiffe_id.as_ref().map_or_else(|| "<none>".to_string(), |id| id.to_string()),
+                            );
+
                             let hyper_service = hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
                                 let mut app = app.clone();
                                 let spiffe_id = spiffe_id.clone();

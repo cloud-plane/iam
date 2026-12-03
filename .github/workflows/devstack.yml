@@ -414,7 +414,7 @@ jobs:
           KEYSTONE_RS_SPIFFE_INTERNAL=True
           LIBS_FROM_GIT+=keystonemiddleware
           KEYSTONEMIDDLEWARE_REPO=https://opendev.org/openstack/keystonemiddleware
-          KEYSTONEMIDDLEWARE_BRANCH=refs/changes/01/1005601/3
+          KEYSTONEMIDDLEWARE_BRANCH=refs/changes/01/1005601/8
           # The WIP patch's `spiffe` extra isn't selected by LIBS_FROM_GIT's
           # editable install, and current devstack master no longer honors
           # PYTHON_PACKAGES, so the `spiffe` package the patch imports
@@ -442,6 +442,9 @@ jobs:
           # lib/spire's/lib/keystone-rs's actual defaults (also hardcoded
           # elsewhere in this job, e.g. the SPIRE healthcheck steps below).
           spiffe_agent_socket = unix:///opt/stack/data/spire/agent.sock
+          # All SPIRE entries share unix:uid:1001 (one devstack user), so
+          # the agent returns every service SVID; pin nova-api's.
+          spiffe_svid_id = spiffe://cloud.trust.domain/service/nova-api
           auth_url = https://127.0.0.1:8081
 
           LOGFILE=$HOME/devstack.log
@@ -548,6 +551,46 @@ jobs:
             echo "internal SPIFFE listener accepted a connection with no client cert" >&2
             exit 1
           fi
+
+      - name: Verify nova.conf points auth_token at the SPIFFE listener
+        # The stack.sh trace shows [keystone_authtoken] auth_url first set
+        # to the plain-HTTP /identity proxy; the [[post-config]] override
+        # must have won. Assert the final on-disk value.
+        run: |
+          conf=$(sudo sed -n '/^\[keystone_authtoken\]/,/^\[/p' /etc/nova/nova.conf)
+          echo "$conf" | grep -v -iE 'password|secret'
+          echo "$conf" | grep -qE '^auth_url *= *https://127\.0\.0\.1:8081/?$'
+          echo "$conf" | grep -qE '^spiffe_agent_socket *= *unix:///opt/stack/data/spire/agent\.sock$'
+          echo "$conf" | grep -qE '^spiffe_svid_id *= *spiffe://cloud\.trust\.domain/service/nova-api$'
+
+      - name: Verify nova-api itself connects to keystone-rs with its own SVID
+        # Server-side proof, independent of the hand-made positive control in
+        # the next step: nova-api's keystonemiddleware must have completed an
+        # mTLS handshake on :8081 presenting the nova-api SVID. The listener
+        # logs "SPIFFE mTLS handshake accepted from <addr> peer_spiffe_id=<id>"
+        # once per TCP connection (crates/keystone/src/server/listener/
+        # spiffe_tls.rs), and keystonemiddleware keeps its connection alive,
+        # so the line appears when the connection is first opened (during
+        # stack.sh / the earlier smoke tests), not on every request. Hence
+        # no `--since` filter: the whole journal is searched. This step runs
+        # BEFORE any hand-made SVID call, so a matching line can only come
+        # from nova-api itself.
+        run: |
+          # Exercise nova-api -> keystone-rs with a fresh token so the
+          # auth_token cache cannot satisfy the request on its own.
+          source /opt/stack/devstack/openrc admin admin
+          openstack token issue -f value -c id >/dev/null
+          openstack compute service list >/dev/null
+          want="peer_spiffe_id=spiffe://cloud.trust.domain/service/nova-api"
+          sudo journalctl -u devstack@key-rs --no-pager > /tmp/key-rs.log
+          grep "SPIFFE mTLS handshake accepted" /tmp/key-rs.log | tee /tmp/handshakes.log || true
+          grep -q "$want" /tmp/handshakes.log || {
+            echo "no mTLS handshake from nova-api SVID seen by keystone-rs" >&2
+            exit 1
+          }
+          # And over the wire: nova-api holds a connection to :8081.
+          sudo ss -tnp state established '( dport = :8081 )' | grep -E 'python|uwsgi|nova' || \
+            echo "note: no live nova connection at this instant"
 
       - name: Verify Nova's auth_token back-channel authenticates over SPIFFE mTLS
         # Phase 1.6 POC: nova.conf's [keystone_authtoken] points auth_url at
