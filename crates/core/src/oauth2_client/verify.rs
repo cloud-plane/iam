@@ -267,6 +267,9 @@ pub fn enforce_token_binding(
 enum AudienceConstraint {
     AnyOf(Vec<String>),
     Exact(String),
+    /// `aud` may name several parties (SPIRE mints JWT-SVIDs with an
+    /// audience list), but must contain this one.
+    Contains(String),
     AnyOpenStack,
 }
 
@@ -285,6 +288,10 @@ pub struct SubjectTokenValidationProfile {
     max_token_lifetime: Option<Duration>,
     clock_skew: Duration,
     allowed_algorithms: Vec<Algorithm>,
+    /// `iss` may be absent (SPIRE sets it only when the server has
+    /// `jwt_issuer`). When present it must be in `expected_issuers` if that
+    /// list is not empty.
+    issuer_optional: bool,
 }
 
 /// `aud` of the OAuth2 format of Keystone's own v3 tokens (ADR 0049).
@@ -295,7 +302,10 @@ const NATIVE_REQUIRED_CLAIMS: &[&str] = &["exp", "iat", "nbf", "iss", "aud", "su
 /// which would equal `iat`.
 const KEYSTONE_TOKEN_REQUIRED_CLAIMS: &[&str] = &["exp", "iat", "iss", "aud", "sub", "jti"];
 const EXTERNAL_REQUIRED_CLAIMS: &[&str] = &["exp", "iss", "aud", "sub"];
-const ASSERTION_REQUIRED_CLAIMS: &[&str] = &["exp", "iat", "iss", "aud", "sub", "jti"];
+/// A SPIRE JWT-SVID always has `sub`, `aud`, `exp` and `iat`. `iss` is set
+/// only when the SPIRE server has `jwt_issuer` configured, and SPIRE issues
+/// no `jti` or `nbf`.
+const JWT_SVID_REQUIRED_CLAIMS: &[&str] = &["exp", "iat", "aud", "sub"];
 const PROFILE_STRING_CLAIMS: &[&str] = &["iss", "sub", "jti"];
 pub(crate) const PROFILE_CLOCK_SKEW: Duration = Duration::from_secs(60);
 pub(crate) const EXTERNAL_MAX_AGE: Duration = Duration::from_secs(300);
@@ -345,6 +355,7 @@ impl SubjectTokenValidationProfile {
             max_token_lifetime: limits,
             clock_skew: PROFILE_CLOCK_SKEW,
             allowed_algorithms: allowed_algorithms.to_vec(),
+            issuer_optional: false,
         }
     }
 
@@ -439,20 +450,32 @@ impl SubjectTokenValidationProfile {
         )
     }
 
-    /// A JWT-SVID client-assertion profile. Unlike external subject tokens,
-    /// client assertions require an issuance time and a replay identifier.
-    /// Callers must still record `jti` in a replay cache.
+    /// A SPIRE JWT-SVID client-assertion profile (ADR 0036 §5.1).
+    ///
+    /// Fits what SPIRE issues: `exp`, `iat`, `sub` and `aud` are required;
+    /// `iss` is optional and, when present, must be in `expected_issuers`
+    /// (an empty list accepts any `iss`, since the signature is already bound
+    /// to the trust domain's bundle); `jti` and `nbf` are not required (`nbf`
+    /// is still checked when present); `aud` may name several parties but
+    /// must contain `token_endpoint_audience`. The age and lifetime limits
+    /// are 300 seconds (SPIRE `jwt_ttl` must not exceed it).
+    ///
+    /// SPIRE JWT-SVIDs have no `jti`, so the caller derives the replay
+    /// identifier from the token itself and must record it (see
+    /// `assertion_replay`).
     pub fn jwt_svid_client_assertion(
         expected_issuers: &[String],
         token_endpoint_audience: &str,
     ) -> Self {
-        Self::new(
+        let mut profile = Self::new(
             expected_issuers,
-            AudienceConstraint::Exact(token_endpoint_audience.to_string()),
-            ASSERTION_REQUIRED_CLAIMS,
+            AudienceConstraint::Contains(token_endpoint_audience.to_string()),
+            JWT_SVID_REQUIRED_CLAIMS,
             Some(EXTERNAL_MAX_AGE),
             &DEFAULT_EXTERNAL_ALGORITHMS,
-        )
+        );
+        profile.issuer_optional = true;
+        profile
     }
 }
 
@@ -618,21 +641,27 @@ pub fn verify_subject_token_jwt<T>(
 where
     T: DeserializeOwned,
 {
-    const MANDATORY_CLAIMS: [&str; 3] = ["exp", "iss", "aud"];
-    let missing_mandatory_claim = MANDATORY_CLAIMS.iter().any(|claim| {
+    let mandatory_claims: &[&str] = if profile.issuer_optional {
+        &["exp", "aud"]
+    } else {
+        &["exp", "iss", "aud"]
+    };
+    let missing_mandatory_claim = mandatory_claims.iter().any(|claim| {
         !profile
             .required_claims
             .iter()
             .any(|required| required == claim)
     });
-    if profile.expected_issuers.is_empty()
+    if (profile.expected_issuers.is_empty() && !profile.issuer_optional)
         || profile.expected_issuers.iter().any(String::is_empty)
         || missing_mandatory_claim
         || match &profile.audience_constraint {
             AudienceConstraint::AnyOf(audiences) => {
                 audiences.is_empty() || audiences.iter().any(String::is_empty)
             }
-            AudienceConstraint::Exact(audience) => audience.is_empty(),
+            AudienceConstraint::Exact(audience) | AudienceConstraint::Contains(audience) => {
+                audience.is_empty()
+            }
             AudienceConstraint::AnyOpenStack => false,
         }
     {
@@ -656,7 +685,7 @@ where
     validation.set_required_spec_claims(&profile.required_claims);
     match &profile.audience_constraint {
         AudienceConstraint::AnyOf(audiences) => validation.set_audience(audiences),
-        AudienceConstraint::Exact(audience) => {
+        AudienceConstraint::Exact(audience) | AudienceConstraint::Contains(audience) => {
             validation.set_audience(std::slice::from_ref(audience))
         }
         AudienceConstraint::AnyOpenStack => validation.validate_aud = false,
@@ -688,11 +717,19 @@ where
             )));
         }
     }
-    let issuer = claims
-        .get("iss")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| TokenVerificationError::MalformedClaims("missing string `iss`".into()))?;
-    ensure_trusted_issuer(issuer, &profile.expected_issuers)?;
+    match claims.get("iss") {
+        // Optional and absent: the signature check against the trust
+        // domain's bundle is what binds the token to its issuer.
+        None | Some(serde_json::Value::Null) if profile.issuer_optional => {}
+        value => {
+            let issuer = value.and_then(serde_json::Value::as_str).ok_or_else(|| {
+                TokenVerificationError::MalformedClaims("missing string `iss`".into())
+            })?;
+            if !(profile.issuer_optional && profile.expected_issuers.is_empty()) {
+                ensure_trusted_issuer(issuer, &profile.expected_issuers)?;
+            }
+        }
+    }
     match &profile.audience_constraint {
         AudienceConstraint::AnyOf(_) => {}
         AudienceConstraint::Exact(expected) => {
@@ -704,6 +741,18 @@ where
                 _ => false,
             };
             if !exact_audience {
+                return Err(TokenVerificationError::InvalidAudience);
+            }
+        }
+        AudienceConstraint::Contains(expected) => {
+            let contains = match claims.get("aud") {
+                Some(serde_json::Value::String(audience)) => audience == expected,
+                Some(serde_json::Value::Array(audiences)) => {
+                    audiences.iter().any(|a| a.as_str() == Some(expected))
+                }
+                _ => false,
+            };
+            if !contains {
                 return Err(TokenVerificationError::InvalidAudience);
             }
         }
@@ -730,6 +779,38 @@ where
         .map_err(|e| TokenVerificationError::MalformedClaims(e.to_string()))?;
     serde_json::from_slice(&payload)
         .map_err(|e| TokenVerificationError::MalformedClaims(e.to_string()))
+}
+
+/// The claims of a verified SPIRE JWT-SVID used as a client assertion.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct JwtSvidClaims {
+    /// The workload's SPIFFE ID. Not parsed here: the caller parses it as a
+    /// SPIFFE ID exactly like an X.509-SVID.
+    pub sub: String,
+    /// Expiry, unix seconds.
+    pub exp: i64,
+    /// Issuance time, unix seconds.
+    pub iat: i64,
+    /// The `iss` claim, when SPIRE set one.
+    #[serde(default)]
+    pub iss: Option<String>,
+}
+
+/// Verify a SPIRE JWT-SVID presented as a client assertion against the JWKS
+/// of the trust domain it names, with a profile from
+/// [`SubjectTokenValidationProfile::jwt_svid_client_assertion`].
+///
+/// `jwks` must be the JWT-SVID keys of that trust domain's bundle, never a key
+/// set of Keystone's own domains. Replay detection is the caller's job.
+///
+/// # Errors
+/// See [`TokenVerificationError`].
+pub fn verify_jwt_svid_assertion(
+    token: &str,
+    jwks: &JwkSet,
+    profile: &SubjectTokenValidationProfile,
+) -> Result<JwtSvidClaims, TokenVerificationError> {
+    verify_subject_token_jwt(token, jwks, profile)
 }
 
 fn validate_profile_time_claims(
@@ -1745,43 +1826,183 @@ mod tests {
         ));
     }
 
+    const SVID_AUD: &str = "keystone-oauth2";
+
+    fn svid_profile() -> SubjectTokenValidationProfile {
+        SubjectTokenValidationProfile::jwt_svid_client_assertion(&[], SVID_AUD)
+    }
+
+    /// Claims as SPIRE mints them: no `iss`, `jti` or `nbf`, `aud` a list.
+    fn svid_claims(now: i64) -> serde_json::Value {
+        serde_json::json!({
+            "sub": "spiffe://td.example/project/p1/instance/i1",
+            "aud": [SVID_AUD],
+            "exp": now + 300,
+            "iat": now
+        })
+    }
+
     #[test]
-    fn jwt_svid_client_assertion_profile_requires_jti_and_iat() {
-        let profile = SubjectTokenValidationProfile::jwt_svid_client_assertion(
-            &["https://issuer.example".to_string()],
-            "https://keystone.example/v4/oauth2/token",
-        );
-        let mut claims = assertion_claims(chrono::Utc::now().timestamp());
-        assert!(verify_assertion(&claims, &profile).is_ok());
+    fn jwt_svid_profile_accepts_spire_shaped_claims() {
+        let now = chrono::Utc::now().timestamp();
+        let claims = svid_claims(now);
+        let (token, jwks, _) = sign(&claims);
+        let verified = verify_jwt_svid_assertion(&token, &jwks, &svid_profile()).unwrap();
+        assert_eq!(verified.sub, "spiffe://td.example/project/p1/instance/i1");
+        assert_eq!(verified.iss, None);
+        assert_eq!(verified.iat, now);
 
-        assert!(
-            claims
-                .as_object_mut()
-                .is_some_and(|object| object.remove("jti").is_some())
+        // A string `aud`, several audiences, and an `nbf` all pass.
+        let mut variants = [claims.clone(), claims.clone(), claims];
+        variants[0]["aud"] = SVID_AUD.into();
+        variants[1]["aud"] = serde_json::json!(["other", SVID_AUD]);
+        variants[2]["nbf"] = now.into();
+        for claims in &variants {
+            assert!(
+                verify_assertion(claims, &svid_profile()).is_ok(),
+                "{claims}"
+            );
+        }
+    }
+
+    #[test]
+    fn jwt_svid_profile_issuer_is_optional_but_checked_when_listed() {
+        let now = chrono::Utc::now().timestamp();
+        let mut claims = svid_claims(now);
+        claims["iss"] = "https://spire.example".into();
+
+        // No allow-list: any `iss` is fine, the bundle binds the signer.
+        assert!(verify_assertion(&claims, &svid_profile()).is_ok());
+
+        let listed = SubjectTokenValidationProfile::jwt_svid_client_assertion(
+            &["https://spire.example".to_string()],
+            SVID_AUD,
         );
+        assert!(verify_assertion(&claims, &listed).is_ok());
+        // Absent `iss` still passes with an allow-list (SPIRE default).
+        assert!(verify_assertion(&svid_claims(now), &listed).is_ok());
+        claims["iss"] = "https://untrusted.example".into();
         assert!(matches!(
-            verify_assertion(&claims, &profile),
+            verify_assertion(&claims, &listed),
+            Err(TokenVerificationError::UntrustedIssuer(_))
+        ));
+        // A present `iss` must be a string.
+        claims["iss"] = serde_json::json!(7);
+        assert!(matches!(
+            verify_assertion(&claims, &svid_profile()),
             Err(TokenVerificationError::MalformedClaims(_))
         ));
+    }
 
-        assert!(claims.as_object_mut().is_some_and(|object| {
-            object
-                .insert("jti".to_string(), serde_json::json!([]))
-                .is_none()
-        }));
+    #[test]
+    fn jwt_svid_profile_requires_sub_exp_iat_and_aud() {
+        let now = chrono::Utc::now().timestamp();
+        for claim in ["sub", "exp", "iat", "aud"] {
+            let mut claims = svid_claims(now);
+            assert!(
+                claims
+                    .as_object_mut()
+                    .is_some_and(|o| o.remove(claim).is_some())
+            );
+            assert!(
+                verify_assertion(&claims, &svid_profile()).is_err(),
+                "{claim} must be required"
+            );
+        }
+    }
+
+    #[test]
+    fn jwt_svid_profile_audience_must_contain_the_configured_one() {
+        let now = chrono::Utc::now().timestamp();
+        for aud in [
+            serde_json::json!("other"),
+            serde_json::json!(["other", "keystone-oauth2-x"]),
+            serde_json::json!([]),
+            serde_json::json!(7),
+            serde_json::json!([7]),
+        ] {
+            let mut claims = svid_claims(now);
+            claims["aud"] = aud.clone();
+            assert!(
+                matches!(
+                    verify_assertion(&claims, &svid_profile()),
+                    Err(TokenVerificationError::InvalidAudience)
+                        | Err(TokenVerificationError::MalformedClaims(_))
+                        | Err(TokenVerificationError::Malformed(_))
+                ),
+                "{aud}"
+            );
+        }
+    }
+
+    #[test]
+    fn jwt_svid_profile_enforces_300_second_ttl_and_age() {
+        let now = chrono::Utc::now().timestamp();
+        // SPIRE's stock `jwt_ttl` of one hour must be refused.
+        let mut stock = svid_claims(now);
+        stock["exp"] = (now + 3600).into();
         assert!(matches!(
-            verify_assertion(&claims, &profile),
-            Err(TokenVerificationError::MalformedClaims(_))
+            verify_assertion(&stock, &svid_profile()),
+            Err(TokenVerificationError::TokenLifetimeTooLong { .. })
         ));
+        // Issued more than 300 seconds ago, though not yet expired.
+        let mut old = svid_claims(now);
+        old["iat"] = (now - 301).into();
+        old["exp"] = (now + 10).into();
+        assert!(matches!(
+            verify_assertion(&old, &svid_profile()),
+            Err(TokenVerificationError::TokenTooOld { .. })
+        ));
+        // `iat` in the future beyond the skew, and within it.
+        let mut future = svid_claims(now);
+        future["iat"] = (now + 120).into();
+        future["exp"] = (now + 420).into();
+        assert!(matches!(
+            verify_assertion(&future, &svid_profile()),
+            Err(TokenVerificationError::IssuedInFuture)
+        ));
+        let mut skewed = svid_claims(now);
+        skewed["iat"] = (now + 30).into();
+        skewed["exp"] = (now + 330).into();
+        assert!(verify_assertion(&skewed, &svid_profile()).is_ok());
+        // Expired.
+        let mut expired = svid_claims(now);
+        expired["iat"] = (now - 400).into();
+        expired["exp"] = (now - 100).into();
+        assert!(verify_assertion(&expired, &svid_profile()).is_err());
+    }
 
-        assert!(claims.as_object_mut().is_some_and(|object| {
-            object.insert("jti".to_string(), "assertion-1".into());
-            object.remove("iat").is_some()
-        }));
+    #[test]
+    fn jwt_svid_profile_rejects_foreign_signer_and_unlisted_algorithms() {
+        let claims = svid_claims(chrono::Utc::now().timestamp());
+        // Signed by key A, verified against the key set of B: the shape of a
+        // token signed by a Keystone domain key checked against a bundle.
+        let (token, _, _) = sign(&claims);
+        let (_, other_jwks, _) = sign(&claims);
+        assert!(verify_jwt_svid_assertion(&token, &other_jwks, &svid_profile()).is_err());
+
+        // `none` and HMAC are not accepted, and an unlisted algorithm is
+        // refused before key lookup.
+        let (token, jwks, _) = sign(&claims);
+        let profile = svid_profile().with_allowed_algorithms(&[Algorithm::RS256]);
+        assert!(matches!(
+            verify_jwt_svid_assertion(&token, &jwks, &profile),
+            Err(TokenVerificationError::AlgorithmMismatch { .. })
+        ));
+        let hmac = svid_profile().with_allowed_algorithms(&[Algorithm::HS256]);
+        assert!(matches!(
+            verify_jwt_svid_assertion(&token, &jwks, &hmac),
+            Err(TokenVerificationError::InvalidAlgorithmList { .. })
+        ));
+    }
+
+    #[test]
+    fn jwt_svid_profile_rejects_an_empty_audience_configuration() {
+        let profile = SubjectTokenValidationProfile::jwt_svid_client_assertion(&[], "");
+        let claims = svid_claims(chrono::Utc::now().timestamp());
         assert!(matches!(
             verify_assertion(&claims, &profile),
-            Err(TokenVerificationError::Malformed(_))
-                | Err(TokenVerificationError::MalformedClaims(_))
+            Err(TokenVerificationError::InvalidProfile)
         ));
     }
 
