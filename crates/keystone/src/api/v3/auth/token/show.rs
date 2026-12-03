@@ -122,7 +122,12 @@ pub(super) async fn show(
 
     let mut response_token = TokenResponse { token };
 
-    if !query.nocatalog.is_some_and(|x| x) {
+    // An unscoped token carries no catalog (parity with python keystone and
+    // with the token issuance response).
+    let is_scoped = response_token.token.project.is_some()
+        || response_token.token.domain.is_some()
+        || response_token.token.system.is_some();
+    if is_scoped && !query.nocatalog.is_some_and(|x| x) {
         response_token.token.catalog = Some(
             crate::catalog::response_catalog(
                 &state,
@@ -150,6 +155,7 @@ mod tests {
     };
     use openstack_keystone_core_types::auth::{AuthzInfoBuilder, *};
     use openstack_keystone_core_types::resource::Domain as CoreDomain;
+    use openstack_keystone_core_types::role::RoleRef;
     use openstack_keystone_core_types::token::{FernetToken, UnscopedPayload};
 
     use super::super::openapi_router;
@@ -357,6 +363,84 @@ mod tests {
         let res: TokenResponse = serde_json::from_slice(&body).unwrap();
         assert_eq!(res.token.methods, vec!["password".to_string()]);
         assert_eq!(res.token.audit_ids, vec!["stored_audit_id".to_string()]);
+    }
+
+    /// An unscoped token carries neither roles nor a catalog (tempest
+    /// `test_validate_token` / `test_rescope_token`): the validation response
+    /// must match what issuance returned. The catalog mock has no
+    /// expectation, so fetching the catalog would panic.
+    #[tokio::test]
+    async fn test_get_unscoped_has_no_catalog_or_roles() {
+        let user_domain = CoreDomain {
+            id: "user_domain_id".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        // An empty resolved role list must not surface as `"roles": []`.
+        let authz = AuthzInfoBuilder::default()
+            .scope(ScopeInfo::Unscoped)
+            .roles(Vec::<RoleRef>::new())
+            .build()
+            .unwrap();
+        let vsc_for_mock = ValidatedSecurityContext::test_new(
+            SecurityContext::test_build()
+                .authentication_context(AuthenticationContext::Password)
+                .principal(PrincipalInfo {
+                    identity: IdentityInfo::User(
+                        UserIdentityInfoBuilder::default()
+                            .user_id("bar")
+                            .user_domain(user_domain)
+                            .build()
+                            .unwrap(),
+                    ),
+                })
+                .token(FernetToken::Unscoped(UnscopedPayload {
+                    user_id: "bar".into(),
+                    ..Default::default()
+                }))
+                .authorization(authz)
+                .build(),
+        );
+
+        let mut token_mock = MockTokenProvider::default();
+        token_mock
+            .expect_validate_to_context()
+            .returning(move |_exec, _, _, _| Ok(vsc_for_mock.clone()));
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_exec, _| {
+            Ok(Some(CoreDomain {
+                id: "user_domain_id".into(),
+                ..Default::default()
+            }))
+        });
+        let provider = Provider::mocked_builder()
+            .mock_resource(resource_mock)
+            .mock_token(token_mock)
+            .mock_catalog(MockCatalogProvider::default());
+        let state = get_mocked_state(provider, true, None).await;
+
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .extension(test_fixture_scoped())
+                    .header("x-subject-token", "foo")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let res: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(res["token"].get("catalog").is_none(), "{res}");
+        assert!(res["token"].get("roles").is_none(), "{res}");
     }
 
     /// Gate B3 (security review V3a, issue #979): drives this handler and
