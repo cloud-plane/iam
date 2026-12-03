@@ -54,7 +54,11 @@ pub struct ApplicationCredential {
     /// this timestamp the credential is no longer valid. When `None`, the
     /// credential does not expire.
     #[cfg_attr(feature = "builder", builder(default))]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::common::serialize_optional_naive_datetime"
+    )]
+    #[serde(default, deserialize_with = "crate::deserialize_lenient_datetime_opt")]
     pub expires_at: Option<DateTime<Utc>>,
 
     /// Unique identifier of the application credential.
@@ -219,7 +223,11 @@ pub struct ApplicationCredentialCreated {
 
     /// Optional expiration date and time. `None` means the credential does not
     /// expire.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::common::serialize_optional_naive_datetime"
+    )]
+    #[serde(default, deserialize_with = "crate::deserialize_lenient_datetime_opt")]
     pub expires_at: Option<DateTime<Utc>>,
 
     /// Unique identifier of the newly created application credential.
@@ -283,6 +291,24 @@ pub struct ApplicationCredentialListParameters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_expires_at_serialized_as_naive_utc() {
+        use chrono::TimeZone;
+        let mut cred: ApplicationCredential =
+            serde_json::from_str(r#"{"id":"i","name":"n","project_id":"p","roles":[],"unrestricted":false,"expires_at":"2026-12-02T15:46:48.626439"}"#)
+                .unwrap();
+        let out = serde_json::to_value(&cred).unwrap();
+        assert_eq!(out["expires_at"], "2026-12-02T15:46:48.626439");
+
+        cred.expires_at = Some(
+            chrono::Utc
+                .with_ymd_and_hms(2026, 12, 2, 15, 46, 48)
+                .unwrap(),
+        );
+        let out = serde_json::to_value(&cred).unwrap();
+        assert_eq!(out["expires_at"], "2026-12-02T15:46:48");
+    }
 
     #[test]
     fn test_create_minimal_body() {
