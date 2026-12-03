@@ -40,6 +40,7 @@ members = [
   "crates/policy-store-driver-sql",
   "crates/principal-index-raft",
   "crates/reservation-raft",
+  "crates/single-use-driver-raft",
   "crates/resource-driver-sql",
   "crates/role-driver-raft",
   "crates/role-driver-sql",
@@ -188,6 +189,7 @@ openstack-keystone-policy-regorus = { version = "0.1", path = "crates/policy-reg
 openstack-keystone-principal-index-raft = { version = "0.1", path = "crates/principal-index-raft/" }
 openstack-keystone-resource-driver-sql = { version = "0.1", path = "crates/resource-driver-sql/" }
 openstack-keystone-reservation-raft = { version = "0.1", path = "crates/reservation-raft/" }
+openstack-keystone-single-use-driver-raft = { version = "0.1", path = "crates/single-use-driver-raft/" }
 openstack-keystone-revoke-driver-raft = { version = "0.1", path = "crates/revoke-driver-raft/" }
 openstack-keystone-revoke-driver-sql = { version = "0.1", path = "crates/revoke-driver-sql/" }
 openstack-keystone-role-driver-raft = { version = "0.1", path = "crates/role-driver-raft/" }
