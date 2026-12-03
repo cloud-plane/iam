@@ -23,6 +23,8 @@ use serde_json::Value;
 #[cfg(feature = "validate")]
 use validator::Validate;
 
+use crate::v3::role::RoleRef;
+
 /// A role reference as accepted/returned by the trust API.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -42,6 +44,22 @@ pub struct TrustRoleRef {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", validate(length(min = 1, max = 255)))]
     pub name: Option<String>,
+}
+
+/// Roles delegated by a trust.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TrustRoleList {
+    /// Delegated roles.
+    pub roles: Vec<RoleRef>,
+}
+
+/// A single role delegated by a trust.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TrustRoleResponse {
+    /// Delegated role.
+    pub role: RoleRef,
 }
 
 /// The trust data.
@@ -130,6 +148,14 @@ pub struct TrustListParameters {
     /// Whether to include soft-deleted trusts.
     #[serde(default)]
     pub include_deleted: Option<bool>,
+
+    /// Only the trusts delegated by this user.
+    #[serde(default)]
+    pub trustor_user_id: Option<String>,
+
+    /// Only the trusts that this user can consume.
+    #[serde(default)]
+    pub trustee_user_id: Option<String>,
 }
 
 /// Trust create request body.

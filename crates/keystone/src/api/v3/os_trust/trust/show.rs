@@ -53,6 +53,17 @@ pub(super) async fn show(
         .get_trust(&ExecutionContext::from_auth(&state, &user_auth), &trust_id)
         .await?;
 
+    // Like Python Keystone, a missing trust is reported as 404 before the
+    // policy runs: a non-admin trustor re-reading a trust it just deleted
+    // must see NotFound, not Forbidden. Trust ids are random UUIDs, so this
+    // is not a practical existence oracle.
+    let Some(current) = current else {
+        return Err(KeystoneApiError::NotFound {
+            resource: "trust".into(),
+            identifier: trust_id,
+        });
+    };
+
     state
         .policy_enforcer
         .enforce_serialized(
@@ -63,19 +74,13 @@ pub(super) async fn show(
         )
         .await?;
 
-    match current {
-        Some(current) => Ok((
-            StatusCode::OK,
-            Json(TrustResponse {
-                trust: with_self_link(Trust::from(current), &original_url),
-            }),
-        )
-            .into_response()),
-        _ => Err(KeystoneApiError::NotFound {
-            resource: "trust".into(),
-            identifier: trust_id,
+    Ok((
+        StatusCode::OK,
+        Json(TrustResponse {
+            trust: with_self_link(Trust::from(current), &original_url),
         }),
-    }
+    )
+        .into_response())
 }
 
 #[cfg(test)]
@@ -164,7 +169,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_show_not_found_not_allowed() {
+    async fn test_show_not_found_before_policy() {
         let mut trust_mock = MockTrustProvider::default();
         trust_mock
             .expect_get_trust()
@@ -195,7 +200,8 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        // 404 even when the policy would deny: matches Python.
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
     /// Gate B2 (security review V3a, issue #990): asserts the handler feeds
