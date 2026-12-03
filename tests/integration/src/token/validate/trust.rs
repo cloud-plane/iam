@@ -409,10 +409,10 @@ async fn test_fewer_roles() -> Result<(), Report> {
     Ok(())
 }
 
-/// Only global roles (without domain_id) can be delegated and consumed through
-/// trust. Python keystone filters role in the token model.
+/// Only global roles (without domain_id) can be delegated through a trust.
+/// Domain specific roles are not part of the effective roles of the trustor,
+/// so a trust carrying one is refused at creation, as in python keystone.
 #[tokio::test]
-//#[traced_test]
 async fn test_exclude_local_roles() -> Result<(), Report> {
     let (state, _tmp) = get_state().await?;
 
@@ -426,7 +426,7 @@ async fn test_exclude_local_roles() -> Result<(), Report> {
     grant_role_to_user_on_project(&state, &user_a.id, &project.id, &role_a.id).await?;
     grant_role_to_user_on_project(&state, &user_a.id, &project.id, &role_x.id).await?;
 
-    create_trust(
+    let res = create_trust(
         &state,
         "trust_a".to_string(),
         user_a.id.clone(),
@@ -434,106 +434,16 @@ async fn test_exclude_local_roles() -> Result<(), Report> {
         project.id.clone(),
         Vec::from([role_a.id.clone(), role_x.id.clone()]),
     )
-    .await?;
-
-    let trust = get_trust(&state, "trust_a")
-        .await?
-        .expect("trust_a is present");
-
-    let auth = AuthenticationResultBuilder::default()
-        .context(AuthenticationContext::Password)
-        .principal(PrincipalInfo {
-            identity: IdentityInfo::User(
-                UserIdentityInfoBuilder::default()
-                    .user_id(user_b.id.clone())
-                    .user(user_b.clone())
-                    .build()?,
-            ),
-        })
-        .build()
-        .unwrap();
-    let ctx = SecurityContext::try_from(auth).unwrap();
-
-    let trust_project = state
-        .provider
-        .get_resource_provider()
-        .get_project(
-            &ExecutionContext::internal(&state),
-            &trust.project_id.clone().unwrap(),
-        )
-        .await?
-        .expect("trust project exists");
-    let project_domain = state
-        .provider
-        .get_resource_provider()
-        .get_domain(
-            &ExecutionContext::internal(&state),
-            &trust_project.domain_id,
-        )
-        .await?
-        .expect("trust project domain exists");
-
-    let vsc = state
-        .provider
-        .get_token_provider()
-        .issue_token_context(
-            &ExecutionContext::internal(&state),
-            &ctx,
-            &ScopeInfo::TrustProject(Box::new(TrustProjectInfo {
-                trust: trust.clone(),
-                project: trust_project.into(),
-                project_domain: project_domain.into(),
-            })),
-        )
-        .await?;
-
-    let encoded_token = state
-        .provider
-        .get_token_provider()
-        .encode_token(&state, vsc.inner().token().unwrap())
-        .await?;
-
-    let vsc_result = state
-        .provider
-        .get_token_provider()
-        .validate_to_context(
-            &ExecutionContext::internal(&state),
-            &encoded_token,
-            None,
-            None,
-        )
-        .await;
-
-    if let Ok(ref vsc_result) = vsc_result {
-        match vsc_result.inner().token().unwrap() {
-            FernetToken::Trust(ttrust) => {
-                assert_eq!(trust.id, ttrust.trust_id, "trust id matches");
-                assert_eq!(
-                    trust.trustee_user_id, ttrust.user_id,
-                    "token uid is the trustee"
-                );
-                let roles = vsc_result
-                    .inner()
-                    .authorization()
-                    .expect("authz present")
-                    .effective_roles()
-                    .expect("roles present");
-                assert!(
-                    roles.iter().any(|r| r.id == role_a.id),
-                    "token should contain global role_a"
-                );
-                assert!(
-                    !roles.iter().any(|r| r.id == role_x.id),
-                    "token should NOT contain domain-scoped role_x"
-                );
-            }
-            _ => {
-                panic!("the trust token is expected");
-            }
-        }
-    } else {
-        panic!("the valid trust token is expected");
-    }
+    .await;
+    let err = res.expect_err("domain specific role must not be delegated");
+    assert!(
+        err.to_string().contains(&role_x.id),
+        "the error names the local role: {err}"
+    );
+    assert!(
+        get_trust(&state, "trust_a").await?.is_none(),
+        "no trust is created"
+    );
 
     Ok(())
 }
