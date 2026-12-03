@@ -1302,6 +1302,58 @@ How phase 2 implements §6, and where it refines the text above.
   its `exp`; the hop lifetime bounds that exposure, and a server that needs
   it at once introspects.
 
+### Phase 3 implementation notes
+
+Where the phase 3 implementation refines or departs from §5.1:
+
+- **Scope.** JWT-SVID `private_key_jwt` authenticates a registered service
+  client at the service-grant redemption on the public interface. A client is
+  registered with `token_endpoint_auth_method = private_key_jwt` and
+  `spiffe_ids`; `tls_client_auth` clients cannot be authenticated by an
+  assertion and the reverse. Workloads that authenticate as themselves (for
+  example customer VMs) are not covered. `on_behalf_of` stays on the internal
+  interface.
+- **SPIRE claims.** SPIRE JWT-SVIDs carry `sub`, `aud` (a list), `exp` and
+  `iat`; `iss` only when the SPIRE server has `jwt_issuer`; no `jti` or
+  `nbf`. The verifier therefore requires `exp`, `iat`, `aud` and `sub`, takes
+  `iss` as optional (checked against `[oauth2] jwt_svid_issuers` when both are
+  present), and accepts an `aud` list that contains `[oauth2]
+  jwt_svid_audience`. The 300 second age and lifetime limits and the 60 second
+  skew are unchanged.
+- **Replay identifier.** Without a `jti`, the identifier is the base64url
+  SHA-256 of the payload segment. The signature is not part of it: an ECDSA
+  signature can be rewritten into another valid one without the key.
+- **Replay scope.** The entry is scoped by the SPIFFE trust domain in `sub`,
+  not by the domain of the token endpoint. The audience is the same at every
+  endpoint, so a per-domain scope would let one captured assertion be used once
+  at each of them. This replaces "per-domain Raft-backed store" in §5.1.
+- **Replay store.** `[oauth2] assertion_replay_store` is `raft` (once per
+  cluster) or `local` (once per node). With `local`, start-up needs
+  `allow_per_node_assertion_replay = true`. The Raft store follows ADR 0044
+  §3 (bucketed keyspaces, replicated `create_if_absent`, leader-only
+  `DropKeyspace`, per-scope admission rate). The rolling-upgrade feature gate of
+  ADR 0044 §3 is not implemented yet.
+- **When the assertion is spent.** It is recorded after the SPIFFE ID matched
+  the grantee client and before the grant is evaluated. A grant that is
+  disabled, expired or has lost its roles still consumes the assertion; the
+  client fetches a new JWT-SVID. A SPIRE agent returns the same cached JWT-SVID
+  for repeated requests until it nears expiry, so a workload redeeming several
+  grants within that window must retry after the agent rotates the SVID.
+- **Bundles.** `[oauth2] jwt_svid_bundles` lists `<trust_domain>=file:<path>` or
+  `<trust_domain>=https://<url>` entries, each a trust domain of the internal
+  interface. Only `use = "jwt-svid"` keys are used, RSA keys below 2048 bits and
+  symmetric keys are refused, a cached bundle is served for at most
+  `jwt_svid_bundle_max_staleness_seconds` while its source is down, and an
+  unknown `kid` forces at most one refetch per 30 seconds per trust domain.
+  Keystone's own domain keys are never used.
+- **Errors.** Every authentication failure is `invalid_client`
+  (`client authentication failed`). A bundle or replay store that cannot answer
+  is `503 temporarily_unavailable` with `Retry-After`; an assertion is never
+  accepted unchecked.
+- **Pre-verification limit.** The assertion is rate limited by peer address
+  before any bundle lookup or signature check; the per-SVID limit
+  (`service_grant:<svid>`) applies after authentication.
+
 ## Alternatives considered
 
 Each was weighed against the weaknesses above and against the two requirements
