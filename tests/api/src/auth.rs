@@ -13,6 +13,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 pub mod auth_plugin;
+pub mod catalog;
 pub mod domain;
 pub mod ec2;
 pub mod project;

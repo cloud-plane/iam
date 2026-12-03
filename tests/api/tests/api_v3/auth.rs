@@ -11,6 +11,7 @@
 // limitations under the License.
 //
 // SPDX-License-Identifier: Apache-2.0
+mod catalog;
 mod domain;
 mod ec2tokens;
 mod project;

@@ -14,3 +14,17 @@
 #[cfg(feature = "conv")]
 mod conv;
 pub mod token;
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::Catalog;
+
+/// Service catalog available to the authenticated user.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AuthCatalog {
+    /// The service catalog, shared with the token responses.
+    pub catalog: Arc<Catalog>,
+}

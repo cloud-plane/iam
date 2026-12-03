@@ -884,6 +884,7 @@ mod tests {
                 "identity/user/show",
                 "identity/auth/project/list",
                 "identity/auth/domain/list",
+                "identity/auth/catalog/show",
             ] {
                 assert!(service_delegation_denial(name, &c).is_none(), "{name}");
             }
