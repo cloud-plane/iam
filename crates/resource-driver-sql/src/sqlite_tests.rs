@@ -231,3 +231,33 @@ fn test_project_tag_schema_cascades_on_project_delete() {
         );
     }
 }
+
+#[tokio::test]
+async fn test_project_name_is_unique_within_domain() {
+    use openstack_keystone_core::SqlDriver;
+
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    crate::SqlBackend::default()
+        .setup(&db, &Schema::new(DatabaseBackend::Sqlite))
+        .await
+        .unwrap();
+    let insert = |id: &'static str, domain: &'static str| {
+        project::Entity::insert(project::ActiveModel {
+            id: Set(id.into()),
+            name: Set("dup".into()),
+            domain_id: Set(domain.into()),
+            is_domain: Set(false),
+            enabled: Set(Some(true)),
+            ..Default::default()
+        })
+    };
+    db.execute_unprepared("PRAGMA foreign_keys = OFF")
+        .await
+        .unwrap();
+    insert("p1", "d1").exec(&db).await.unwrap();
+    insert("p2", "d2").exec(&db).await.unwrap();
+    assert!(
+        insert("p3", "d1").exec(&db).await.is_err(),
+        "same name in the same domain must be refused"
+    );
+}
