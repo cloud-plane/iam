@@ -1546,3 +1546,30 @@ revocation should stay on Mode B.
 | D6  | SPIFFE identity mapping rules                   | keystone-rs doc                          | Configuration examples, ADR 0020 mapping rulesets                                                                 |
 | D7  | Full devstack `local.conf` + install guide      | keystone-rs doc                          | `doc/src/install/index.md` update                                                                                 |
 | D8  | Registration entry GC listener + reconciliation sweep (Phase 6a) | keystone-rs             | `tools/devstack-plugin-spire/lib/gc-listener` (or standalone daemon)                                              |
+
+## JWT-SVID client authentication (ADR 0036 §5.1, Phase 3)
+
+A workload that cannot reach the internal interface redeems a service grant
+with a JWT-SVID as the RFC 7523 `client_assertion` on the public interface.
+SPIRE and Keystone must be configured as follows before it works:
+
+- **Audience.** The workload requests its JWT-SVID with the fixed audience set
+  in `[oauth2] jwt_svid_audience` (for example `keystone-oauth2`). It is the
+  same at every domain's token endpoint.
+- **Lifetime.** SPIRE's `jwt_ttl` (server or registration entry) must not
+  exceed 300 seconds. SPIRE's stock JWT-SVID TTL is 5 minutes, exactly at the
+  limit; a longer TTL is rejected, and the reason is only logged.
+- **Trust bundle.** Publish the trust domain's JWT bundle as a file Keystone can
+  read or at an `https://` URL, and list it in `[oauth2] jwt_svid_bundles`
+  (`<trust_domain>=file:<path>` or `<trust_domain>=https://<url>`). Keystone
+  uses only keys with `use = "jwt-svid"` and re-reads the bundle on the
+  bundle's `spiffe_refresh_hint` (capped by
+  `jwt_svid_bundle_refresh_seconds`), so a rotation needs no restart.
+- **Issuer.** SPIRE sets `iss` only with the server option `jwt_issuer`. If it
+  is set, list it in `[oauth2] jwt_svid_issuers`; if not, nothing is needed.
+- **Registration.** The service client is registered in Keystone with
+  `token_endpoint_auth_method = private_key_jwt`, the workload's SPIFFE ID
+  patterns in `spiffe_ids` and a delegation policy.
+- **Replay.** Assertions are single use. A SPIRE agent hands out the same
+  cached JWT-SVID to repeated requests until it nears expiry, so redeem one
+  grant per fetched SVID or retry after the agent rotated it.
