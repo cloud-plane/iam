@@ -68,6 +68,7 @@ async fn create_test_state_with_config(
         core_host_functions: tokio::sync::RwLock::new(None),
         rate_limiters: crate::rate_limit::RateLimitState::default(),
         auth_plugin_limiters: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+        jwt_svid: tokio::sync::RwLock::new(None),
         shutdown: false,
     };
     Arc::new(service)
@@ -285,6 +286,7 @@ async fn test_spiffe_admin_shortcut() {
         core_host_functions: tokio::sync::RwLock::new(None),
         rate_limiters: crate::rate_limit::RateLimitState::default(),
         auth_plugin_limiters: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+        jwt_svid: tokio::sync::RwLock::new(None),
         shutdown: false,
     });
 
@@ -471,6 +473,7 @@ async fn test_admin_svid_on_public_interface_falls_to_mapping() {
         core_host_functions: tokio::sync::RwLock::new(None),
         rate_limiters: crate::rate_limit::RateLimitState::default(),
         auth_plugin_limiters: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+        jwt_svid: tokio::sync::RwLock::new(None),
         shutdown: false,
     });
 
@@ -554,6 +557,7 @@ async fn test_admin_svid_mismatch_falls_to_mapping() {
         core_host_functions: tokio::sync::RwLock::new(None),
         rate_limiters: crate::rate_limit::RateLimitState::default(),
         auth_plugin_limiters: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+        jwt_svid: tokio::sync::RwLock::new(None),
         shutdown: false,
     });
 
@@ -636,6 +640,7 @@ async fn test_x_auth_token_without_svid_authorizes_via_token() {
         core_host_functions: tokio::sync::RwLock::new(None),
         rate_limiters: crate::rate_limit::RateLimitState::default(),
         auth_plugin_limiters: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+        jwt_svid: tokio::sync::RwLock::new(None),
         shutdown: false,
     });
 
@@ -925,6 +930,7 @@ async fn test_bearer_without_x_auth_token_authorizes_via_token() {
         core_host_functions: tokio::sync::RwLock::new(None),
         rate_limiters: crate::rate_limit::RateLimitState::default(),
         auth_plugin_limiters: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+        jwt_svid: tokio::sync::RwLock::new(None),
         shutdown: false,
     });
 
@@ -1004,6 +1010,7 @@ async fn test_non_bearer_authorization_is_not_a_token() {
         core_host_functions: tokio::sync::RwLock::new(None),
         rate_limiters: crate::rate_limit::RateLimitState::default(),
         auth_plugin_limiters: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+        jwt_svid: tokio::sync::RwLock::new(None),
         shutdown: false,
     });
 
@@ -1063,6 +1070,7 @@ async fn test_access_token_bearer_is_verified_not_trusted() {
         core_host_functions: tokio::sync::RwLock::new(None),
         rate_limiters: crate::rate_limit::RateLimitState::default(),
         auth_plugin_limiters: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+        jwt_svid: tokio::sync::RwLock::new(None),
         shutdown: false,
     });
 
@@ -1269,6 +1277,7 @@ async fn test_x_auth_token_ec2credential_rejected() {
         core_host_functions: tokio::sync::RwLock::new(None),
         rate_limiters: crate::rate_limit::RateLimitState::default(),
         auth_plugin_limiters: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+        jwt_svid: tokio::sync::RwLock::new(None),
         shutdown: false,
     });
 
@@ -1362,6 +1371,7 @@ async fn test_x_auth_token_ec2credential_method_rejected() {
         core_host_functions: tokio::sync::RwLock::new(None),
         rate_limiters: crate::rate_limit::RateLimitState::default(),
         auth_plugin_limiters: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+        jwt_svid: tokio::sync::RwLock::new(None),
         shutdown: false,
     });
 
