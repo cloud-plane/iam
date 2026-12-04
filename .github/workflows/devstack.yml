@@ -407,7 +407,8 @@ jobs:
           # Phase 1.6 of doc/plans/spire-integration.md: pilot
           # https://review.opendev.org/c/openstack/keystonemiddleware/+/1005601
           # (WIP as of writing) against keystone-rs's internal SPIFFE mTLS
-          # listener, Nova only. LIBS_FROM_GIT pulls the exact WIP patchset
+          # listener: Nova, Cinder, Glance and Neutron, each pinned to its own
+          # SVID via spiffe_svid_id. LIBS_FROM_GIT pulls the exact WIP patchset
           # via its Gerrit ref (refs/changes/<last 2 digits of change
           # number>/<change number>/<patchset>) - bump KEYSTONEMIDDLEWARE_BRANCH
           # if/when a newer patchset needs picking up.
@@ -447,6 +448,24 @@ jobs:
           spiffe_svid_id = spiffe://cloud.trust.domain/service/nova-api
           auth_url = https://127.0.0.1:8081
 
+          [[post-config|$CINDER_CONF]]
+          [keystone_authtoken]
+          spiffe_agent_socket = unix:///opt/stack/data/spire/agent.sock
+          spiffe_svid_id = spiffe://cloud.trust.domain/service/cinder
+          auth_url = https://127.0.0.1:8081
+
+          [[post-config|$GLANCE_API_CONF]]
+          [keystone_authtoken]
+          spiffe_agent_socket = unix:///opt/stack/data/spire/agent.sock
+          spiffe_svid_id = spiffe://cloud.trust.domain/service/glance
+          auth_url = https://127.0.0.1:8081
+
+          [[post-config|$NEUTRON_CONF]]
+          [keystone_authtoken]
+          spiffe_agent_socket = unix:///opt/stack/data/spire/agent.sock
+          spiffe_svid_id = spiffe://cloud.trust.domain/service/neutron
+          auth_url = https://127.0.0.1:8081
+
           LOGFILE=$HOME/devstack.log
           LOG_COLOR=False
           EOF
@@ -456,7 +475,7 @@ jobs:
         working-directory: /opt/stack/devstack
         run: FORCE=yes ./stack.sh
 
-      - name: Restart Nova API to pick up auth_token config
+      - name: Restart API services to pick up auth_token config
         # The key-rs plugin already pip-installed `spiffe` into the venv
         # before stack.sh started n-api, so this restart is only to pick
         # up the
@@ -464,7 +483,7 @@ jobs:
         # above (devstack writes local.conf's post-config sections during
         # stack.sh, but n-api may already be running by the time nova's
         # own config gets that section merged in).
-        run: sudo systemctl restart devstack@n-api
+        run: sudo systemctl restart devstack@n-api devstack@c-api devstack@g-api devstack@neutron-api
 
       - name: Verify rust Keystone is serving directly
         run: curl -sf http://127.0.0.1:8080/v3
@@ -552,18 +571,25 @@ jobs:
             exit 1
           fi
 
-      - name: Verify nova.conf points auth_token at the SPIFFE listener
+      - name: Verify service configs point auth_token at the SPIFFE listener
         # The stack.sh trace shows [keystone_authtoken] auth_url first set
         # to the plain-HTTP /identity proxy; the [[post-config]] override
-        # must have won. Assert the final on-disk value.
+        # must have won. Assert the final on-disk values, including the
+        # per-service spiffe_svid_id (all SPIRE entries share one uid, so
+        # without it the agent's first SVID would be used).
         run: |
-          conf=$(sudo sed -n '/^\[keystone_authtoken\]/,/^\[/p' /etc/nova/nova.conf)
-          echo "$conf" | grep -v -iE 'password|secret'
-          echo "$conf" | grep -qE '^auth_url *= *https://127\.0\.0\.1:8081/?$'
-          echo "$conf" | grep -qE '^spiffe_agent_socket *= *unix:///opt/stack/data/spire/agent\.sock$'
-          echo "$conf" | grep -qE '^spiffe_svid_id *= *spiffe://cloud\.trust\.domain/service/nova-api$'
+          for pair in nova-api:/etc/nova/nova.conf cinder:/etc/cinder/cinder.conf \
+                      glance:/etc/glance/glance-api.conf neutron:/etc/neutron/neutron.conf; do
+            svc=${pair%%:*}; file=${pair#*:}
+            echo "== $svc ($file)"
+            conf=$(sudo sed -n '/^\[keystone_authtoken\]/,/^\[/p' "$file")
+            echo "$conf" | grep -v -iE 'password|secret'
+            echo "$conf" | grep -qE '^auth_url *= *https://127\.0\.0\.1:8081/?$'
+            echo "$conf" | grep -qE '^spiffe_agent_socket *= *unix:///opt/stack/data/spire/agent\.sock$'
+            echo "$conf" | grep -qE "^spiffe_svid_id *= *spiffe://cloud\.trust\.domain/service/$svc\$"
+          done
 
-      - name: Verify nova-api itself connects to keystone-rs with its own SVID
+      - name: Verify each API service connects to keystone-rs with its own SVID
         # Server-side proof, independent of the hand-made positive control in
         # the next step: nova-api's keystonemiddleware must have completed an
         # mTLS handshake on :8081 presenting the nova-api SVID. The listener
@@ -581,16 +607,30 @@ jobs:
           source /opt/stack/devstack/openrc admin admin
           openstack token issue -f value -c id >/dev/null
           openstack compute service list >/dev/null
-          want="peer_spiffe_id=spiffe://cloud.trust.domain/service/nova-api"
+          openstack volume service list >/dev/null
+          openstack image list >/dev/null
+          openstack network list >/dev/null
           sudo journalctl -u devstack@key-rs --no-pager > /tmp/key-rs.log
           grep "SPIFFE mTLS handshake accepted" /tmp/key-rs.log | tee /tmp/handshakes.log || true
-          grep -q "$want" /tmp/handshakes.log || {
-            echo "no mTLS handshake from nova-api SVID seen by keystone-rs" >&2
-            exit 1
-          }
-          # And over the wire: nova-api holds a connection to :8081.
-          sudo ss -tnp state established '( dport = :8081 )' | grep -E 'python|uwsgi|nova' || \
-            echo "note: no live nova connection at this instant"
+          rc=0
+          for svc in nova-api cinder glance neutron; do
+            want="peer_spiffe_id=spiffe://cloud.trust.domain/service/$svc"
+            grep -q "$want" /tmp/handshakes.log || {
+              echo "no mTLS handshake from $svc SVID seen by keystone-rs" >&2
+              rc=1
+            }
+          done
+          # nova-api's SVID is the only one the pinned config may present
+          # for nova; any other peer than the four above is unexpected.
+          if grep -v -E 'service/(nova-api|cinder|glance|neutron)$' /tmp/handshakes.log \
+               | grep -q peer_spiffe_id; then
+            echo "unexpected peer SVID in handshakes" >&2
+            rc=1
+          fi
+          [[ $rc -eq 0 ]] || exit 1
+          # And over the wire: the services hold connections to :8081.
+          sudo ss -tnp state established '( dport = :8081 )' | grep -E 'python|uwsgi|nova|cinder|glance|neutron' || \
+            echo "note: no live service connection at this instant"
 
       - name: Verify Nova's auth_token back-channel authenticates over SPIFFE mTLS
         # Phase 1.6 POC: nova.conf's [keystone_authtoken] points auth_url at
@@ -683,45 +723,31 @@ jobs:
           admin_token=$(openstack token issue -f value -c id)
           service_role_id=$(openstack role show service -f value -c id)
 
-          cat > /tmp/spiffe-control-plane-ruleset.json <<EOF
-          {
-            "mapping": {
+          SERVICE_ROLE_ID=$service_role_id python3 - <<'PY' > /tmp/spiffe-control-plane-ruleset.json
+          import json, os
+          role = {"id": os.environ["SERVICE_ROLE_ID"], "name": "service"}
+          rules = [
+              {
+                  "name": f"{svc}-control-plane",
+                  "match": {"all_of": [{"type": "condition", "equals": {
+                      "claim": "spiffe.id",
+                      "value": f"spiffe://cloud.trust.domain/service/{svc}"}}]},
+                  "identity": {"user_name": f"svid-{svc}", "is_system": True},
+                  "authorizations": [
+                      {"type": "system", "system_id": "all", "roles": [role]}],
+                  "groups": [],
+              }
+              for svc in ("nova-api", "cinder", "glance", "neutron")
+          ]
+          print(json.dumps({"mapping": {
               "mapping_id": "ci-spiffe-control-plane",
-              "domain_id": null,
+              "domain_id": None,
               "source": {"type": "spiffe", "trust_domain": "cloud.trust.domain"},
               "domain_resolution_mode": {"type": "fixed"},
-              "enabled": true,
-              "rules": [
-                {
-                  "name": "nova-api-control-plane",
-                  "match": {
-                    "all_of": [
-                      {
-                        "type": "condition",
-                        "equals": {
-                          "claim": "spiffe.id",
-                          "value": "spiffe://cloud.trust.domain/service/nova-api"
-                        }
-                      }
-                    ]
-                  },
-                  "identity": {
-                    "user_name": "svid-nova-api",
-                    "is_system": true
-                  },
-                  "authorizations": [
-                    {
-                      "type": "system",
-                      "system_id": "all",
-                      "roles": [{"id": "$service_role_id", "name": "service"}]
-                    }
-                  ],
-                  "groups": []
-                }
-              ]
-            }
-          }
-          EOF
+              "enabled": True,
+              "rules": rules,
+          }}))
+          PY
 
           curl -sf -X POST http://127.0.0.1:8080/v4/mappings/rulesets \
             -H "X-Auth-Token: $admin_token" \
@@ -748,7 +774,7 @@ jobs:
           # The agent returns the workload's entire identity set in
           # arbitrary order (svid.0.pem can be any entry, the SPIRE CLI
           # has no per-identity filter), so select by URI SAN, not index.
-          # This MUST be nova-api's SVID: it is the exact spiffe.id the
+          # This is nova-api's SVID: one of the exact spiffe.ids the
           # ruleset above matches, and any other entry fails closed with
           # 401 (the negative control below pins that down).
           want="spiffe://cloud.trust.domain/service/nova-api"
@@ -794,18 +820,37 @@ jobs:
           fi
 
       - name: Verify an unmapped SVID is rejected, not silently authorized
-        # Negative control for the check above: cinder's SVID matches no
-        # rule in the ruleset created here (only nova-api's exact spiffe.id
-        # does), so it must be denied - proving the ruleset is actually
-        # gatekeeping rather than mapping every workload to system scope.
-        # Reuses the cinder cert spiffe-helper already wrote to disk
-        # (verified readable without sudo by the "Verify spiffe-helper
-        # certs" step above) instead of fetching a second SVID by hand.
+        # Negative control for the check above: the nova-compute SVID
+        # matches no rule in the ruleset created here (only the four
+        # control-plane service SVIDs do), so it must be denied - proving
+        # the ruleset is actually gatekeeping rather than mapping every
+        # workload to system scope. It is fetched from the agent and
+        # selected by URI SAN, as in the check above.
         run: |
           source /opt/stack/devstack/openrc admin admin
           subject_token=$(openstack token issue -f value -c id)
 
-          dir=/opt/stack/data/spire/certs/cinder
+          tmpdir=$(mktemp -d)
+          /usr/local/bin/spire-agent api fetch x509 \
+            -socketPath /opt/stack/data/spire/agent.sock -write "$tmpdir"
+          chmod 0644 "$tmpdir"/*.pem "$tmpdir"/*.key 2>/dev/null || true
+          svid=""
+          for f in "$tmpdir"/svid.*.pem; do
+            if openssl x509 -in "$f" -noout -ext subjectAltName \
+                 | grep -qE 'URI:spiffe://cloud\.trust\.domain/service/nova-compute/'; then
+              svid="$f"
+              break
+            fi
+          done
+          if [[ -z "$svid" ]]; then
+            echo "nova-compute SVID not among the fetched identities" >&2
+            exit 1
+          fi
+          n=${svid##*/svid.}
+          n=${n%.pem}
+          key="$tmpdir/svid.$n.key"
+          bundle="$tmpdir/bundle.$n.pem"
+
           status=$(python3 -c '
           import ssl, sys, urllib.request, urllib.error
           svid, key, bundle, token = sys.argv[1:5]
@@ -822,7 +867,7 @@ jobs:
               print(resp.status)
           except urllib.error.HTTPError as e:
               print(e.code)
-          ' "$dir/tls.crt" "$dir/tls.key" "$dir/ca.crt" "$subject_token")
+          ' "$svid" "$key" "$bundle" "$subject_token")
 
           echo "unmapped SVID token-validation status: $status"
           if [[ "$status" != "401" ]]; then
@@ -864,7 +909,7 @@ jobs:
 
       - name: Dump Neutron server log
         if: failure()
-        run: sudo journalctl -u devstack@q-svc --no-pager || true
+        run: sudo journalctl -u devstack@neutron-api --no-pager || true
 
       - name: Dump SPIRE server log
         if: failure()
