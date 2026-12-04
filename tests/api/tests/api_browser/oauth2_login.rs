@@ -21,6 +21,7 @@ use tracing_test::traced_test;
 use url::Url;
 
 use test_api::browser::*;
+use test_api::guard::ResourceGuard;
 use test_api::oauth2_browser::*;
 
 /// Authorize URL for `params` on `domain_id`.
@@ -33,7 +34,8 @@ fn authorize_url(domain_id: &str, params: &AuthorizeParams) -> Result<Url> {
 #[tokio::test]
 #[traced_test]
 async fn test_browser_login_consent_redirect_and_token() -> Result<()> {
-    let domain_id = create_ready_domain("brw").await?;
+    let domain_guard = create_ready_domain("brw").await?;
+    let domain_id = domain_guard.id.clone();
     let callback = Callback::start().await?;
     let client = create_browser_client(
         &domain_id,
@@ -71,13 +73,15 @@ async fn test_browser_login_consent_redirect_and_token() -> Result<()> {
     }
     .await;
     driver.quit().await?;
+    domain_guard.delete().await?;
     res
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_browser_wrong_password_shows_error_and_stays() -> Result<()> {
-    let domain_id = create_ready_domain("brw").await?;
+    let domain_guard = create_ready_domain("brw").await?;
+    let domain_id = domain_guard.id.clone();
     let client = create_browser_client(&domain_id, json!({})).await?;
     let (_uid, username) = create_browser_user(&domain_id).await?;
     let (params, _) = AuthorizeParams::new(&client.client_id);
@@ -100,13 +104,15 @@ async fn test_browser_wrong_password_shows_error_and_stays() -> Result<()> {
     }
     .await;
     driver.quit().await?;
+    domain_guard.delete().await?;
     res
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_browser_sso_resume_and_logout() -> Result<()> {
-    let domain_id = create_ready_domain("brw").await?;
+    let domain_guard = create_ready_domain("brw").await?;
+    let domain_id = domain_guard.id.clone();
     let callback = Callback::start().await?;
     let client = create_browser_client(
         &domain_id,
@@ -187,13 +193,15 @@ async fn test_browser_sso_resume_and_logout() -> Result<()> {
     }
     .await;
     driver.quit().await?;
+    domain_guard.delete().await?;
     res
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_browser_branding_and_assets_render() -> Result<()> {
-    let domain_id = create_ready_domain("brw").await?;
+    let domain_guard = create_ready_domain("brw").await?;
+    let domain_id = domain_guard.id.clone();
     let client = create_browser_client(&domain_id, json!({})).await?;
     let (params, _) = AuthorizeParams::new(&client.client_id);
 
@@ -218,5 +226,6 @@ async fn test_browser_branding_and_assets_render() -> Result<()> {
     }
     .await;
     driver.quit().await?;
+    domain_guard.delete().await?;
     res
 }

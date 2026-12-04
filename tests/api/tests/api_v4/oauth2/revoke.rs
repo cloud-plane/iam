@@ -28,13 +28,17 @@ use uuid::Uuid;
 
 use openstack_keystone_api_types::v4::oauth2_client::GrantType;
 
+use openstack_keystone_api_types::v3::domain::Domain;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use test_api::oauth2::*;
 
 /// Create a domain, wait for async signing-key provisioning, register a
 /// public device+refresh client and run the device flow to completion.
-/// Returns `(domain_id, client_id, token response body)`.
-pub(super) async fn device_tokens() -> Result<(String, String, serde_json::Value)> {
-    let domain_id = create_test_domain(&format!("revoke-{}", Uuid::new_v4().simple())).await?;
+/// Returns `(domain guard, client_id, token response body)`.
+pub(super) async fn device_tokens()
+-> Result<(AsyncResourceGuard<Domain>, String, serde_json::Value)> {
+    let domain_guard = create_test_domain(&format!("revoke-{}", Uuid::new_v4().simple())).await?;
+    let domain_id = domain_guard.id.clone();
     let mut provisioned = false;
     for _ in 0..40 {
         let (status, _) = get_well_known(&domain_id).await?;
@@ -78,7 +82,7 @@ pub(super) async fn device_tokens() -> Result<(String, String, serde_json::Value
 
     let (status, body) = poll_device_token(&domain_id, &client_id, &start.device_code).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    Ok((domain_id, client_id, body))
+    Ok((domain_guard, client_id, body))
 }
 
 fn jti_of(jwt: &str) -> Result<String> {
@@ -93,7 +97,8 @@ fn jti_of(jwt: &str) -> Result<String> {
 #[tokio::test]
 #[traced_test]
 async fn test_revoke_refresh_token_blocks_refresh() -> Result<()> {
-    let (domain_id, client_id, tokens) = device_tokens().await?;
+    let (domain_guard, client_id, tokens) = device_tokens().await?;
+    let domain_id = domain_guard.id.clone();
     let refresh = tokens["refresh_token"]
         .as_str()
         .ok_or_else(|| eyre!("no refresh_token in {tokens}"))?;
@@ -121,13 +126,15 @@ async fn test_revoke_refresh_token_blocks_refresh() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "invalid_grant");
+    domain_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_revoke_access_token_lists_jti_and_ends_session() -> Result<()> {
-    let (domain_id, client_id, tokens) = device_tokens().await?;
+    let (domain_guard, client_id, tokens) = device_tokens().await?;
+    let domain_id = domain_guard.id.clone();
     let access = tokens["access_token"]
         .as_str()
         .ok_or_else(|| eyre!("no access_token in {tokens}"))?;
@@ -163,13 +170,15 @@ async fn test_revoke_access_token_lists_jti_and_ends_session() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "invalid_grant");
+    domain_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_revoke_unknown_token_is_200_and_bad_client_is_401() -> Result<()> {
-    let (domain_id, client_id, _tokens) = device_tokens().await?;
+    let (domain_guard, client_id, _tokens) = device_tokens().await?;
+    let domain_id = domain_guard.id.clone();
 
     let (status, body) = post_revoke_form(
         &domain_id,
@@ -185,5 +194,6 @@ async fn test_revoke_unknown_token_is_200_and_bad_client_is_401() -> Result<()> 
     )
     .await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    domain_guard.delete().await?;
     Ok(())
 }

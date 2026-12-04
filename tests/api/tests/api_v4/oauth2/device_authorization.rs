@@ -22,14 +22,18 @@ use uuid::Uuid;
 
 use openstack_keystone_api_types::v4::oauth2_client::GrantType;
 
+use test_api::guard::ResourceGuard;
 use test_api::oauth2::*;
+use test_api::oauth2_browser::create_ready_domain;
 
 #[tokio::test]
 #[traced_test]
 async fn test_device_authorization_returns_rfc8628_shape() -> Result<()> {
+    let domain_guard = create_ready_domain("dev").await?;
+    let domain_id = domain_guard.id.clone();
     let provider_id = format!("device-grant-api-test-{}", Uuid::new_v4().simple());
     let (client_id, _secret) = register_client(
-        "default",
+        &domain_id,
         &provider_id,
         vec![GrantType::DeviceCode],
         vec!["openid".to_string()],
@@ -37,7 +41,7 @@ async fn test_device_authorization_returns_rfc8628_shape() -> Result<()> {
     )
     .await?;
 
-    let start = start_device_authorization("default", &client_id, Some("openid")).await?;
+    let start = start_device_authorization(&domain_id, &client_id, Some("openid")).await?;
 
     assert!(!start.device_code.is_empty());
     // "XXXX-XXXX" shape (ADR 0026 §7.C).
@@ -47,6 +51,7 @@ async fn test_device_authorization_returns_rfc8628_shape() -> Result<()> {
     assert!(start.expires_in > 0);
     assert!(start.interval > 0);
 
+    domain_guard.delete().await?;
     Ok(())
 }
 

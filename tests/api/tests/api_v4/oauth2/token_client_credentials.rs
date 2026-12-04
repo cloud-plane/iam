@@ -14,14 +14,17 @@
 //! Live-server `client_credentials` grant (RFC 6749 §4.4, ADR 0026 §5).
 
 use eyre::{Result, eyre};
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use serde_json::json;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::oauth2::{post_introspect_form, post_token_form};
 use test_api::oauth2_browser::*;
 
 struct Cc {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     secret: String,
@@ -29,7 +32,8 @@ struct Cc {
 
 /// A confidential `client_credentials` client with a bound mapping ruleset.
 async fn fixture(bind_ruleset: bool) -> Result<Cc> {
-    let domain_id = create_ready_domain("cc").await?;
+    let domain_id_guard = create_ready_domain("cc").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(
         &domain_id,
         json!({
@@ -49,6 +53,7 @@ async fn fixture(bind_ruleset: bool) -> Result<Cc> {
         .clone()
         .ok_or_else(|| eyre!("confidential client returned no secret"))?;
     Ok(Cc {
+        domain_id_guard,
         domain_id,
         client,
         secret,
@@ -83,6 +88,7 @@ async fn test_client_credentials_success_and_no_store() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(intro["active"], true, "{intro}");
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -100,6 +106,7 @@ async fn test_client_credentials_accepts_body_credentials() -> Result<()> {
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -113,6 +120,7 @@ async fn test_client_credentials_wrong_secret_is_invalid_client() -> Result<()> 
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert_eq!(body["error"], "invalid_client");
     assert_eq!(headers["cache-control"], "no-store");
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -124,6 +132,7 @@ async fn test_client_credentials_unknown_client_is_invalid_client() -> Result<()
         client_credentials_token(&cc.domain_id, "no-such-client", "whatever", None).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert_eq!(body["error"], "invalid_client");
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -131,11 +140,14 @@ async fn test_client_credentials_unknown_client_is_invalid_client() -> Result<()
 #[traced_test]
 async fn test_client_credentials_other_domain_is_invalid_client() -> Result<()> {
     let cc = fixture(true).await?;
-    let other = create_ready_domain("cc-other").await?;
+    let other_guard = create_ready_domain("cc-other").await?;
+    let other = other_guard.id.clone();
     let (status, _, body) =
         client_credentials_token(&other, &cc.client.client_id, &cc.secret, None).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert_eq!(body["error"], "invalid_client");
+    other_guard.delete().await?;
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -161,13 +173,15 @@ async fn test_client_credentials_scope_subset_and_excess() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_scope");
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_client_credentials_requires_grant_type() -> Result<()> {
-    let domain_id = create_ready_domain("cc-nogrant").await?;
+    let domain_id_guard = create_ready_domain("cc-nogrant").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(
         &domain_id,
         json!({
@@ -183,6 +197,7 @@ async fn test_client_credentials_requires_grant_type() -> Result<()> {
         client_credentials_token(&domain_id, &client.client_id, &secret, None).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "unauthorized_client");
+    domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -194,6 +209,7 @@ async fn test_client_credentials_without_mapping_ruleset_is_rejected() -> Result
         client_credentials_token(&cc.domain_id, &cc.client.client_id, &cc.secret, None).await?;
     assert!(status.is_client_error(), "{status}: {body}");
     assert!(body["access_token"].is_null());
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -230,6 +246,8 @@ async fn test_client_credentials_is_rate_limited_per_client() -> Result<()> {
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
+    cc.domain_id_guard.delete().await?;
+    other.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -248,5 +266,6 @@ async fn test_token_unsupported_grant_type() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "unsupported_grant_type");
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }

@@ -16,8 +16,10 @@
 //! code is redeemed (#1271).
 
 use eyre::Result;
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use serde_json::json;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::oauth2::{
@@ -26,13 +28,15 @@ use test_api::oauth2::{
 use test_api::oauth2_browser::*;
 
 struct Fixture {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     username: String,
 }
 
 async fn fixture() -> Result<Fixture> {
-    let domain_id = create_ready_domain("devreg").await?;
+    let domain_id_guard = create_ready_domain("devreg").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(
         &domain_id,
         json!({
@@ -45,6 +49,7 @@ async fn fixture() -> Result<Fixture> {
     .await?;
     let (_, username) = create_browser_user(&domain_id).await?;
     Ok(Fixture {
+        domain_id_guard,
         domain_id,
         client,
         username,
@@ -76,6 +81,7 @@ async fn test_device_poll_flood_is_rate_limited() -> Result<()> {
         }
     }
     assert!(limited > 0, "40 concurrent polls were never rate limited");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -100,5 +106,6 @@ async fn test_client_disabled_after_consent_gets_no_token() -> Result<()> {
         poll_device_token(&f.domain_id, &f.client.client_id, &start.device_code).await?;
     assert!(status.is_client_error(), "{status}: {body}");
     assert!(body["access_token"].is_null(), "{body}");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }

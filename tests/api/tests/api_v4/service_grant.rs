@@ -18,7 +18,9 @@
 //! management API and prove that a grant can not be redeemed, nor its
 //! grantee service identity assumed, through the public interface.
 
+use openstack_keystone_api_types::v3::domain::Domain;
 use std::time::Duration;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 
 use std::panic::AssertUnwindSafe;
 
@@ -42,6 +44,7 @@ const KEYSTONE_TOKEN: &str = "urn:openstack:params:oauth:token-type:keystone";
 const ACCESS_TOKEN: &str = "urn:ietf:params:oauth:token-type:access_token";
 
 struct Fixture {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     project_id: String,
     role_id: String,
@@ -99,7 +102,8 @@ const FOREIGN_SVID: &str = "spiffe://example.org/service/it-foreign/host/h1";
 /// Like [`fixture`], with the client's `spiffe_ids` set to the exact `svid`
 /// instead of a pattern unique to the client.
 async fn fixture_with_svid(svid: Option<&str>) -> Result<Fixture> {
-    let domain_id = create_ready_domain("sg").await?;
+    let domain_id_guard = create_ready_domain("sg").await?;
+    let domain_id = domain_id_guard.id.clone();
     let (user_id, user_name) = create_browser_user(&domain_id).await?;
 
     let (status, body) = admin_call(
@@ -164,6 +168,7 @@ async fn fixture_with_svid(svid: Option<&str>) -> Result<Fixture> {
     .await?;
 
     Ok(Fixture {
+        domain_id_guard,
         domain_id,
         project_id,
         role_id,
@@ -341,6 +346,7 @@ async fn test_grant_lifecycle() -> Result<()> {
         .await?;
     // Policy decides before a 404 can tell whether the id exists.
     assert_eq!(rsp.status(), StatusCode::FORBIDDEN);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -363,6 +369,7 @@ async fn test_delegatable_service_hides_spiffe_ids() -> Result<()> {
         .ok_or_else(|| eyre!("service not listed: {raw}"))?;
     assert_eq!(service["max_role_ids"], json!([f.role_id]));
     assert!(!raw.contains("spiffe"), "SPIFFE IDs leaked: {raw}");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -376,6 +383,7 @@ async fn test_create_requires_authentication() -> Result<()> {
         .send()
         .await?;
     assert_eq!(rsp.status(), StatusCode::UNAUTHORIZED);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -414,6 +422,7 @@ async fn test_create_rejects_unusable_input() -> Result<()> {
     }}))
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -459,6 +468,7 @@ async fn test_other_user_can_not_read_or_revoke_grant() -> Result<()> {
         .send()
         .await?;
     assert_eq!(rsp.status(), StatusCode::OK);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -493,6 +503,7 @@ async fn test_unauthenticated_caller_can_not_read_or_revoke_grant() -> Result<()
 
     let rsp = owner.client.get(url).send().await?;
     assert_eq!(rsp.status(), StatusCode::OK);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -531,6 +542,7 @@ async fn test_grant_can_not_be_redeemed_on_public_interface() -> Result<()> {
     let shown: Value = rsp.json().await?;
     assert_eq!(shown["service_grant"]["enabled"], true);
     assert!(shown["service_grant"]["last_redeemed_at"].is_null());
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -565,6 +577,7 @@ async fn test_public_interface_ignores_forged_identity() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert_eq!(body["error"], "invalid_client");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -593,6 +606,7 @@ async fn test_user_token_can_not_redeem_grant() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert_eq!(body["error"], "invalid_client");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -621,6 +635,7 @@ async fn test_unknown_grant_not_distinguishable_on_public_interface() -> Result<
     )
     .await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -702,7 +717,9 @@ async fn test_grant_can_be_redeemed_with_svid_on_internal_interface() -> Result<
         assert!(body["access_token"].is_null(), "{body}");
         Ok(())
     })
-    .await
+    .await?;
+    f.domain_id_guard.delete().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -737,6 +754,7 @@ async fn test_other_svid_can_not_redeem_grant() -> Result<()> {
         .await?;
     let shown: Value = rsp.json().await?;
     assert_eq!(shown["service_grant"]["enabled"], true, "{shown}");
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -817,7 +835,9 @@ async fn test_on_behalf_of_exchange_and_reexchange_over_mtls() -> Result<()> {
         assert!(body["access_token"].is_null(), "{body}");
         Ok(())
     })
-    .await
+    .await?;
+    f.domain_id_guard.delete().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -875,7 +895,9 @@ async fn test_delegated_bearer_is_accepted_only_with_the_actors_svid() -> Result
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         Ok(())
     })
-    .await
+    .await?;
+    f.domain_id_guard.delete().await?;
+    Ok(())
 }
 
 /// Deleting a domain deletes its clients: nothing can list them afterwards,
@@ -909,15 +931,19 @@ async fn test_domain_deletion_releases_the_spiffe_ids_of_its_clients() -> Result
         }
     };
 
-    let first = create_ready_domain("sg").await?;
+    let first_guard = create_ready_domain("sg").await?;
+    let first = first_guard.id.clone();
     let (status, body) = register(first.clone()).await?;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    let second = create_ready_domain("sg").await?;
+    let second_guard = create_ready_domain("sg").await?;
+    let second = second_guard.id.clone();
     let (status, body) = register(second.clone()).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
     delete_domain(&first).await?;
+    // Deleted by the test itself: no guard cleanup needed.
+    let _ = first_guard.into_inner();
 
     // The hook runs asynchronously.
     let mut last = (status, body);
@@ -929,5 +955,6 @@ async fn test_domain_deletion_releases_the_spiffe_ids_of_its_clients() -> Result
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     assert_eq!(last.0, StatusCode::CREATED, "{}", last.1);
+    second_guard.delete().await?;
     Ok(())
 }

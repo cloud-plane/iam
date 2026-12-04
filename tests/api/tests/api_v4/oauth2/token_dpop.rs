@@ -15,10 +15,12 @@
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use eyre::{Result, eyre};
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::common::TestClient;
@@ -136,13 +138,15 @@ async fn set_dpop(domain_id: &str, mode: &str) -> Result<Value> {
 }
 
 struct Cc {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client_id: String,
     secret: String,
 }
 
 async fn fixture() -> Result<Cc> {
-    let domain_id = create_ready_domain("dpop").await?;
+    let domain_id_guard = create_ready_domain("dpop").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(
         &domain_id,
         json!({
@@ -160,6 +164,7 @@ async fn fixture() -> Result<Cc> {
         .clone()
         .ok_or_else(|| eyre!("confidential client returned no secret"))?;
     Ok(Cc {
+        domain_id_guard,
         domain_id,
         client_id: client.client_id,
         secret,
@@ -174,6 +179,7 @@ async fn test_dpop_disabled_ignores_the_proof() -> Result<()> {
     let (status, _, body) = token(&cc.domain_id, &cc.client_id, &cc.secret, Some(&p)).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["token_type"], "Bearer");
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -229,6 +235,7 @@ async fn test_optional_dpop_binds_the_token_after_the_nonce_round_trip() -> Resu
     assert_eq!(intro["active"], true, "{intro}");
     assert_eq!(intro["token_type"], "DPoP");
     assert_eq!(intro["cnf"]["jkt"], jkt());
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -241,6 +248,7 @@ async fn test_required_dpop_rejects_a_request_without_a_proof() -> Result<()> {
     let (status, _, body) = token(&cc.domain_id, &cc.client_id, &cc.secret, None).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "invalid_dpop_proof");
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -259,6 +267,7 @@ async fn test_discovery_follows_the_domain_mode() -> Result<()> {
         doc["dpop_signing_alg_values_supported"],
         json!(["ES256", "RS256"])
     );
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -283,5 +292,6 @@ async fn test_settings_show_reports_the_stored_mode() -> Result<()> {
     let body: Value = rsp.json().await?;
     assert_eq!(body["settings"]["domain_id"], cc.domain_id.as_str());
     assert_eq!(body["settings"]["dpop"], "optional");
+    cc.domain_id_guard.delete().await?;
     Ok(())
 }

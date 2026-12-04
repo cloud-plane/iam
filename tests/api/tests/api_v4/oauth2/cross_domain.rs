@@ -15,7 +15,9 @@
 //! domain A is never honoured on domain B's OAuth2 endpoints.
 
 use eyre::Result;
+use openstack_keystone_api_types::v3::domain::Domain;
 use serde_json::json;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use test_api::oauth2_browser::*;
@@ -23,6 +25,7 @@ use test_api::oauth2_browser::*;
 const SESSION_COOKIE: &str = "keystone_oauth2_session";
 
 struct Side {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     user_id: String,
@@ -30,10 +33,12 @@ struct Side {
 }
 
 async fn side(prefix: &str) -> Result<Side> {
-    let domain_id = create_ready_domain(prefix).await?;
+    let domain_id_guard = create_ready_domain(prefix).await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(&domain_id, json!({})).await?;
     let (user_id, username) = create_browser_user(&domain_id).await?;
     Ok(Side {
+        domain_id_guard,
         domain_id,
         client,
         user_id,
@@ -64,6 +69,8 @@ async fn test_user_of_other_domain_cannot_log_in() -> Result<()> {
     let rsp = browser.login(&rsp.csrf()?, &a.username, PASSWORD).await?;
     assert_no_code(&rsp);
     assert!(rsp.is_login(), "{}: {}", rsp.status, rsp.body);
+    a.domain_id_guard.delete().await?;
+    b.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -87,6 +94,8 @@ async fn test_consent_session_of_other_domain_is_rejected() -> Result<()> {
     let rsp = foreign.consent(&csrf, "allow", false).await?;
     assert_no_code(&rsp);
     assert!(rsp.status.is_client_error(), "{}: {}", rsp.status, rsp.body);
+    a.domain_id_guard.delete().await?;
+    b.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -109,6 +118,8 @@ async fn test_mfa_session_of_other_domain_is_rejected() -> Result<()> {
     let rsp = foreign.mfa(&csrf, &totp_now(&seed)?).await?;
     assert_no_code(&rsp);
     assert!(rsp.status.is_client_error(), "{}: {}", rsp.status, rsp.body);
+    a.domain_id_guard.delete().await?;
+    b.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -125,5 +136,7 @@ async fn test_authorization_code_of_other_domain_is_not_redeemable() -> Result<(
     // Redeem A's code on B's token endpoint, with B's client.
     let (status, body) = exchange_code(&b.domain_id, &b.client.client_id, &code, &verifier).await?;
     assert!(status.is_client_error(), "{status}: {body}");
+    a.domain_id_guard.delete().await?;
+    b.domain_id_guard.delete().await?;
     Ok(())
 }

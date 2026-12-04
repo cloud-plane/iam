@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use openstack_keystone_api_types::v4::oauth2_client::GrantType;
 
+use test_api::guard::ResourceGuard;
 use test_api::oauth2::*;
 
 use super::revoke::device_tokens;
@@ -47,7 +48,8 @@ async fn introspector(domain_id: &str) -> Result<(String, String)> {
 #[tokio::test]
 #[traced_test]
 async fn test_introspect_access_token_active_then_revoked() -> Result<()> {
-    let (domain_id, client_id, tokens) = device_tokens().await?;
+    let (domain_guard, client_id, tokens) = device_tokens().await?;
+    let domain_id = domain_guard.id.clone();
     let (rs_id, rs_secret) = introspector(&domain_id).await?;
     let access = tokens["access_token"]
         .as_str()
@@ -81,13 +83,15 @@ async fn test_introspect_access_token_active_then_revoked() -> Result<()> {
         post_introspect_form(&domain_id, &rs_id, &rs_secret, &[("token", access)]).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, serde_json::json!({"active": false}));
+    domain_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_introspect_refresh_token_active_then_revoked() -> Result<()> {
-    let (domain_id, client_id, tokens) = device_tokens().await?;
+    let (domain_guard, client_id, tokens) = device_tokens().await?;
+    let domain_id = domain_guard.id.clone();
     let (rs_id, rs_secret) = introspector(&domain_id).await?;
     let refresh = tokens["refresh_token"]
         .as_str()
@@ -112,13 +116,15 @@ async fn test_introspect_refresh_token_active_then_revoked() -> Result<()> {
         post_introspect_form(&domain_id, &rs_id, &rs_secret, &[("token", refresh)]).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, serde_json::json!({"active": false}));
+    domain_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_introspect_unknown_token_inactive_and_public_client_rejected() -> Result<()> {
-    let (domain_id, public_id, _tokens) = device_tokens().await?;
+    let (domain_guard, public_id, _tokens) = device_tokens().await?;
+    let domain_id = domain_guard.id.clone();
     let (rs_id, rs_secret) = introspector(&domain_id).await?;
 
     let (status, body) =
@@ -130,5 +136,6 @@ async fn test_introspect_unknown_token_inactive_and_public_client_rejected() -> 
     let (status, _) =
         post_introspect_form(&domain_id, &public_id, "", &[("token", "nope")]).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    domain_guard.delete().await?;
     Ok(())
 }

@@ -16,8 +16,10 @@
 //! (`POST /device/mfa`).
 
 use eyre::{Result, eyre};
+use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use serde_json::json;
+use test_api::guard::{AsyncResourceGuard, ResourceGuard};
 use tracing_test::traced_test;
 
 use openstack_keystone_api_types::v4::oauth2_client::GrantType;
@@ -28,6 +30,7 @@ use test_api::oauth2::{
 use test_api::oauth2_browser::*;
 
 struct Fixture {
+    domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
     username: String,
@@ -35,11 +38,13 @@ struct Fixture {
 }
 
 async fn fixture() -> Result<Fixture> {
-    let domain_id = create_ready_domain("mfa").await?;
+    let domain_id_guard = create_ready_domain("mfa").await?;
+    let domain_id = domain_id_guard.id.clone();
     let client = create_browser_client(&domain_id, json!({})).await?;
     let (user_id, username) = create_browser_user(&domain_id).await?;
     let seed = enroll_totp(&user_id).await?;
     Ok(Fixture {
+        domain_id_guard,
         domain_id,
         client,
         username,
@@ -89,6 +94,7 @@ async fn test_totp_user_gets_mfa_step_and_amr_otp() -> Result<()> {
         Some(claims["nonce"].as_str()),
         Some(params.nonce.as_deref())
     );
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -105,6 +111,7 @@ async fn test_wrong_totp_code_is_rejected_and_form_rerendered() -> Result<()> {
     // The right code still works afterwards (within the attempt budget).
     let rsp = browser.mfa(&rsp.csrf()?, &totp_now(&f.seed)?).await?;
     assert!(rsp.is_consent(), "{}: {}", rsp.status, rsp.body);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -129,6 +136,7 @@ async fn test_totp_attempts_are_capped() -> Result<()> {
     let rsp = browser.mfa(&csrf, &totp_now(&f.seed)?).await?;
     assert!(rsp.location_param("code").is_none());
     assert!(!rsp.is_consent(), "{}", rsp.body);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -143,6 +151,7 @@ async fn test_mfa_without_password_step_is_rejected() -> Result<()> {
     let rsp = browser.mfa(&rsp.csrf()?, &totp_now(&f.seed)?).await?;
     assert_eq!(rsp.status, StatusCode::BAD_REQUEST, "{}", rsp.body);
     assert!(rsp.location_param("code").is_none());
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -156,6 +165,7 @@ async fn test_user_without_totp_skips_mfa() -> Result<()> {
     let rsp = browser.authorize(&params).await?;
     let rsp = browser.login(&rsp.csrf()?, &plain, PASSWORD).await?;
     assert!(rsp.is_consent(), "{}: {}", rsp.status, rsp.body);
+    f.domain_id_guard.delete().await?;
     Ok(())
 }
 
@@ -207,5 +217,6 @@ async fn test_device_flow_totp_step() -> Result<()> {
             "{claims}"
         );
     }
+    f.domain_id_guard.delete().await?;
     Ok(())
 }

@@ -21,6 +21,7 @@ use reqwest::StatusCode;
 use tracing_test::traced_test;
 use uuid::Uuid;
 
+use test_api::guard::ResourceGuard;
 use test_api::oauth2::*;
 
 #[tokio::test]
@@ -31,7 +32,8 @@ async fn test_discovery_document_lists_adr0026_endpoints_and_grants() -> Result<
     // signing keys -- use a domain actually created through the API so
     // `jwks`/`well-known` have something to serve.
     let domain_name = format!("discovery-test-{}", Uuid::new_v4().simple());
-    let domain_id = create_test_domain(&domain_name).await?;
+    let domain_guard = create_test_domain(&domain_name).await?;
+    let domain_id = domain_guard.id.clone();
 
     // Key provisioning happens off an async event dispatch (same race
     // `tools/start-api.sh` polls around for `default`), so poll here too.
@@ -112,6 +114,7 @@ async fn test_discovery_document_lists_adr0026_endpoints_and_grants() -> Result<
         serde_json::json!(["client_secret_basic", "client_secret_post", "none"])
     );
 
+    domain_guard.delete().await?;
     Ok(())
 }
 
@@ -127,7 +130,8 @@ async fn test_discovery_document_not_found_for_unprovisioned_domain() -> Result<
 #[traced_test]
 async fn test_discovery_issuer_self_consistent() -> Result<()> {
     let domain_name = format!("discovery-interop-{}", Uuid::new_v4().simple());
-    let domain_id = create_test_domain(&domain_name).await?;
+    let domain_guard = create_test_domain(&domain_name).await?;
+    let domain_id = domain_guard.id.clone();
 
     let mut status = StatusCode::NOT_FOUND;
     for _ in 0..30 {
@@ -151,5 +155,6 @@ async fn test_discovery_issuer_self_consistent() -> Result<()> {
             .await?;
     assert_eq!(fetched["issuer"], doc["issuer"]);
     assert!(fetched["token_endpoint"].is_string());
+    domain_guard.delete().await?;
     Ok(())
 }

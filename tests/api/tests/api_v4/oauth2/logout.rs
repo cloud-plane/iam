@@ -21,6 +21,7 @@ use tracing_test::traced_test;
 use uuid::Uuid;
 
 use test_api::common::TestClient;
+use test_api::guard::ResourceGuard;
 use test_api::oauth2::create_test_domain;
 
 async fn create_client(domain_id: &str, extra: Value) -> Result<(StatusCode, Value)> {
@@ -56,7 +57,9 @@ async fn create_client(domain_id: &str, extra: Value) -> Result<(StatusCode, Val
 #[tokio::test]
 #[traced_test]
 async fn test_client_logout_endpoints_round_trip() -> Result<()> {
-    let domain_id = create_test_domain(&format!("logout-test-{}", Uuid::new_v4().simple())).await?;
+    let domain_guard =
+        create_test_domain(&format!("logout-test-{}", Uuid::new_v4().simple())).await?;
+    let domain_id = domain_guard.id.clone();
     let (status, body) = create_client(
         &domain_id,
         json!({
@@ -79,13 +82,16 @@ async fn test_client_logout_endpoints_round_trip() -> Result<()> {
         "https://rp.example.com/frontchannel"
     );
     assert_eq!(client["frontchannel_logout_session_required"], true);
+    domain_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_client_session_required_needs_a_logout_uri() -> Result<()> {
-    let domain_id = create_test_domain(&format!("logout-test-{}", Uuid::new_v4().simple())).await?;
+    let domain_guard =
+        create_test_domain(&format!("logout-test-{}", Uuid::new_v4().simple())).await?;
+    let domain_id = domain_guard.id.clone();
     for extra in [
         json!({"backchannel_logout_session_required": true}),
         json!({"frontchannel_logout_session_required": true}),
@@ -94,5 +100,6 @@ async fn test_client_session_required_needs_a_logout_uri() -> Result<()> {
         let (status, body) = create_client(&domain_id, extra.clone()).await?;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{extra}: {body}");
     }
+    domain_guard.delete().await?;
     Ok(())
 }

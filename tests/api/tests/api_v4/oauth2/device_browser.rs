@@ -26,14 +26,18 @@ use uuid::Uuid;
 
 use openstack_keystone_api_types::v4::oauth2_client::GrantType;
 
+use test_api::guard::ResourceGuard;
 use test_api::oauth2::*;
+use test_api::oauth2_browser::create_ready_domain;
 
 #[tokio::test]
 #[traced_test]
 async fn test_device_browser_full_flow_grants_and_polls_succeed() -> Result<()> {
+    let domain_guard = create_ready_domain("dev").await?;
+    let domain_id = domain_guard.id.clone();
     let provider_id = format!("device-browser-test-{}", Uuid::new_v4().simple());
     let (client_id, _secret) = register_client(
-        "default",
+        &domain_id,
         &provider_id,
         vec![GrantType::DeviceCode],
         vec!["openid".to_string()],
@@ -43,9 +47,9 @@ async fn test_device_browser_full_flow_grants_and_polls_succeed() -> Result<()> 
 
     let username = format!("device-browser-user-{}", Uuid::new_v4().simple());
     let password = "S3cur3P@ssw0rd!";
-    create_test_user("default", &username, password).await?;
+    create_test_user(&domain_id, &username, password).await?;
 
-    let start = start_device_authorization("default", &client_id, Some("openid")).await?;
+    let start = start_device_authorization(&domain_id, &client_id, Some("openid")).await?;
 
     // No pre-consent poll here (unlike other tests): the RFC 8628 §3.5
     // `interval` slow-down check compares against the *previous* poll
@@ -53,7 +57,7 @@ async fn test_device_browser_full_flow_grants_and_polls_succeed() -> Result<()> 
     // start that clock and could make the post-consent poll below spuriously
     // get `slow_down` instead of the access token. `authorization_pending`
     // is covered independently by `token_device_grant.rs`.
-    let session = DeviceBrowserSession::new("default")?;
+    let session = DeviceBrowserSession::new(&domain_id)?;
 
     let (status, entry_html) = session.get_entry().await?;
     assert_eq!(status, StatusCode::OK);
@@ -89,20 +93,23 @@ async fn test_device_browser_full_flow_grants_and_polls_succeed() -> Result<()> 
     assert_eq!(status, StatusCode::OK);
     assert!(result_html.contains("Device connected"));
 
-    let (status, body) = poll_device_token("default", &client_id, &start.device_code).await?;
+    let (status, body) = poll_device_token(&domain_id, &client_id, &start.device_code).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(body["access_token"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(body["id_token"].as_str().is_some_and(|s| !s.is_empty()));
 
+    domain_guard.delete().await?;
     Ok(())
 }
 
 #[tokio::test]
 #[traced_test]
 async fn test_device_browser_deny_consent_polls_access_denied() -> Result<()> {
+    let domain_guard = create_ready_domain("dev").await?;
+    let domain_id = domain_guard.id.clone();
     let provider_id = format!("device-browser-deny-test-{}", Uuid::new_v4().simple());
     let (client_id, _secret) = register_client(
-        "default",
+        &domain_id,
         &provider_id,
         vec![GrantType::DeviceCode],
         vec!["openid".to_string()],
@@ -112,11 +119,11 @@ async fn test_device_browser_deny_consent_polls_access_denied() -> Result<()> {
 
     let username = format!("device-browser-deny-user-{}", Uuid::new_v4().simple());
     let password = "S3cur3P@ssw0rd!";
-    create_test_user("default", &username, password).await?;
+    create_test_user(&domain_id, &username, password).await?;
 
-    let start = start_device_authorization("default", &client_id, Some("openid")).await?;
+    let start = start_device_authorization(&domain_id, &client_id, Some("openid")).await?;
 
-    let session = DeviceBrowserSession::new("default")?;
+    let session = DeviceBrowserSession::new(&domain_id)?;
     session.get_entry().await?;
     let (_, login_html) = session.submit_user_code(&start.user_code).await?;
     let login_csrf = extract_hidden_value(&login_html, "csrf_token")
@@ -131,10 +138,11 @@ async fn test_device_browser_deny_consent_polls_access_denied() -> Result<()> {
     assert_eq!(status, StatusCode::OK);
     assert!(result_html.contains("Request denied"));
 
-    let (status, body) = poll_device_token("default", &client_id, &start.device_code).await?;
+    let (status, body) = poll_device_token(&domain_id, &client_id, &start.device_code).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "access_denied");
 
+    domain_guard.delete().await?;
     Ok(())
 }
 
@@ -151,9 +159,11 @@ async fn test_device_browser_wrong_user_code_shows_error_not_500() -> Result<()>
 #[tokio::test]
 #[traced_test]
 async fn test_device_browser_wrong_password_rejected_without_consuming_code() -> Result<()> {
+    let domain_guard = create_ready_domain("dev").await?;
+    let domain_id = domain_guard.id.clone();
     let provider_id = format!("device-browser-badpw-test-{}", Uuid::new_v4().simple());
     let (client_id, _secret) = register_client(
-        "default",
+        &domain_id,
         &provider_id,
         vec![GrantType::DeviceCode],
         vec!["openid".to_string()],
@@ -162,11 +172,11 @@ async fn test_device_browser_wrong_password_rejected_without_consuming_code() ->
     .await?;
 
     let username = format!("device-browser-badpw-user-{}", Uuid::new_v4().simple());
-    create_test_user("default", &username, "S3cur3P@ssw0rd!").await?;
+    create_test_user(&domain_id, &username, "S3cur3P@ssw0rd!").await?;
 
-    let start = start_device_authorization("default", &client_id, Some("openid")).await?;
+    let start = start_device_authorization(&domain_id, &client_id, Some("openid")).await?;
 
-    let session = DeviceBrowserSession::new("default")?;
+    let session = DeviceBrowserSession::new(&domain_id)?;
     session.get_entry().await?;
     let (_, login_html) = session.submit_user_code(&start.user_code).await?;
     let login_csrf = extract_hidden_value(&login_html, "csrf_token")
@@ -180,9 +190,10 @@ async fn test_device_browser_wrong_password_rejected_without_consuming_code() ->
 
     // The device_code must still be usable -- a failed login attempt must
     // not have consumed/invalidated the grant.
-    let (status, body) = poll_device_token("default", &client_id, &start.device_code).await?;
+    let (status, body) = poll_device_token(&domain_id, &client_id, &start.device_code).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "authorization_pending");
 
+    domain_guard.delete().await?;
     Ok(())
 }
