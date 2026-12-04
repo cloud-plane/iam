@@ -141,7 +141,7 @@ fn generate_rsa2048() -> Result<GeneratedKey, KeygenError> {
 
     let kind = KeyKind::Rsa2048;
     let private =
-        rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).map_err(|e| backend(kind, e))?;
+        rsa::PrivateKey::new(&mut rand::rngs::SysRng, 2048).map_err(|e| backend(kind, e))?;
     let private_pkcs8 = Zeroizing::new(
         private
             .to_pkcs8_der()

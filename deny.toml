@@ -70,7 +70,6 @@ feature-depth = 1
 # A list of advisory IDs to ignore. Note that ignored advisories will still
 # output a note when they are encountered.
 ignore = [
-    { id = "RUSTSEC-2023-0071", reason = "rsa have still not released update"},
     #{ id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.x via elliptic-curve/rsa has no patch; see supply-chain/vex"},
     # zstd/zstd-safe advisories: drop once wasmtime moves to zstd >=0.14.3 / zstd-safe >=8.2.0
     { id = "RUSTSEC-2026-0398", reason = "zstd via wasmtime-internal-cache, which only uses encode_all/decode_all; affected API/feature not used" },

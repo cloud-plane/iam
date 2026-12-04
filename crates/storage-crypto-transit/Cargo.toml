@@ -30,5 +30,6 @@ openstack-keystone-storage-crypto = { workspace = true, features = ["software-si
 tokio = { workspace = true, features = ["rt"] }
 httpmock.workspace = true
 openstack-keystone-tls-provider.workspace = true
-rsa = { workspace = true, features = ["sha2"] }
+rand.workspace = true
 rcgen.workspace = true
+rsa.workspace = true

@@ -168,7 +168,7 @@ mod tests {
     use super::*;
 
     fn keypair(bits: usize) -> (Vec<u8>, SoftwareSiteKey) {
-        let key = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, bits).unwrap();
+        let key = rsa::PrivateKey::new(&mut rand::rngs::SysRng, bits).unwrap();
         let public = key.to_public_key().to_public_key_der().unwrap();
         let private = key.to_pkcs8_der().unwrap();
         (
@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn rejects_small_private_key() {
-        let key = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 1024).unwrap();
+        let key = rsa::PrivateKey::new(&mut rand::rngs::SysRng, 1024).unwrap();
         let der = key.to_pkcs8_der().unwrap();
         assert!(matches!(
             SoftwareSiteKey::from_pkcs8_der(der.as_bytes()),
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn small_keys_and_bad_names_are_refused() {
-        let small = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 1024).unwrap();
+        let small = rsa::PrivateKey::new(&mut rand::rngs::SysRng, 1024).unwrap();
         let public = small.to_public_key().to_public_key_der().unwrap();
         assert!(wrap_dek_for_site(public.as_bytes(), &[0u8; 32], &B).is_err());
         let (public, _) = keypair(2048);

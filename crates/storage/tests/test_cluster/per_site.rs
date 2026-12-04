@@ -32,7 +32,7 @@ impl SiteFiles {
     fn new() -> Self {
         let dir = TempDir::new().unwrap();
         for name in ["a", "b", "c", "escrow"] {
-            let key = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap();
+            let key = rsa::PrivateKey::new(&mut rand::rngs::SysRng, 2048).unwrap();
             std::fs::write(
                 dir.path().join(format!("{name}.pub")),
                 key.to_public_key()

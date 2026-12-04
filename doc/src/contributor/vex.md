@@ -13,24 +13,7 @@ justification.
 
 | Advisory                                                                                 | Component             | Status               | Summary                                                                                                                                                                                                                                                     |
 | ---------------------------------------------------------------------------------------- | --------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071) (Marvin, `rsa`)    | `rsa` 0.9.10          | `affected`           | Exposed only when an operator opts into RS256 signing; the default is ES256. No patched release exists.                                                                                                                                                      |
 | [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387) (`crypto-bigint`)  | `crypto-bigint` 0.5.5 | `affected`           | Reached only through `jsonwebtoken`'s `rust_crypto` backend (`p256`/`ecdsa` 0.13), which signs the default ES256 tokens. The operations the advisory names run on secret scalars. Remote exploitation is judged impractical; residual risk accepted until `jsonwebtoken` moves to a patched `p256`. |
-
-## `rsa` review (RUSTSEC-2023-0071)
-
-- **Private-key operations** happen only when Keystone signs with RSA:
-  `key-repository/src/asymmetric/jwt_bridge.rs` loads the key for
-  `jsonwebtoken`, which signs RS256 through the `rsa` crate. That is reached
-  by the OAuth2 per-domain signing keys when `signing_algorithm = RS256`
-  (default `ES256`, ADR 0026 §3) and by the JWS token driver with an RS256 key
-  (TOK-2).
-- **Public-key operations** (RS256 DPoP proof verification in
-  `core/src/oauth2_client/dpop.rs`, federation JWKS, JWKS publication in
-  `oauth2_key/jwks.rs`) do not use the private exponent and are not exposed.
-- Signing is a server-side operation on server-built payloads, and the
-  timing of token issuance is only observable through the issuing endpoint.
-  The advisory's own workaround is to avoid `rsa` where an attacker can
-  observe timing, so the operator guidance is to keep ES256.
 
 ## `crypto-bigint` review (RUSTSEC-2026-0387)
 
@@ -40,9 +23,8 @@ secret values, depending on compiler and target CPU.
 
 - **Where 0.5.5 comes from.** Only `elliptic-curve` 0.13, reached through
   `p256` 0.13, `p384` 0.13 and `ecdsa` 0.16, which `jsonwebtoken` pulls in
-  with its `rust_crypto` backend. `rsa` 0.9 does not use `crypto-bigint`: it
-  does its big-number arithmetic with `num-bigint-dig`, so this advisory does
-  not touch RS256 (that is RUSTSEC-2023-0071 above).
+  with its `rust_crypto` backend. `rsa` 0.10 uses `crypto-bigint` 0.7, which is patched, so this
+  advisory does not touch RS256.
 - **Keystone's own code is on the patched line.** The workspace depends on
   `p256` 0.14, which uses `crypto-bigint` 0.7. ES256 key generation
   (`key-repository/src/asymmetric/keygen.rs`) and the JWKS and verifying-key

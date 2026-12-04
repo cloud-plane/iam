@@ -99,25 +99,25 @@ mod imp {
 #[cfg(all(not(feature = "fips"), feature = "ring"))]
 mod imp {
     #[cfg(feature = "software-site-key")]
-    use rsa::RsaPrivateKey;
+    use rsa::PrivateKey as RsaPrivateKey;
     #[cfg(feature = "software-site-key")]
     use rsa::pkcs8::DecodePrivateKey;
     use rsa::pkcs8::DecodePublicKey;
     use rsa::sha2::Sha256;
     use rsa::traits::PublicKeyParts;
-    use rsa::{Oaep, RsaPublicKey};
+    use rsa::{Oaep, PublicKey};
 
     use super::*;
 
     pub(crate) fn encrypt(spki_der: &[u8], msg: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        let key = RsaPublicKey::from_public_key_der(spki_der)
+        let key = PublicKey::from_public_key_der(spki_der)
             .map_err(|e| CryptoError::SiteWrap(format!("public key rejected: {e}")))?;
         if key.size() * 8 < MIN_RSA_BITS {
             return Err(CryptoError::SiteWrap(
                 "RSA key smaller than 2048 bits".into(),
             ));
         }
-        key.encrypt(&mut rsa::rand_core::OsRng, Oaep::new::<Sha256>(), msg)
+        key.encrypt(&mut rand::rngs::SysRng, Oaep::<Sha256>::new(), msg)
             .map_err(|e| CryptoError::SiteWrap(format!("OAEP encryption failed: {e}")))
     }
 
@@ -140,7 +140,7 @@ mod imp {
 
         pub(crate) fn decrypt(&self, ct: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
             self.0
-                .decrypt(Oaep::new::<Sha256>(), ct)
+                .decrypt(Oaep::<Sha256>::new(), ct)
                 .map(Zeroizing::new)
                 .map_err(|_| CryptoError::SiteUnwrap("OAEP decryption failed".into()))
         }

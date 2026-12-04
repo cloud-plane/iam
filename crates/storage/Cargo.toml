@@ -91,8 +91,8 @@ config = { workspace = true, features = ["ini"] }
 criterion = { workspace = true, features = ["async_tokio"] }
 cryptoki.workspace = true
 rcgen.workspace = true
-rsa = { workspace = true, features = ["pem", "sha2"] }
 reserve-port.workspace = true
+rsa.workspace = true
 rustls.workspace = true
 serial_test.workspace = true
 temp-env.workspace = true

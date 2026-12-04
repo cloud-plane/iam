@@ -500,7 +500,6 @@ mod tests {
     use super::*;
     use jsonwebtoken::{EncodingKey, crypto};
     use p256::elliptic_curve::sec1::ToSec1Point as _;
-    use p256::pkcs8::DecodePrivateKey as _;
     use rsa::pkcs8::DecodePrivateKey as RsaDecodePrivateKey;
     use rsa::traits::PublicKeyParts as _;
     use serde_json::json;
@@ -581,11 +580,11 @@ iInRUT3PWlw/HKU=
     }
 
     fn rsa_jwk(pem: &str) -> Map<String, Value> {
-        let key = rsa::RsaPrivateKey::from_pkcs8_pem(pem).unwrap();
+        let key = rsa::PrivateKey::from_pkcs8_pem(pem).unwrap();
         json!({
             "kty": "RSA",
-            "n": b64(&key.n().to_bytes_be()),
-            "e": b64(&key.e().to_bytes_be()),
+            "n": b64(&key.n().to_be_bytes_trimmed_vartime()),
+            "e": b64(&key.e().to_be_bytes_trimmed_vartime()),
         })
         .as_object()
         .unwrap()

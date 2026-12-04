@@ -11,11 +11,53 @@ who = "Artem Goncharov <artem.goncharov@gmail.com>"
 criteria = "safe-to-deploy"
 delta = "8.0.0 -> 8.0.1"
 
+[[audits.cookie]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.18.2 -> 0.18.3"
+notes = "Only switch of rng"
+
 [[audits.crc32fast]]
 who = "Artem Goncharov <artem.goncharov@gmail.com>"
 criteria = "safe-to-deploy"
 delta = "1.5.2 -> 1.5.3"
 notes = "Deps update, no new unsafe code, changes to existing unsafe look sane"
+
+[[audits.crypto-bigint]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.7.10 -> 0.7.11"
+notes = "No new unsafe code, changes look sane."
+
+[[audits.crypto-glue]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.2.2 -> 0.2.3"
+notes = "No new unsafe code, changes look sane."
+
+[[audits.ctutils]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.4.6 -> 0.4.8"
+notes = "No new unsafe code, changes look sane."
+
+[[audits.display-more]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.2.6 -> 0.2.7"
+notes = "Mostly only drop of chrono dep"
+
+[[audits.fjall]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "3.1.12 -> 3.1.13"
+notes = "No new unsafe code, looks sane"
+
+[[audits.form_urlencoded]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "1.2.2 -> 1.2.3"
+notes = "No sensible code changes at all."
 
 [[audits.futures]]
 who = "Artem Goncharov <artem.goncharov@gmail.com>"
@@ -59,10 +101,28 @@ criteria = "safe-to-deploy"
 version = "0.3.34"
 notes = "Full read with AI assistance. Unsafe confined to the standard Arc-based RawWaker vtable (refcounts balanced via ManuallyDrop), noop waker (repr(transparent) cast) and FutureObj lifetime erasure with matching Box drop. No build.rs, fs, net or process access."
 
+[[audits.mac_address]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "1.2.1 -> 1.2.2"
+notes = "Only deps updated"
+
 [[audits.minijinja]]
 who = "Artem Goncharov <artem.goncharov@gmail.com>"
 criteria = "safe-to-deploy"
 delta = "2.24.0 -> 3.0.1"
+
+[[audits.nix]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.31.3 -> 0.32.0"
+notes = "Unsafe code is present, but also clearly described in comments and docs."
+
+[[audits.notify-types]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "2.1.0 -> 2.3.1"
+notes = "No new unsafe code, looks sane."
 
 [[audits.openraft]]
 who = "Artem Goncharov <artem.goncharov@gmail.com>"
@@ -104,10 +164,28 @@ who = "Artem Goncharov <artem.goncharov@gmail.com>"
 criteria = "safe-to-deploy"
 delta = "0.33.0 -> 0.33.1"
 
+[[audits.pkcs1]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.8.0-rc.5 -> 0.8.0"
+notes = "No new unsafe code, changes look sane."
+
 [[audits.proptest]]
 who = "Artem Goncharov <artem.goncharov@gmail.com>"
 criteria = "safe-to-run"
 delta = "1.11.0 -> 1.12.0"
+
+[[audits.prost]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.14.4 -> 0.14.6"
+notes = "No sensitive code changes at all."
+
+[[audits.prost-derive]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.14.4 -> 0.14.6"
+notes = "No unsafe code, looks sane."
 
 [[audits.pulldown-cmark]]
 who = "Artem Goncharov <artem.goncharov@gmail.com>"
@@ -132,6 +210,37 @@ who = "Artem Goncharov <artem.goncharov@gmail.com>"
 criteria = "safe-to-run"
 delta = "0.4.0 -> 0.5.0"
 
+[[audits.rsa]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.10.0-rc.19 -> 0.10.0"
+notes = "No new unsafe code, looks sane"
+
+[[audits.rstest]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-run"
+delta = "0.28.0 -> 0.29.1"
+notes = "No new unsafe code, look sane."
+
+[[audits.rstest_macros]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-run"
+delta = "0.28.0 -> 0.29.1"
+notes = "No new unsafe code."
+
+[[audits.rustls-pki-types]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "1.15.1 -> 1.16.0"
+notes = """
+The only new unsafe code looks safe:
++    match s.as_bytes() {
++        // SAFETY: `rest` is `s` minus a final ASCII byte, so is still valid UTF-8.
++        [rest @ .., b'.'] => unsafe { str::from_utf8_unchecked(rest) },
++        _ => s,
++    }
+"""
+
 [[audits.sea-orm-arrow]]
 who = "Artem Goncharov <artem.goncharov@gmail.com>"
 criteria = "safe-to-deploy"
@@ -151,6 +260,18 @@ delta = "0.3.0 -> 0.3.1"
 who = "Artem Goncharov <artem.goncharov@gmail.com>"
 criteria = "safe-to-deploy"
 delta = "0.26.5 -> 0.26.6"
+
+[[audits.typed-path]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.12.4 -> 0.13.0"
+notes = "No new unsafe code, changes look safe."
+
+[[audits.url-macro]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.2.5 -> 0.2.6"
+notes = "Code cleanup"
 
 [[audits.utoipa-swagger-ui]]
 who = "Artem Goncharov <artem.goncharov@gmail.com>"
@@ -581,7 +702,7 @@ end = "2027-10-15"
 
 [[trusted.num-iter]]
 criteria = "safe-to-deploy"
-user-id = 539 # Josh Stone (cuviper)
+user-id = 539
 start = "2019-05-20"
 end = "2027-10-15"
 
