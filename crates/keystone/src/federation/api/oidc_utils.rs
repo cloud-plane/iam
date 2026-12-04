@@ -23,7 +23,7 @@ use jsonwebtoken::{
     Algorithm, DecodingKey, Header, TokenData, Validation, decode, decode_header, jwk::JwkSet,
 };
 use secrecy::SecretString;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -31,7 +31,7 @@ use super::error::OidcError;
 
 /// Subset of the OIDC Provider Metadata we actually use.
 #[derive(Debug, Deserialize)]
-pub(super) struct OidcProviderMetadata {
+pub(crate) struct OidcProviderMetadata {
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
@@ -41,15 +41,44 @@ pub(super) struct OidcProviderMetadata {
     pub end_session_endpoint: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct JwksProviderMetadata {
+    issuer: String,
+    jwks_uri: String,
+}
+
 /// Fetch and parse OIDC discovery metadata from
 /// `{issuer_url}/.well-known/openid-configuration`.
 ///
 /// Validates per RFC 8414 §3 that the returned `issuer` matches the URL used
 /// for discovery.
-pub(super) async fn discover(
+pub(crate) async fn discover(
     issuer_url: &str,
     client: &reqwest::Client,
 ) -> Result<OidcProviderMetadata, OidcError> {
+    discover_metadata(issuer_url, client, |metadata: &OidcProviderMetadata| {
+        &metadata.issuer
+    })
+    .await
+}
+
+/// Discover only the JWKS URI without requiring browser-flow endpoints.
+pub(crate) async fn discover_jwks(
+    issuer_url: &str,
+    client: &reqwest::Client,
+) -> Result<String, OidcError> {
+    let metadata = discover_metadata(issuer_url, client, |metadata: &JwksProviderMetadata| {
+        &metadata.issuer
+    })
+    .await?;
+    Ok(metadata.jwks_uri)
+}
+
+async fn discover_metadata<T: DeserializeOwned>(
+    issuer_url: &str,
+    client: &reqwest::Client,
+    issuer: fn(&T) -> &str,
+) -> Result<T, OidcError> {
     let base = issuer_url.trim_end_matches('/');
     let url = format!("{base}/.well-known/openid-configuration");
     let metadata = client
@@ -59,13 +88,13 @@ pub(super) async fn discover(
         .map_err(OidcError::from)?
         .error_for_status()
         .map_err(OidcError::from)?
-        .json::<OidcProviderMetadata>()
+        .json::<T>()
         .await
         .map_err(OidcError::from)?;
 
     // RFC 8414 §3: issuer in the document MUST match the URL used for
     // discovery.
-    let returned_issuer = metadata.issuer.trim_end_matches('/');
+    let returned_issuer = issuer(&metadata).trim_end_matches('/');
     if returned_issuer != base {
         return Err(OidcError::IssuerMismatch {
             expected: base.to_string(),
@@ -186,7 +215,7 @@ pub(super) async fn exchange_code(
 }
 
 /// Fetch a JWKS from the given URI.
-pub(super) async fn fetch_jwks(
+pub(crate) async fn fetch_jwks(
     jwks_uri: &str,
     client: &reqwest::Client,
 ) -> Result<JwkSet, OidcError> {
@@ -335,7 +364,7 @@ fn check_nonce(
 
 /// Build a `reqwest::Client` with redirect following disabled (SSRF guard)
 /// and a reasonable default timeout to prevent resource exhaustion.
-pub(super) fn build_http_client() -> Result<reqwest::Client, OidcError> {
+pub(crate) fn build_http_client() -> Result<reqwest::Client, OidcError> {
     openstack_keystone_tls_provider::install_default();
     reqwest::ClientBuilder::new()
         .redirect(reqwest::redirect::Policy::none())
@@ -356,8 +385,7 @@ pub(super) struct TrustedIssuer<'a> {
 
 /// Read `iss` from a JWT payload without verifying the token. Only use the
 /// result to pick a trusted issuer; `verify_jwt` checks the signed claim later.
-#[allow(dead_code)]
-pub(super) fn extract_issuer(token: &str) -> Result<String, OidcError> {
+pub(crate) fn extract_issuer(token: &str) -> Result<String, OidcError> {
     // Reject anything without a valid JWT header before parsing the payload by
     // hand. The decoded header itself is not needed here.
     decode_header(token)?;
@@ -751,6 +779,39 @@ mod tests {
             matches!(result, Err(OidcError::IssuerMismatch { .. })),
             "expected IssuerMismatch, got {result:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn discover_jwks_accepts_minimal_metadata_without_weakening_login() {
+        let server = MockServer::start();
+        let base_url = server.base_url();
+        server.mock(|when, then| {
+            when.method(GET).path("/.well-known/openid-configuration");
+            then.status(200).json_body(json!({
+                "issuer": base_url,
+                "jwks_uri": format!("{base_url}/jwks"),
+            }));
+        });
+        let client = test_client();
+        assert_eq!(
+            discover_jwks(&base_url, &client).await.unwrap(),
+            format!("{base_url}/jwks")
+        );
+        assert!(discover(&base_url, &client).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn discover_jwks_rejects_issuer_mismatch() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/.well-known/openid-configuration");
+            then.status(200).json_body(json!({
+                "issuer": "https://attacker.example.com",
+                "jwks_uri": "https://attacker.example.com/jwks",
+            }));
+        });
+        let result = discover_jwks(&server.base_url(), &test_client()).await;
+        assert!(matches!(result, Err(OidcError::IssuerMismatch { .. })));
     }
 
     // ── fetch_jwks

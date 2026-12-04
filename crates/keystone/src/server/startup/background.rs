@@ -284,6 +284,11 @@ async fn cleanup(cancel: CancellationToken, state: ServiceState) {
                     limiter.shrink_idle_sources();
                 }
                 state.rate_limiters.retain_recent();
+                if let Some(cache) = &state.assertion_replay
+                    && let Err(e) = cache.cleanup(chrono::Utc::now().timestamp()).await
+                {
+                    error!("Error cleaning external assertion replay cache: {}", e);
+                }
             },
             () = cancel.cancelled() => {
                 info!("Cancellation requested. Stopping cleanup task.");

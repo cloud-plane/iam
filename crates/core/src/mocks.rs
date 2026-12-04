@@ -1811,6 +1811,13 @@ mod mapping {
                 ctx: &ExecutionContext<'a>,
                 req: &'a MappingAuthRequest,
             ) -> Result<AuthenticationResult, MappingProviderError>;
+
+            async fn authenticate_by_mapping_with_ruleset<'a>(
+                &self,
+                ctx: &ExecutionContext<'a>,
+                req: &'a MappingAuthRequest,
+                ruleset: &'a MappingRuleSet,
+            ) -> Result<AuthenticationResult, MappingProviderError>;
         }
     }
 }
