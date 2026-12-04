@@ -410,6 +410,24 @@ verify:
     executionMode:
       kubernetesCluster: {}
 
+  - &keycloak_token_exchange
+    name: "test-token-exchange-keycloak"
+    container:
+      image: "keystone-rs"
+      name: "test-token-exchange-keycloak"
+      command: ["/tests/test-token-exchange-keycloak", "--nocapture"]
+      env:
+        - name: "RUST_LOG"
+          value: "info,reqwest=off,h2=off,hyper=off"
+        - name: "KEYSTONE_URL"
+          value: "http://keystone-rs:8080"
+        - name: "KEYCLOAK_URL"
+          value: "http://keycloak:8080"
+        - name: "KEYCLOAK_PASSWORD"
+          value: "admin"
+    executionMode:
+      kubernetesCluster: {}
+
 profiles:
   # Production-sized Raft cluster (3 voters) for the `soak` module:
   # build and `skaffold deploy -m keystone -p local,soak -a <build.json>`.
@@ -510,6 +528,7 @@ profiles:
       - *oauth2_federated
       - *dex
       - *spiffe
+      - *keycloak_token_exchange
 
   - name: local
     build:
