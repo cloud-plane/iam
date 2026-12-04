@@ -27,7 +27,8 @@ use openstack_keystone_core_types::service_grant::*;
 use crate::auth::{ExecutionContext, ValidatedSecurityContext};
 use crate::common::SpiffeId;
 use crate::keystone::ServiceState;
-use crate::oauth2_client::service::TLS_CLIENT_AUTH;
+use crate::oauth2_client::jwt_svid_auth::{JwtSvidAuthError, JwtSvidRuntime, VerifiedJwtSvid};
+use crate::oauth2_client::service::{PRIVATE_KEY_JWT, TLS_CLIENT_AUTH};
 use crate::service_grant::service::disable_grant;
 
 /// Why a redemption was refused. Each maps to one token endpoint error.
@@ -55,9 +56,49 @@ pub enum ServiceGrantRedeemError {
     /// (`invalid_grant`).
     #[error(transparent)]
     Authentication(#[from] AuthenticationError),
+    /// The JWT-SVID client assertion was already used (`invalid_client`).
+    #[error("the client assertion was already used")]
+    AssertionReplayed,
+    /// The assertion replay store failed or is full (`503`).
+    #[error("the client assertion replay check is unavailable: {0}")]
+    AssertionCheckUnavailable(String),
     /// A storage or provider failure (`server_error`).
     #[error("{0}")]
     Provider(String),
+}
+
+/// How the grantee client proved its identity at the token endpoint.
+#[derive(Clone, Copy)]
+pub enum ClientAuthentication<'a> {
+    /// The X.509-SVID of the mTLS connection (`tls_client_auth`).
+    X509Svid(&'a SpiffeId),
+    /// A verified SPIRE JWT-SVID client assertion (`private_key_jwt`),
+    /// recorded in the replay store once the client matched.
+    JwtSvid {
+        /// The verified assertion.
+        verified: &'a VerifiedJwtSvid,
+        /// The runtime that verified it and holds the replay store.
+        runtime: &'a JwtSvidRuntime,
+    },
+}
+
+impl ClientAuthentication<'_> {
+    /// The authenticated SPIFFE ID.
+    pub fn svid(&self) -> &SpiffeId {
+        match self {
+            Self::X509Svid(svid) => svid,
+            Self::JwtSvid { verified, .. } => &verified.svid,
+        }
+    }
+
+    /// The `token_endpoint_auth_method` a client must be registered with to be
+    /// authenticated this way.
+    pub fn method(&self) -> &'static str {
+        match self {
+            Self::X509Svid(_) => TLS_CLIENT_AUTH,
+            Self::JwtSvid { .. } => PRIVATE_KEY_JWT,
+        }
+    }
 }
 
 impl ServiceGrantRedeemError {
@@ -103,6 +144,27 @@ pub async fn redeem_service_grant(
     grant_id: &str,
     roles: Option<Vec<String>>,
 ) -> Result<RedeemedServiceGrant, ServiceGrantRedeemError> {
+    redeem_service_grant_as(
+        state,
+        domain_id,
+        &ClientAuthentication::X509Svid(svid),
+        client_id,
+        grant_id,
+        roles,
+    )
+    .await
+}
+
+/// [`redeem_service_grant`] for a client authenticated by `auth`, which is
+/// either an X.509-SVID or a verified JWT-SVID assertion.
+pub async fn redeem_service_grant_as(
+    state: &ServiceState,
+    domain_id: &str,
+    auth: &ClientAuthentication<'_>,
+    client_id: Option<&str>,
+    grant_id: &str,
+    roles: Option<Vec<String>>,
+) -> Result<RedeemedServiceGrant, ServiceGrantRedeemError> {
     // Check 3: a grant is only redeemable at its own domain's endpoint,
     // which is the domain of its project (the grantor may belong to
     // another one).
@@ -113,7 +175,7 @@ pub async fn redeem_service_grant(
         .await
         .map_err(ServiceGrantRedeemError::provider)?
         .ok_or(ServiceGrantRedeemError::UnknownGrant)?;
-    redeem_loaded_service_grant(state, svid, client_id, grant, roles, true).await
+    redeem_loaded_service_grant_as(state, auth, client_id, grant, roles, true).await
 }
 
 /// Redeem `grant`, already loaded from the endpoint's domain, with checks
@@ -131,6 +193,31 @@ pub async fn redeem_loaded_service_grant(
     roles: Option<Vec<String>>,
     touch: bool,
 ) -> Result<RedeemedServiceGrant, ServiceGrantRedeemError> {
+    redeem_loaded_service_grant_as(
+        state,
+        &ClientAuthentication::X509Svid(svid),
+        client_id,
+        grant,
+        roles,
+        touch,
+    )
+    .await
+}
+
+/// [`redeem_loaded_service_grant`] for a client authenticated by `auth`.
+///
+/// A JWT-SVID assertion is recorded in the replay store once the SPIFFE ID
+/// matched the grantee client and the grant passed its read-only checks, before
+/// the grant is disabled or a token is minted (ADR 0044 §5).
+pub async fn redeem_loaded_service_grant_as(
+    state: &ServiceState,
+    auth: &ClientAuthentication<'_>,
+    client_id: Option<&str>,
+    grant: ServiceGrant,
+    roles: Option<Vec<String>>,
+    touch: bool,
+) -> Result<RedeemedServiceGrant, ServiceGrantRedeemError> {
+    let svid = auth.svid();
     let internal = ExecutionContext::internal(state);
 
     // Check 2: the client is resolved from the grant (ADR 0036 §3.2) and
@@ -149,7 +236,7 @@ pub async fn redeem_loaded_service_grant(
         .service_grant_policy()
         .ok_or(ServiceGrantRedeemError::InvalidClient)?;
     if &client.domain_id != client_domain_id
-        || client.token_endpoint_auth_method != TLS_CLIENT_AUTH
+        || client.token_endpoint_auth_method != auth.method()
         || !spiffe_id_matches_any(&client.spiffe_ids, svid.as_str())
         || client_id.is_some_and(|id| id != client.client_id)
     {
@@ -175,6 +262,7 @@ pub async fn redeem_loaded_service_grant(
         return Err(ServiceGrantRedeemError::Disabled(grant.id.clone()));
     }
     if grant.is_expired(now) {
+        spend_assertion(auth).await?;
         disable(state, &grant, DisabledReason::Expired).await;
         return Err(ServiceGrantRedeemError::Disabled(grant.id.clone()));
     }
@@ -226,6 +314,11 @@ pub async fn redeem_loaded_service_grant(
         .map_err(ServiceGrantRedeemError::provider)?
         .filter(|d| d.enabled)
         .ok_or_else(|| AuthenticationError::DomainDisabled(project.domain_id.clone()))?;
+
+    // The assertion is spent before the first step that changes state or
+    // mints anything. A failure above leaves it unspent, so a retry after a
+    // refused grant needs no fresh JWT-SVID.
+    spend_assertion(auth).await?;
 
     let auth_result = AuthenticationResultBuilder::default()
         .context(AuthenticationContext::ServiceGrant {
@@ -285,6 +378,21 @@ pub async fn redeem_loaded_service_grant(
         client,
         valid_until,
     })
+}
+
+/// Record a JWT-SVID assertion in the replay store; an X.509-SVID has nothing
+/// to record.
+async fn spend_assertion(auth: &ClientAuthentication<'_>) -> Result<(), ServiceGrantRedeemError> {
+    if let ClientAuthentication::JwtSvid { verified, runtime } = auth {
+        runtime.record(verified).await.map_err(|e| match e {
+            JwtSvidAuthError::Replayed => ServiceGrantRedeemError::AssertionReplayed,
+            JwtSvidAuthError::Invalid(_) => ServiceGrantRedeemError::InvalidClient,
+            JwtSvidAuthError::Unavailable(m) => {
+                ServiceGrantRedeemError::AssertionCheckUnavailable(m)
+            }
+        })?;
+    }
+    Ok(())
 }
 
 /// Disable `grant` for `reason`. Failures are logged; the redemption fails
