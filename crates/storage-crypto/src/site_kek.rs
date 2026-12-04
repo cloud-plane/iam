@@ -420,7 +420,7 @@ mod tests {
     }
 
     fn site(name: &str) -> Site {
-        let key = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap();
+        let key = rsa::PrivateKey::new(&mut rand::rngs::SysRng, 2048).unwrap();
         Site {
             entry: SiteEntry {
                 name: name.into(),

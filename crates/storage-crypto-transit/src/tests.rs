@@ -269,7 +269,7 @@ fn cert_login_rejects_a_malformed_identity() {
 
 #[test]
 fn site_key_decrypts_a_site_blob() {
-    let key = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap();
+    let key = rsa::PrivateKey::new(&mut rand::rngs::SysRng, 2048).unwrap();
     let public = key.to_public_key().to_public_key_der().unwrap();
     let software = SoftwareSiteKey::from_pkcs8_der(key.to_pkcs8_der().unwrap().as_bytes()).unwrap();
     let binding = SiteBinding {

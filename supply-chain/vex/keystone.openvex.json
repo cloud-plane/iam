@@ -8,28 +8,6 @@
   "statements": [
     {
       "vulnerability": {
-        "name": "RUSTSEC-2023-0071",
-        "aliases": [
-          "CVE-2023-49092",
-          "GHSA-c38w-74pg-36hr"
-        ]
-      },
-      "products": [
-        {
-          "@id": "pkg:github/openstack-experimental/keystone"
-        }
-      ],
-      "subcomponents": [
-        {
-          "@id": "pkg:cargo/rsa@0.9.10"
-        }
-      ],
-      "status": "affected",
-      "action_statement": "Use the default ES256 signing algorithm. Only a deployment that opts into RS256 (`[oauth2] signing_algorithm` or an RS256 JWS token key) performs RSA private-key operations and is exposed to the Marvin timing side channel; RSA public-key operations (verification of RS256 DPoP proofs, federation JWKS, JWS) are not affected. No patched `rsa` release exists.",
-      "action_statement_timestamp": "2026-10-27T00:00:00Z"
-    },
-    {
-      "vulnerability": {
         "name": "RUSTSEC-2026-0387"
       },
       "products": [

@@ -17,7 +17,7 @@ default = ["ring", "rsa-keygen"]
 ring = ["dep:ring"]
 # RSA key generation through the `rsa` crate, since `ring` cannot generate RSA
 # keys. Not needed with `aws-lc`, where AWS-LC generates them.
-rsa-keygen = ["dep:rsa"]
+rsa-keygen = ["dep:rsa", "dep:rand"]
 # JWS primitives through `aws-lc-rs`. Takes precedence over `ring`. Building it
 # needs cmake and a C compiler.
 aws-lc = ["dep:aws-lc-rs", "aws-lc-rs/aws-lc-sys"]
@@ -31,6 +31,7 @@ aws-lc-rs = { workspace = true, optional = true }
 jsonwebtoken.workspace = true
 ring = { workspace = true, optional = true }
 rsa = { workspace = true, optional = true }
+rand = { workspace = true, optional = true, features = ["sys_rng"] }
 thiserror.workspace = true
 zeroize.workspace = true
 

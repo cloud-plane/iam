@@ -24,7 +24,6 @@ use jsonwebtoken::jwk::{
     EllipticCurveKeyType, Jwk, JwkSet, KeyAlgorithm, PublicKeyUse, RSAKeyParameters, RSAKeyType,
 };
 use p256::elliptic_curve::sec1::ToSec1Point as _;
-use p256::pkcs8::DecodePublicKey as _;
 use rsa::pkcs8::DecodePublicKey as RsaDecodePublicKey;
 use rsa::traits::PublicKeyParts as _;
 
@@ -52,12 +51,12 @@ fn key_material_to_jwk(material: &KeyMaterial) -> Result<Jwk, Oauth2KeyProviderE
             })
         }
         SigningAlgorithm::Rs256 => {
-            let public_key = rsa::RsaPublicKey::from_public_key_der(&material.public_key_der)
+            let public_key = rsa::PublicKey::from_public_key_der(&material.public_key_der)
                 .map_err(Oauth2KeyProviderError::crypto)?;
             AlgorithmParameters::RSA(RSAKeyParameters {
                 key_type: RSAKeyType::RSA,
-                n: URL_SAFE_NO_PAD.encode(public_key.n().to_bytes_be()),
-                e: URL_SAFE_NO_PAD.encode(public_key.e().to_bytes_be()),
+                n: URL_SAFE_NO_PAD.encode(public_key.n().to_be_bytes_trimmed_vartime()),
+                e: URL_SAFE_NO_PAD.encode(public_key.e().to_be_bytes_trimmed_vartime()),
             })
         }
     };
