@@ -325,9 +325,9 @@ fn client_config(id: &str, secret: &str, audience: &str) -> ClientRepresentation
         standard_flow_enabled: Some(false),
         direct_access_grants_enabled: Some(true),
         service_accounts_enabled: Some(true),
-        // Exclude the "roles" scope and its audience resolver. The subject
-        // profile requires the Keystone token endpoint as the sole audience.
-        default_client_scopes: vec!["profile".into()].into(),
+        // Keep the basic scope for sub and profile for preferred_username.
+        // Omit roles so its audience resolver cannot add another audience.
+        default_client_scopes: vec!["basic".into(), "profile".into()].into(),
         protocol_mappers: vec![ProtocolMapperRepresentation {
             name: Some("keystone-token-endpoint".into()),
             protocol: Some("openid-connect".into()),
