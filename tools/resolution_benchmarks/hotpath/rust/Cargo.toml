@@ -1,0 +1,17 @@
+[package]
+name = "rsbench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+serde_json = "1"
+ring = "0.17"
+base64 = "0.22"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
