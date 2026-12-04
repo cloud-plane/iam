@@ -16,11 +16,11 @@
 
 use std::{collections::HashMap, env, time::Duration};
 
+use ::keycloak::KeycloakAdmin;
 use ::keycloak::types::{
     ClientRepresentation, CredentialRepresentation, ProtocolMapperRepresentation,
     RealmRepresentation, UserRepresentation,
 };
-use ::keycloak::KeycloakAdmin;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use eyre::{OptionExt, Report, WrapErr, ensure, eyre};
 use reqwest::{Client, StatusCode};
@@ -142,15 +142,10 @@ impl Fixture {
             })
             .await
             .wrap_err("create isolated Keycloak realm")?;
+        let audience = &self.discovery.token_endpoint;
+        let client = client_config(&self.client_id, &self.secret, audience);
         self.keycloak
-            .realm_clients_post(
-                &self.realm,
-                client_config(
-                    &self.client_id,
-                    &self.secret,
-                    &self.discovery.token_endpoint,
-                ),
-            )
+            .realm_clients_post(&self.realm, client)
             .await
             .wrap_err("configure Keycloak client and audience")?;
         self.keycloak
@@ -212,12 +207,8 @@ impl Fixture {
             .realm_delete(&self.realm)
             .await
             .wrap_err("delete isolated Keycloak realm");
-        let domain_result = cleanup_op_domain(
-            get_config(),
-            &self.admin_token,
-            &self.domain_id,
-        )
-        .await;
+        let config = get_config();
+        let domain_result = cleanup_op_domain(config, &self.admin_token, &self.domain_id).await;
         realm_result?;
         domain_result
     }
@@ -289,15 +280,11 @@ async fn wait_for_discovery(config: &TestConfig, domain_id: &str) -> Result<Disc
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    Err(eyre!("OAuth2 discovery for domain {domain_id} was not ready"))
+    Err(eyre!("discovery timed out for domain {domain_id}"))
 }
 
-async fn cleanup_op_domain(
-    config: &TestConfig,
-    token: &str,
-    domain_id: &str,
-) -> Result<(), Report> {
-    let url = format!("{}/v3/domains/{domain_id}", config.keystone_url);
+async fn cleanup_op_domain(config: &TestConfig, token: &str, id: &str) -> Result<(), Report> {
+    let url = format!("{}/v3/domains/{id}", config.keystone_url);
     let disable = config
         .client
         .patch(&url)
