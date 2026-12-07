@@ -19,7 +19,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use cadf::Outcome;
+use cadf::{Initiator, Outcome, OutcomeReason};
 use governor::clock::Clock as _;
 
 use openstack_keystone_config::Interface;
@@ -32,7 +32,10 @@ use openstack_keystone_core::service_grant::redeem::{
     redeem_service_grant_as,
 };
 
-use crate::audit::{Oauth2Grant, build_initiator_from_vsc, emit_service_grant_event};
+use crate::audit::{
+    Oauth2Grant, build_initiator_from_vsc, build_initiator_unknown, emit_oauth2_grant_event,
+    emit_service_grant_event,
+};
 use crate::keystone::ServiceState;
 
 use super::common::{rate_limit_key, sign_jwt};
@@ -71,7 +74,110 @@ pub(super) async fn handle_service_grant_grant(
     svid: Option<&SpiffeId>,
     peer_addr: Option<std::net::SocketAddr>,
 ) -> Result<Response, Oauth2TokenError> {
+    let mut refusal = Refusal::default();
+    let result = redeem(
+        state,
+        domain_id,
+        headers,
+        form,
+        oauth2_cfg,
+        correlation_id,
+        interface,
+        svid,
+        peer_addr,
+        &mut refusal,
+    )
+    .await;
+    // A refusal is audited (ADR 0036 §8) so a replayed or probing caller
+    // leaves a record. A rate limited request is not: the limiter exists to
+    // keep a flood from costing anything.
+    if let Err(e) = &result
+        && e.status() != StatusCode::TOO_MANY_REQUESTS
+    {
+        let reason = Some(OutcomeReason::literal(
+            refusal.reason.unwrap_or_else(|| e.error_code()),
+        ));
+        let initiator = refusal.initiator.unwrap_or_else(build_initiator_unknown);
+        // Only a resolved client is recorded: the `client_id` of the form is
+        // the caller's claim and not evidence of anything.
+        let client_id = refusal.client_id.as_deref().unwrap_or("unknown");
+        let grant = Oauth2Grant {
+            client_id,
+            grant_type: "service_grant",
+        };
+        match refusal.service_grant {
+            Some(service_grant) => emit_service_grant_event(
+                &state.audit_dispatcher,
+                correlation_id,
+                "authenticate",
+                initiator,
+                grant,
+                service_grant,
+                Outcome::Failure,
+                reason,
+            ),
+            None => emit_oauth2_grant_event(
+                &state.audit_dispatcher,
+                correlation_id,
+                "authenticate",
+                initiator,
+                grant,
+                Outcome::Failure,
+                reason,
+            ),
+        }
+    }
+    result
+}
+
+/// What a refused redemption knows about the request, for its audit event.
+/// Filled in as far as the request got: nothing before the client is
+/// authenticated, the authenticated identity afterwards, the resolved grant
+/// and client once redeemed.
+#[derive(Default)]
+struct Refusal {
+    /// Audit reason overriding the token error code.
+    reason: Option<&'static str>,
+    /// Initiator, once the grantor is known.
+    initiator: Option<Initiator>,
+    /// Resolved client, once the redemption went through.
+    client_id: Option<String>,
+    /// Service grant attachment, once the client is authenticated.
+    service_grant: Option<cadf::ServiceGrantAudit>,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn redeem(
+    state: &ServiceState,
+    domain_id: &str,
+    headers: &HeaderMap,
+    form: &TokenForm,
+    oauth2_cfg: &openstack_keystone_config::Oauth2Provider,
+    correlation_id: &str,
+    interface: Interface,
+    svid: Option<&SpiffeId>,
+    peer_addr: Option<std::net::SocketAddr>,
+    refusal: &mut Refusal,
+) -> Result<Response, Oauth2TokenError> {
     let assertion = form.client_assertion.as_deref().filter(|a| !a.is_empty());
+    // Pre-verification limit (ADR 0026 §7.A), keyed on the peer and checked
+    // before any bundle lookup, signature check or refusal on the public
+    // interface: the caller is not authenticated yet, and every refusal is
+    // audited. The internal interface is limited the same way when the peer
+    // address is known; without one all callers would share a single bucket.
+    if interface == Interface::Public || peer_addr.is_some() {
+        let peer = peer_addr.map_or_else(|| "unknown".to_string(), |a| a.ip().to_string());
+        if let Err(not_until) = state
+            .oauth2_token_rate_limiter
+            .check_key(&rate_limit_key("service_grant_assertion", &peer))
+        {
+            let retry_after = not_until
+                .wait_time_from(state.oauth2_token_rate_limiter.clock().now())
+                .as_secs()
+                .max(1);
+            return Err(Oauth2TokenError::too_many_requests(retry_after));
+        }
+    }
     let verified;
     let runtime;
     let auth = match (svid, interface, assertion) {
@@ -86,30 +192,18 @@ pub(super) async fn handle_service_grant_grant(
                     "client authentication failed",
                 ));
             }
-            // Pre-verification limit (ADR 0026 §7.A), keyed on the peer and
-            // checked before any bundle lookup or signature check: the SVID
-            // is not known yet.
-            let peer = peer_addr.map_or_else(|| "unknown".to_string(), |a| a.ip().to_string());
-            if let Err(not_until) = state
-                .oauth2_token_rate_limiter
-                .check_key(&rate_limit_key("service_grant_assertion", &peer))
-            {
-                let retry_after = not_until
-                    .wait_time_from(state.oauth2_token_rate_limiter.clock().now())
-                    .as_secs()
-                    .max(1);
-                return Err(Oauth2TokenError::too_many_requests(retry_after));
-            }
-            runtime = state
-                .jwt_svid_runtime()
-                .await
-                .ok_or_else(|| Oauth2TokenError::invalid_client("client authentication failed"))?;
+            runtime = state.jwt_svid_runtime().await.ok_or_else(|| {
+                refusal.reason = Some("AssertionCheckUnavailable");
+                Oauth2TokenError::invalid_client("client authentication failed")
+            })?;
             verified = runtime.verify(assertion).await.map_err(|e| match e {
-                JwtSvidAuthError::Unavailable(reason) => {
-                    tracing::warn!(%reason, "client assertion check unavailable");
+                JwtSvidAuthError::Unavailable(why) => {
+                    tracing::warn!(reason = %why, "client assertion check unavailable");
+                    refusal.reason = Some("AssertionCheckUnavailable");
                     Oauth2TokenError::assertion_check_unavailable(5)
                 }
                 other => {
+                    refusal.reason = Some("AssertionInvalid");
                     tracing::info!(error = %other, "client assertion refused");
                     Oauth2TokenError::invalid_client("client authentication failed")
                 }
@@ -127,16 +221,6 @@ pub(super) async fn handle_service_grant_grant(
         }
     };
     let svid = auth.svid();
-    let Some(grant_id) = form.grant_id.as_deref().filter(|g| !g.is_empty()) else {
-        return Err(Oauth2TokenError::invalid_request(
-            "missing required parameter: grant_id",
-        ));
-    };
-    let roles = form
-        .roles
-        .as_deref()
-        .map(|roles| roles.split_whitespace().map(str::to_string).collect());
-
     // Step 1 (ADR 0026 §7.A): rate limit before any lookup, keyed on the
     // presented identity.
     if let Err(not_until) = state
@@ -149,6 +233,19 @@ pub(super) async fn handle_service_grant_grant(
             .max(1);
         return Err(Oauth2TokenError::too_many_requests(retry_after));
     }
+    let Some(grant_id) = form.grant_id.as_deref().filter(|g| !g.is_empty()) else {
+        return Err(Oauth2TokenError::invalid_request(
+            "missing required parameter: grant_id",
+        ));
+    };
+    refusal.service_grant = Some(
+        cadf::ServiceGrantAudit::new(grant_id, "unknown", "unknown", svid.as_str(), "unknown")
+            .with_auth_method(auth.method()),
+    );
+    let roles = form
+        .roles
+        .as_deref()
+        .map(|roles| roles.split_whitespace().map(str::to_string).collect());
 
     let redeemed = redeem_service_grant_as(
         state,
@@ -161,8 +258,28 @@ pub(super) async fn handle_service_grant_grant(
     .await
     .map_err(|e| {
         tracing::info!(grant_id, error = %e, "service grant redemption refused");
+        refusal.reason = match &e {
+            ServiceGrantRedeemError::AssertionReplayed => Some("AssertionReplay"),
+            ServiceGrantRedeemError::AssertionCheckUnavailable(_) => {
+                Some("AssertionCheckUnavailable")
+            }
+            _ => None,
+        };
         redeem_error(e)
     })?;
+    // From here the grant and client are resolved: a refusal records them.
+    refusal.client_id = Some(redeemed.client.client_id.clone());
+    refusal.initiator = Some(build_initiator_from_vsc(&redeemed.vsc));
+    refusal.service_grant = Some(
+        cadf::ServiceGrantAudit::new(
+            &redeemed.grant.id,
+            &redeemed.grant.grantor_user_id,
+            &redeemed.client.client_id,
+            svid.as_str(),
+            redeemed.grant.target.project_id(),
+        )
+        .with_auth_method(auth.method()),
+    );
 
     // `scope` keeps its ADR 0026 §4 meaning and has no effect on roles.
     let scope = match form.scope.as_deref() {
@@ -220,7 +337,8 @@ pub(super) async fn handle_service_grant_grant(
             &redeemed.client.client_id,
             svid.as_str(),
             redeemed.grant.target.project_id(),
-        ),
+        )
+        .with_auth_method(auth.method()),
         Outcome::Success,
         None,
     );
@@ -499,6 +617,89 @@ mod tests {
         .await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(json_body(response).await["error"], "invalid_client");
+    }
+
+    /// Send `body` and return the audit event the refusal left.
+    async fn refused_event(
+        provider: crate::provider::ProviderBuilder,
+        body: &str,
+        interface: Interface,
+        svid: Option<&str>,
+    ) -> serde_json::Value {
+        let (state, mut receivers) =
+            openstack_keystone_core::api::tests::get_mocked_state_with_audit(provider, true, {
+                let mut config = openstack_keystone_config::Config::default();
+                config.oauth2.allow_host_header_issuer = true;
+                config
+            })
+            .await;
+        let mut req = request(body);
+        req.extensions_mut().insert(interface);
+        if let Some(svid) = svid {
+            req.extensions_mut().insert(SpiffeId::new(svid).unwrap());
+        }
+        let response = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state)
+            .as_service()
+            .oneshot(req)
+            .await
+            .unwrap();
+        let status = response.status();
+        assert!(
+            status.is_client_error(),
+            "{status} {}",
+            json_body(response).await
+        );
+        let event = receivers
+            .perimeter
+            .try_recv()
+            .expect("a refusal must leave an audit record");
+        serde_json::to_value(&event).unwrap()
+    }
+
+    /// An authenticated caller's refusal records the SPIFFE ID, the grant and
+    /// the authentication method, with the error code as the reason.
+    #[tokio::test]
+    async fn test_refusal_audit_carries_authenticated_context() {
+        let event = refused_event(
+            provider(None, &["member"]).await,
+            BODY,
+            Interface::Internal,
+            Some(SVID),
+        )
+        .await;
+        assert_eq!(event["outcome"], "failure");
+        assert_eq!(event["reason"]["reasonCode"], "invalid_grant");
+        let sg = event["attachments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == "service_grant")
+            .expect("service_grant attachment");
+        assert_eq!(sg["content"]["grant_id"], "g1");
+        assert_eq!(sg["content"]["actor_spiffe_id"], SVID);
+        assert_eq!(sg["content"]["auth_method"], "tls_client_auth");
+    }
+
+    /// A refusal before authentication has no service grant attachment.
+    #[tokio::test]
+    async fn test_refusal_audit_before_authentication_has_no_grant() {
+        let event = refused_event(
+            provider(Some(grant(true)), &["member"]).await,
+            BODY,
+            Interface::Public,
+            None,
+        )
+        .await;
+        assert_eq!(event["outcome"], "failure");
+        assert!(
+            event["attachments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|a| a["name"] != "service_grant")
+        );
     }
 
     #[tokio::test]

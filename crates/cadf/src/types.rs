@@ -125,6 +125,9 @@ pub struct ServiceGrantAudit {
     pub actor_spiffe_id: String,
     /// Project the delegation is bound to.
     pub delegated_project_id: String,
+    /// How the service authenticated (`tls_client_auth` or
+    /// `private_key_jwt`), when recorded.
+    pub auth_method: Option<String>,
 }
 
 impl ServiceGrantAudit {
@@ -142,7 +145,15 @@ impl ServiceGrantAudit {
             actor_client_id: sanitize_audit_value(actor_client_id),
             actor_spiffe_id: sanitize_audit_value(actor_spiffe_id),
             delegated_project_id: sanitize_audit_value(delegated_project_id),
+            auth_method: None,
         }
+    }
+
+    /// Record how the service authenticated.
+    #[must_use]
+    pub fn with_auth_method(mut self, auth_method: &str) -> Self {
+        self.auth_method = Some(sanitize_audit_value(auth_method));
+        self
     }
 }
 
@@ -332,6 +343,7 @@ impl CadfEventPayload {
                         actor_client_id,
                         actor_spiffe_id,
                         delegated_project_id,
+                        auth_method: field("auth_method"),
                     }),
                     _ => return Err(wire_err("malformed `service_grant` attachment")),
                 }
@@ -508,16 +520,20 @@ impl CadfEventPayload {
             }));
         }
         if let Some(sg) = &self.service_grant {
+            let mut content = json!({
+                "grant_id": sg.grant_id,
+                "grantor_user_id": sg.grantor_user_id,
+                "actor_client_id": sg.actor_client_id,
+                "actor_spiffe_id": sg.actor_spiffe_id,
+                "delegated_project_id": sg.delegated_project_id,
+            });
+            if let (Some(method), Some(map)) = (&sg.auth_method, content.as_object_mut()) {
+                map.insert("auth_method".to_string(), json!(method));
+            }
             attachments.push(json!({
                 "name": SERVICE_GRANT_ATTACHMENT,
                 "contentType": "application/json",
-                "content": {
-                    "grant_id": sg.grant_id,
-                    "grantor_user_id": sg.grantor_user_id,
-                    "actor_client_id": sg.actor_client_id,
-                    "actor_spiffe_id": sg.actor_spiffe_id,
-                    "delegated_project_id": sg.delegated_project_id,
-                },
+                "content": content,
             }));
         }
         if let Some(chain) = &self.on_behalf_of {
@@ -1267,6 +1283,31 @@ mod tests {
             let tampered: CadfEvent = serde_json::from_value(tampered).unwrap();
             assert!(!dispatcher.verify_hmac(&tampered, &key));
         }
+    }
+
+    #[test]
+    fn service_grant_auth_method_is_signed_and_round_trips() {
+        let key: Arc<[u8]> = Arc::from(b"test-key-32-bytes-0123456789abcd".as_slice());
+        let (dispatcher, _rx) = make_dispatcher("node-a", key.clone());
+        let audit = ServiceGrantAudit::new("g1", "u1", "c1", "spiffe://td/svc/a", "p1")
+            .with_auth_method("private_key_jwt");
+        let event = make_payload(&dispatcher)
+            .with_oauth2_context("c1", "service_grant")
+            .with_service_grant(audit.clone())
+            .sign(&dispatcher);
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            json["attachments"][2]["content"]["auth_method"],
+            "private_key_jwt"
+        );
+        let parsed: CadfEvent = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(parsed.payload().service_grant(), Some(&audit));
+        assert!(dispatcher.verify_hmac(&parsed, &key));
+
+        let mut tampered = json.clone();
+        tampered["attachments"][2]["content"]["auth_method"] = serde_json::json!("tls_client_auth");
+        let tampered: CadfEvent = serde_json::from_value(tampered).unwrap();
+        assert!(!dispatcher.verify_hmac(&tampered, &key));
     }
 
     #[test]

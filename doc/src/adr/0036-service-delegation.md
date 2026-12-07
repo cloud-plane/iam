@@ -1352,9 +1352,17 @@ Where the phase 3 implementation refines or departs from §5.1:
   (`client authentication failed`). A bundle or replay store that cannot answer
   is `503 temporarily_unavailable` with `Retry-After`; an assertion is never
   accepted unchecked.
-- **Pre-verification limit.** The assertion is rate limited by peer address
-  before any bundle lookup or signature check; the per-SVID limit
-  (`service_grant:<svid>`) applies after authentication.
+- **Pre-verification limit.** Every public interface request is rate limited
+  by peer address before any bundle lookup, signature check or refusal (the
+  internal interface too, when the peer address is known); the per-SVID limit
+  (`service_grant:<svid>`) applies right after authentication, before request
+  parameters are checked. A refusal records the client only once it is
+  resolved, never the `client_id` the caller typed.
+- **Audit.** The success event's `service_grant` attachment carries
+  `auth_method` (`tls_client_auth` or `private_key_jwt`). A refused
+  redemption emits a failure event with the reason `AssertionInvalid`,
+  `AssertionReplay`, `AssertionCheckUnavailable` or the OAuth2 error code. A
+  rate limited request is not audited.
 
 ## Alternatives considered
 
