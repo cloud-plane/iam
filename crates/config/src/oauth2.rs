@@ -1290,6 +1290,15 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_rejects_zero_access_token_lifetime() {
+        let cfg = Oauth2Provider {
+            access_token_lifetime_minutes: 0,
+            ..Default::default()
+        };
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
     fn test_validate_rejects_bad_dpop_windows() {
         for cfg in [
             Oauth2Provider {
