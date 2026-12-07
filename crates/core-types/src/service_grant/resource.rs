@@ -160,8 +160,9 @@ impl ServiceGrant {
 pub struct ServiceGrantCreate {
     /// Free-form description.
     pub description: Option<String>,
-    /// Expiry; defaults to the client's `max_grant_lifetime`, or the
-    /// configured `[oauth2] access_token_lifetime_minutes` when it has none.
+    /// Expiry; explicit values require the client's `max_grant_lifetime`.
+    /// When omitted, uses that maximum if set, otherwise the configured
+    /// `[oauth2] access_token_lifetime_minutes`.
     pub expires_at: Option<DateTime<Utc>>,
     /// `client_id` of the delegatable service.
     pub grantee_client_id: String,

@@ -122,8 +122,9 @@ pub struct ServiceGrantCreate {
     #[cfg_attr(feature = "validate", validate(length(max = 255)))]
     pub description: Option<String>,
 
-    /// Expiry; defaults to the grantee's `max_grant_lifetime`, or the
-    /// configured `[oauth2] access_token_lifetime_minutes` when it has none.
+    /// Expiry; explicit values require the grantee's `max_grant_lifetime`.
+    /// When omitted, uses that maximum if set, otherwise the configured
+    /// `[oauth2] access_token_lifetime_minutes`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<DateTime<Utc>>,
 

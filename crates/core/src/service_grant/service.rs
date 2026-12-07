@@ -339,29 +339,33 @@ impl ServiceGrantApi for ServiceGrantService {
                 u64::from(config.oauth2.access_token_lifetime_minutes) * 60,
             )
         };
-        // Every grant has a bounded expiry: the ceiling for both a defaulted and
-        // an explicit `expires_at`.
-        let max_expires_at = match policy.max_grant_lifetime {
-            Some(secs) => deadline_after(now, secs, "max_grant_lifetime")?,
-            None => deadline_after(
-                now,
-                access_token_lifetime_seconds,
-                "oauth2.access_token_lifetime_minutes",
-            )?,
-        };
-        let expires_at = match data.expires_at {
-            Some(exp) if exp <= now => {
+        let client_max_expires_at = policy
+            .max_grant_lifetime
+            .map(|secs| deadline_after(now, secs, "max_grant_lifetime"))
+            .transpose()?;
+        let expires_at = match (data.expires_at, client_max_expires_at) {
+            (Some(exp), _) if exp <= now => {
                 return Err(ServiceGrantProviderError::Validation(
                     "expires_at must be in the future".to_string(),
                 ));
             }
-            Some(exp) if exp > max_expires_at => {
+            (Some(_), None) => {
+                return Err(ServiceGrantProviderError::Validation(
+                    "expires_at requires the service to configure max_grant_lifetime".to_string(),
+                ));
+            }
+            (Some(exp), Some(max)) if exp > max => {
                 return Err(ServiceGrantProviderError::Validation(
                     "expires_at is beyond the maximum grant lifetime of the service".to_string(),
                 ));
             }
-            Some(exp) => exp,
-            None => max_expires_at,
+            (Some(exp), Some(_)) => exp,
+            (None, Some(max)) => max,
+            (None, None) => deadline_after(
+                now,
+                access_token_lifetime_seconds,
+                "oauth2.access_token_lifetime_minutes",
+            )?,
         };
 
         // Count caps (ADR 0036 §4.2). Best effort: two concurrent creations
@@ -509,6 +513,7 @@ impl ServiceGrantApi for ServiceGrantService {
 mod tests {
     use std::collections::HashMap;
 
+    use chrono::TimeZone;
     use openstack_keystone_core_types::application_credential::ApplicationCredential;
     use openstack_keystone_core_types::assignment::{Assignment, AssignmentType};
     use openstack_keystone_core_types::auth::{
@@ -677,8 +682,10 @@ mod tests {
         }
     }
 
-    fn granted_lifetime(grant: &ServiceGrant) -> Duration {
-        grant.expires_at.expect("grant has an expiry") - grant.created_at
+    fn granted_lifetime(grant: &ServiceGrant) -> Option<Duration> {
+        grant
+            .expires_at
+            .map(|expires_at| expires_at - grant.created_at)
     }
 
     #[tokio::test]
@@ -702,7 +709,7 @@ mod tests {
         assert_eq!(grant.target.project_id(), "p1");
         assert!(grant.enabled);
         // The client's lifetime ceiling takes precedence over the OAuth2 default.
-        assert_eq!(granted_lifetime(&grant), Duration::seconds(120));
+        assert_eq!(granted_lifetime(&grant), Some(Duration::seconds(120)));
     }
 
     #[tokio::test]
@@ -717,7 +724,7 @@ mod tests {
             .create_service_grant(&ctx, create(None))
             .await
             .unwrap();
-        assert_eq!(granted_lifetime(&grant), expected);
+        assert_eq!(granted_lifetime(&grant), Some(expected));
     }
 
     #[tokio::test]
@@ -736,19 +743,16 @@ mod tests {
             .create_service_grant(&ctx, create(None))
             .await
             .unwrap();
-        assert_eq!(granted_lifetime(&grant), Duration::minutes(2));
+        assert_eq!(granted_lifetime(&grant), Some(Duration::minutes(2)));
     }
 
     #[tokio::test]
-    async fn test_create_preserves_explicit_expiry_within_default_ceiling() {
-        let state = state(Some(client("d1", grants_policy())), &["member"]).await;
-        state
-            .config_manager
-            .config
-            .write()
-            .await
-            .oauth2
-            .access_token_lifetime_minutes = 180;
+    async fn test_create_preserves_explicit_expiry_within_client_max() {
+        let policy = DelegationPolicy {
+            max_grant_lifetime: Some(3 * 60 * 60),
+            ..grants_policy()
+        };
+        let state = state(Some(client("d1", policy)), &["member"]).await;
         let auth = vsc(AuthenticationContext::Password);
         let ctx = ExecutionContext::from_auth(&state, &auth);
         let requested_expiry = Utc::now() + Duration::hours(2);
@@ -766,16 +770,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_create_explicit_expiry_is_capped_without_client_lifetime() {
+    async fn test_create_rejects_explicit_expiry_without_client_lifetime() {
         let state = state(Some(client("d1", grants_policy())), &["member"]).await;
         let auth = vsc(AuthenticationContext::Password);
         let ctx = ExecutionContext::from_auth(&state, &auth);
-        let far = ServiceGrantCreate {
-            expires_at: Some(Utc::now() + Duration::days(365 * 100)),
+        let year_9999 = Utc.with_ymd_and_hms(9999, 1, 1, 0, 0, 0).single();
+        assert!(year_9999.is_some());
+        let explicit = ServiceGrantCreate {
+            expires_at: year_9999,
             ..create(None)
         };
         assert!(matches!(
-            service(0).create_service_grant(&ctx, far).await,
+            service(0).create_service_grant(&ctx, explicit).await,
             Err(ServiceGrantProviderError::Validation(_))
         ));
     }

@@ -365,8 +365,9 @@ Rules applied at creation:
   for the caller's own scope — further capped by
   `DelegationPolicy.max_role_ids`. Omitting `roles` freezes the caller's current
   effective roles, as application credentials do.
-- `expires_at` is capped by `max_grant_lifetime`. If both `expires_at` and
-  `max_grant_lifetime` are absent, the configured
+- An explicit `expires_at` requires the client's `max_grant_lifetime` and
+  cannot exceed it. If `expires_at` is omitted, `max_grant_lifetime` supplies
+  the expiry when configured; otherwise the configured
   `[oauth2] access_token_lifetime_minutes` supplies the expiry in seconds.
 - The grantee client must exist, be enabled, and have
   `DelegationPolicy.service_grants == true`. For a grantee in another domain,
