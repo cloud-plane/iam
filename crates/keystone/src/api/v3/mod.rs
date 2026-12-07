@@ -35,6 +35,7 @@ pub mod ec2tokens;
 pub mod endpoint;
 pub mod endpoint_group;
 pub mod group;
+pub mod os_oauth2;
 pub mod os_trust;
 pub mod policy;
 pub mod project;
@@ -75,6 +76,7 @@ pub(super) fn openapi_router() -> OpenApiRouter<ServiceState> {
             endpoint_group::openapi_router(),
         )
         .nest("/OS-TRUST", os_trust::openapi_router())
+        .nest("/OS-OAUTH2", os_oauth2::openapi_router())
         .nest("/policies", policy::openapi_router())
         .nest("/projects", project::openapi_router())
         .nest("/regions", region::openapi_router())
