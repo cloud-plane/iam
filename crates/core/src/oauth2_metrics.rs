@@ -47,6 +47,7 @@ pub struct Oauth2Metrics {
     janitor_last_run_timestamp_seconds: GaugeVec<1>,
     revocations_total: CounterVec<1>,
     refresh_foreign_client_total: CounterVec<0>,
+    assertion_replay_total: CounterVec<2>,
 }
 
 impl Oauth2Metrics {
@@ -138,6 +139,12 @@ impl Oauth2Metrics {
                 "Refresh tokens presented by a client other than their owner.",
                 [],
             ),
+            assertion_replay_total: CounterVec::new(
+                meter,
+                "keystone_single_use_replay_total",
+                "Single-use credential replay detections by use case and store.",
+                ["use_case", "store"],
+            ),
         }
     }
 
@@ -220,6 +227,12 @@ impl Oauth2Metrics {
         self.refresh_foreign_client_total.inc([]);
     }
 
+    /// Count a replay of an external assertion against the local store.
+    pub fn record_assertion_replay(&self) {
+        self.assertion_replay_total
+            .inc(["assertion".into(), "local".into()]);
+    }
+
     /// Count the refresh token families matched by a revocation. `reason` is
     /// a fixed `RefreshTokenRevocationReason` name. Counted for operator and
     /// client revocations made through the API and for user and domain
@@ -289,6 +302,16 @@ mod tests {
             "keystone_oauth2_refresh_reuse_detected_total{domain_id=\"d1\",client_id=\"c1\"} 1\n"
         ));
         assert!(!text.contains("user_id"));
+    }
+
+    #[test]
+    fn assertion_replay_metric_has_bounded_labels() {
+        let (pipeline, m) = fixture();
+        m.record_assertion_replay();
+        let text = pipeline.render();
+        assert!(text.contains("keystone_single_use_replay_total"));
+        assert!(text.contains("use_case=\"assertion\""));
+        assert!(text.contains("store=\"local\""));
     }
 
     #[test]

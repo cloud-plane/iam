@@ -90,7 +90,7 @@ header instead of a 500.
 | `jwt_svid_issuers`                      | empty   | Optional allowlist for the `iss` claim. SPIRE sets `iss` only with `jwt_issuer`; a token without `iss` is accepted, one with `iss` must be listed when this is not empty. |
 | `jwt_svid_algorithms`                   | `ES256`, `RS256` | Accepted JWT-SVID signing algorithms (asymmetric only: `RS`/`PS`/`ES` with 256, 384 or 512, no duplicates). |
 | `assertion_replay_store`                | `raft` with `[distributed_storage]`, else `local` | Where used client assertions are remembered (ADR 0044): `raft` is once per cluster, `local` once per node. An explicit `raft` without Raft storage fails start-up. |
-| `allow_per_node_assertion_replay`       | `false` | Required to start with JWT-SVID client authentication and a `local` replay store: a captured assertion can then be replayed once on every node for up to five minutes. |
+| `allow_per_node_assertion_replay`       | `false` | Explicitly permits node-local replay for JWT-SVID client authentication with a `local` replay store. External JWT exchange also requires this opt-in and currently uses a node-local cache. |
 | `jwt_svid_bundle_refresh_seconds`       | 300     | Longest time between bundle fetches (30 to 86400). Must not exceed `jwt_svid_bundle_max_staleness_seconds`. A shorter `spiffe_refresh_hint` of the bundle wins. |
 | `jwt_svid_bundle_max_staleness_seconds` | 3600    | How long a cached bundle is served while its source is unreachable (60 to 604800). After that assertions are refused. |
 | `allow_host_header_issuer`              | `false` | **Development only.** Lets the issuer and cookie `Secure` flag follow the request `Host`/`X-Forwarded-Proto` headers when `[DEFAULT] public_endpoint` is unset. |
@@ -108,6 +108,28 @@ header instead of a 500.
 | `sso_session_lifetime_minutes`        | 480     | Lifetime of the browser SSO session started by a successful sign-in. Later authorization requests in the same browser skip the login form while it lives. `0` is not allowed. |
 
 Exceeding a rate limit returns `429 Too Many Requests`.
+
+### External JWT exchange replay protection
+
+External JWT exchange supports ephemeral mappings only. A matching local
+identity mapping is rejected before the assertion is consumed or an identity
+is provisioned. Discovery for exchange requires `issuer` and `jwks_uri`, but
+does not require the interactive OIDC authorization and token endpoints.
+Currently, a mapping update can leave the persisted ruleset version unchanged;
+issued tokens report that persisted version rather than the version returned by
+the update. Do not rely on the version claim to detect mapping updates.
+
+External JWT exchange fails closed with `503` unless
+`allow_per_node_assertion_replay = true`. The only currently available store is
+local, even on a Raft deployment: the same assertion can be exchanged once on
+each node and again after a restart. Enable this option only if that risk is
+acceptable; a durable cluster-wide single-use store is not yet implemented.
+These settings are read at startup and require a restart to change.
+
+The local cache never evicts live entries. When full, exchange returns `503`
+with `Retry-After`. A matched assertion is consumed before identity hydration
+and remains consumed if a later step fails. Replay detections emit a signed
+audit event and increment `keystone_single_use_replay_total`.
 
 ## Second factor (TOTP and passkeys)
 

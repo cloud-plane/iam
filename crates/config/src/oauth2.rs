@@ -437,8 +437,9 @@ pub struct Oauth2Provider {
     pub assertion_replay_store: Option<AssertionReplayStore>,
 
     /// Accept that an assertion can be replayed once on every node when the
-    /// replay store is `local`. A JWT-SVID is a bare bearer credential for up
-    /// to five minutes, so the operator must state this explicitly.
+    /// replay store is `local`. This is required for JWT-SVID client
+    /// assertions and for external JWT subject-token exchange, whose current
+    /// replay cache is node-local. The operator must state this explicitly.
     #[serde(default)]
     pub allow_per_node_assertion_replay: bool,
 

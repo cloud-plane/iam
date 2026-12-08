@@ -16,9 +16,12 @@ http-body-util.workspace = true
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio", "http1"] }
 eyre.workspace = true
+jsonwebtoken.workspace = true
 keycloak = { version = "26.7" }
 local-ip-address = { version = "0.6" }
 openstack-keystone-api-types = { workspace = true, features = ["builder" ] }
+openstack-keystone-core-types.workspace = true
+openstack-keystone-jwt-crypto.workspace = true
 reqwest = { workspace = true, features = ["json", "http2", "multipart", "gzip", "deflate", "cookies"] }
 openstack-keystone-tls-provider.workspace = true
 serde.workspace = true

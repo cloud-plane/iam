@@ -12,7 +12,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Checks the real Keycloak inputs for the token exchange suite (#1366).
+//! Exercises the live Keycloak-to-Keystone external JWT exchange pipeline.
 
 use std::{collections::HashMap, env, time::Duration};
 
@@ -23,9 +23,28 @@ use ::keycloak::types::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use eyre::{OptionExt, Report, WrapErr, ensure, eyre};
+use jsonwebtoken::jwk::JwkSet;
+use jsonwebtoken::{DecodingKey, Validation, decode, decode_header};
+use openstack_keystone_api_types::federation::{
+    IdentityProviderCreateBuilder, IdentityProviderCreateRequest,
+};
+use openstack_keystone_api_types::v3::role::RoleRef;
+use openstack_keystone_api_types::v4::mapping::{
+    Authorization, DomainResolutionMode, IdentityBinding, IdentityMode, IdentitySource,
+    MappingRule, MappingRuleSetCreate, MappingRuleSetCreateRequest, MatchCriteria,
+};
+use openstack_keystone_api_types::v4::oauth2_client::{GrantType, OAuth2ClientCreateResponse};
+use openstack_keystone_core_types::oauth2_client::OPENSTACK_APIS_AUDIENCE;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
+use serde_json::Value;
+use tracing::info;
+use tracing_test::traced_test;
 use uuid::Uuid;
+
+const TOKEN_EXCHANGE_GRANT: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+const JWT_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:jwt";
+const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
 
 mod keystone_utils;
 mod keycloak {
@@ -51,12 +70,22 @@ fn get_config() -> &'static TestConfig {
 
 #[derive(Deserialize)]
 struct Discovery {
+    issuer: String,
     token_endpoint: String,
+    jwks_uri: String,
 }
 
 #[derive(Deserialize)]
 struct TokenResponse {
     access_token: String,
+}
+
+#[derive(Deserialize)]
+struct ExchangeTokenResponse {
+    access_token: String,
+    expires_in: u64,
+    issued_token_type: String,
+    token_type: String,
 }
 
 #[derive(Deserialize)]
@@ -77,8 +106,14 @@ struct SubjectClaims {
     exp: u64,
 }
 
+struct SubjectToken {
+    token: String,
+    claims: SubjectClaims,
+}
+
 struct Fixture {
     admin_token: String,
+    system_admin_token: String,
     domain_id: String,
     discovery: Discovery,
     keycloak: KeycloakAdmin,
@@ -100,7 +135,16 @@ impl Fixture {
         let keycloak = keycloak::utils::get_keycloak_admin(&config.client)
             .await
             .wrap_err("authenticate to Keycloak")?;
-        let admin_token = authenticate_keystone(config).await?;
+        let admin_token = authenticate_keystone(
+            config,
+            serde_json::json!({"project": {
+                "name": "admin",
+                "domain": {"id": "default"}
+            }}),
+        )
+        .await?;
+        let system_admin_token =
+            authenticate_keystone(config, serde_json::json!({"system": {"all": true}})).await?;
         let domain_id = create_op_domain(config, &admin_token).await?;
         let discovery = match wait_for_discovery(config, &domain_id).await {
             Ok(discovery) => discovery,
@@ -113,6 +157,7 @@ impl Fixture {
         let realm = format!("exchange-{}", Uuid::new_v4().simple());
         let fixture = Self {
             admin_token,
+            system_admin_token,
             domain_id,
             discovery,
             keycloak,
@@ -172,7 +217,7 @@ impl Fixture {
         Ok(())
     }
 
-    async fn issue_subjects(&self) -> Result<(SubjectClaims, SubjectClaims), Report> {
+    async fn issue_subjects(&self) -> Result<(SubjectToken, SubjectToken), Report> {
         let client = &get_config().client;
         let user_claims = issue_subject(
             client,
@@ -201,6 +246,198 @@ impl Fixture {
         Ok((user_claims, service_claims))
     }
 
+    async fn configure_exchange(&self) -> Result<(String, String), Report> {
+        let config = keystone_utils::get_config();
+        let mapping_id = format!("exchange-{}", Uuid::new_v4().simple());
+        keystone_utils::create_idp(
+            config,
+            &self.system_admin_token,
+            IdentityProviderCreateRequest {
+                identity_provider: IdentityProviderCreateBuilder::default()
+                    .name(format!("Keycloak {}", Uuid::new_v4().simple()))
+                    .enabled(true)
+                    .domain_id(&self.domain_id)
+                    .oidc_discovery_url(&self.issuer)
+                    .bound_issuer(&self.issuer)
+                    .build()?,
+            },
+        )
+        .await
+        .wrap_err("register Keycloak issuer with Keystone")?;
+
+        let roles: Value = config
+            .client
+            .get(format!("{}/v3/roles", config.keystone_url))
+            .query(&[("name", "reader")])
+            .header("x-auth-token", &self.system_admin_token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let reader = roles["roles"]
+            .as_array()
+            .and_then(|roles| {
+                roles
+                    .iter()
+                    .find(|role| role["name"] == "reader" && role["domain_id"].is_null())
+            })
+            .ok_or_eyre("Keystone reader role is not available")?;
+        let reader_role = RoleRef {
+            domain_id: reader["domain_id"].as_str().map(str::to_owned),
+            id: reader["id"]
+                .as_str()
+                .ok_or_eyre("Keystone reader role has no id")?
+                .to_string(),
+            name: "reader".into(),
+            links: None,
+        };
+        keystone_utils::create_ruleset(
+            config,
+            &self.system_admin_token,
+            MappingRuleSetCreateRequest {
+                mapping: MappingRuleSetCreate {
+                    mapping_id: Some(mapping_id),
+                    domain_id: Some(self.domain_id.clone()),
+                    source: IdentitySource::TokenExchange {
+                        issuer: self.issuer.clone(),
+                    },
+                    domain_resolution_mode: DomainResolutionMode::Fixed,
+                    enabled: true,
+                    rules: vec![MappingRule {
+                        name: "external-subject".into(),
+                        description: None,
+                        r#match: MatchCriteria::AllOf(Vec::new()),
+                        identity: IdentityBinding {
+                            identity_mode: Some(IdentityMode::Ephemeral),
+                            user_name: "${claims.preferred_username}".into(),
+                            user_id: None,
+                            user_domain_id: None,
+                            is_system: false,
+                        },
+                        authorizations: vec![Authorization::Domain {
+                            domain_id: self.domain_id.clone(),
+                            roles: vec![reader_role],
+                        }],
+                        groups: Vec::new(),
+                    }],
+                },
+            },
+        )
+        .await
+        .wrap_err("create issuer-bound ephemeral identity mapping")?;
+
+        let response = config
+            .client
+            .post(format!(
+                "{}/v4/oauth2/{}/clients",
+                config.keystone_url, self.domain_id
+            ))
+            .header("x-auth-token", &self.system_admin_token)
+            .json(&serde_json::json!({"oauth2_client": {
+                "provider_id": format!("exchange-{}", Uuid::new_v4().simple()),
+                "name": "Keycloak external JWT exchange demo",
+                "confidential": true,
+                "grant_types": [TOKEN_EXCHANGE_GRANT],
+                "allowed_scopes": ["openstack:api"],
+                "token_endpoint_auth_method": "client_secret_post",
+                "require_pkce": false
+            }}))
+            .send()
+            .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await?;
+            return Err(eyre!(
+                "create OAuth2 exchange client failed with {status}: {body}"
+            ));
+        }
+        let client: OAuth2ClientCreateResponse = response
+            .json()
+            .await
+            .wrap_err("read OAuth2 exchange client response")?;
+        ensure!(
+            client
+                .oauth2_client
+                .grant_types
+                .contains(&GrantType::TokenExchange),
+            "created OAuth2 client is missing the token-exchange grant"
+        );
+        let secret = client
+            .client_secret
+            .ok_or_eyre("confidential OAuth2 exchange client has no secret")?;
+        Ok((client.oauth2_client.client_id, secret))
+    }
+
+    async fn run_exchange_demo(&self) -> Result<(), Report> {
+        info!(domain_id = %self.domain_id, "Preparing live Keycloak JWT exchange");
+        let (client_id, client_secret) = self.configure_exchange().await?;
+        info!("Registered trusted Keycloak issuer, mapping, and confidential client");
+
+        let (user_subject, service_subject) = self.issue_subjects().await?;
+        check_claims(
+            &user_subject.claims,
+            &self.issuer,
+            &self.discovery.token_endpoint,
+            &self.user,
+        )?;
+        check_claims(
+            &service_subject.claims,
+            &self.issuer,
+            &self.discovery.token_endpoint,
+            &format!("service-account-{}", self.client_id),
+        )?;
+        ensure!(
+            user_subject.claims.sub != service_subject.claims.sub,
+            "Keycloak user and service account unexpectedly share a subject"
+        );
+
+        let jwks: JwkSet = get_config()
+            .client
+            .get(&self.discovery.jwks_uri)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+            .wrap_err("read Keystone signing JWKS")?;
+        openstack_keystone_jwt_crypto::install()?;
+
+        let user_sub = exchange_and_verify_subject(
+            self,
+            &client_id,
+            &client_secret,
+            &jwks,
+            &user_subject,
+            &self.user,
+        )
+        .await?;
+        let service_username = format!("service-account-{}", self.client_id);
+        let service_sub = exchange_and_verify_subject(
+            self,
+            &client_id,
+            &client_secret,
+            &jwks,
+            &service_subject,
+            &service_username,
+        )
+        .await?;
+        ensure!(
+            user_sub != service_sub,
+            "Keystone issued the same subject for user and service-account assertions"
+        );
+
+        let replay = exchange_subject(self, &client_id, &client_secret, &user_subject).await?;
+        let status = replay.status();
+        let body: Value = replay.json().await?;
+        ensure!(
+            status == StatusCode::BAD_REQUEST && body["error"] == "invalid_grant",
+            "replayed assertion was not rejected as invalid_grant (status {status})"
+        );
+        info!("Verified replay rejection for the already-exchanged user assertion");
+        Ok(())
+    }
+
     async fn cleanup(&self) -> Result<(), Report> {
         let realm_result = self
             .keycloak
@@ -214,7 +451,7 @@ impl Fixture {
     }
 }
 
-async fn authenticate_keystone(config: &TestConfig) -> Result<String, Report> {
+async fn authenticate_keystone(config: &TestConfig, scope: Value) -> Result<String, Report> {
     let response = config
         .client
         .post(format!("{}/v3/auth/tokens", config.keystone_url))
@@ -228,10 +465,7 @@ async fn authenticate_keystone(config: &TestConfig) -> Result<String, Report> {
                         "domain": {"id": "default"}
                     }}
                 },
-                "scope": {"project": {
-                    "name": "admin",
-                    "domain": {"id": "default"}
-                }}
+                "scope": scope
             }
         }))
         .send()
@@ -347,7 +581,7 @@ async fn issue_subject(
     client: &Client,
     issuer: &str,
     form: &[(&str, &str)],
-) -> Result<SubjectClaims, Report> {
+) -> Result<SubjectToken, Report> {
     let response: TokenResponse = client
         .post(format!("{issuer}/protocol/openid-connect/token"))
         .form(form)
@@ -357,7 +591,8 @@ async fn issue_subject(
         .json()
         .await
         .wrap_err("read Keycloak token response")?;
-    let mut segments = response.access_token.split('.');
+    let token = response.access_token;
+    let mut segments = token.split('.');
     let header = segments.next().filter(|part| !part.is_empty());
     let payload = segments
         .next()
@@ -371,20 +606,152 @@ async fn issue_subject(
     );
     // Read the claims of our fixture to check how Keycloak minted it. This
     // does not verify a JWT or substitute for the exchange under test.
-    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)
-        .wrap_err("decode claims from the Keycloak fixture")
+    let claims = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)
+        .wrap_err("decode claims from the Keycloak fixture")?;
+    Ok(SubjectToken { token, claims })
 }
 
-fn check_claims(claims: &SubjectClaims, issuer: &str, audience: &str, user: &str) {
-    assert_eq!(claims.iss, issuer);
-    match &claims.aud {
-        Audience::Single(aud) => assert_eq!(aud, audience),
-        Audience::Multiple(aud) => assert_eq!(aud, &[audience]),
+async fn exchange_subject(
+    fixture: &Fixture,
+    client_id: &str,
+    client_secret: &str,
+    subject: &SubjectToken,
+) -> Result<reqwest::Response, Report> {
+    Ok(get_config()
+        .client
+        .post(format!(
+            "{}/v4/oauth2/{}/token",
+            get_config().keystone_url,
+            fixture.domain_id
+        ))
+        .form(&[
+            ("grant_type", TOKEN_EXCHANGE_GRANT),
+            ("subject_token_type", JWT_TOKEN_TYPE),
+            ("subject_token", subject.token.as_str()),
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+            ("scope", "openstack:api"),
+        ])
+        .send()
+        .await?)
+}
+
+async fn exchange_and_verify_subject(
+    fixture: &Fixture,
+    client_id: &str,
+    client_secret: &str,
+    jwks: &JwkSet,
+    subject: &SubjectToken,
+    expected_username: &str,
+) -> Result<String, Report> {
+    let response = exchange_subject(fixture, client_id, client_secret, subject).await?;
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await?;
+        return Err(eyre!(
+            "Keystone token exchange failed with {status}: {body}"
+        ));
     }
-    assert_eq!(claims.preferred_username, user);
-    assert!(!claims.sub.is_empty());
-    assert!(!claims.jti.is_empty());
-    assert!(matches!(claims.exp.checked_sub(claims.iat), Some(1..=300)));
+    let response: ExchangeTokenResponse = response
+        .json()
+        .await
+        .wrap_err("read Keystone token-exchange response")?;
+    ensure!(
+        response.issued_token_type == ACCESS_TOKEN_TYPE,
+        "Keystone returned an unexpected issued_token_type"
+    );
+    ensure!(
+        response.token_type.eq_ignore_ascii_case("bearer"),
+        "Keystone returned an unexpected token_type"
+    );
+    ensure!(
+        response.expires_in > 0,
+        "Keystone access token is already expired"
+    );
+
+    let claims =
+        verify_keystone_access_token(&response.access_token, jwks, &fixture.discovery.issuer)?;
+    ensure!(
+        claims["client_id"].as_str() == Some(client_id),
+        "Keystone access token has an unexpected client_id"
+    );
+    ensure!(
+        claims["user_name"].as_str() == Some(expected_username),
+        "Keystone access token has an unexpected mapped user_name"
+    );
+    ensure!(
+        claims["scope_type"].as_str() == Some("domain")
+            && claims["domain_id"].as_str() == Some(fixture.domain_id.as_str()),
+        "Keystone access token has an unexpected authorization scope"
+    );
+    ensure!(
+        claims["roles"]
+            .as_array()
+            .is_some_and(|roles| roles.iter().any(|role| role == "reader")),
+        "Keystone access token is missing the mapped reader role"
+    );
+    let token_exp = claims["exp"]
+        .as_u64()
+        .ok_or_eyre("Keystone access token has no expiration")?;
+    ensure!(
+        token_exp <= subject.claims.exp,
+        "Keystone access token outlives the external subject token"
+    );
+    let sub = claims["sub"]
+        .as_str()
+        .ok_or_eyre("Keystone access token has no subject")?
+        .to_string();
+    info!(
+        scenario = expected_username,
+        token_type = %response.token_type,
+        expires_in = response.expires_in,
+        scope = %fixture.domain_id,
+        role = "reader",
+        "Exchanged Keycloak assertion; verified Keystone JWT signature, scope, and mapped role"
+    );
+    Ok(sub)
+}
+
+fn verify_keystone_access_token(token: &str, jwks: &JwkSet, issuer: &str) -> Result<Value, Report> {
+    let header = decode_header(token).wrap_err("decode Keystone access-token header")?;
+    let kid = header
+        .kid
+        .ok_or_eyre("Keystone access-token header has no key id")?;
+    let jwk = jwks
+        .find(&kid)
+        .ok_or_else(|| eyre!("Keystone signing key {kid} is not in the published JWKS"))?;
+    let mut validation = Validation::new(header.alg);
+    validation.set_issuer(&[issuer]);
+    validation.set_audience(&[OPENSTACK_APIS_AUDIENCE]);
+    validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+    Ok(decode::<Value>(token, &DecodingKey::from_jwk(jwk)?, &validation)?.claims)
+}
+
+fn check_claims(
+    claims: &SubjectClaims,
+    issuer: &str,
+    audience: &str,
+    user: &str,
+) -> Result<(), Report> {
+    ensure!(claims.iss == issuer, "unexpected Keycloak issuer");
+    match &claims.aud {
+        Audience::Single(aud) => ensure!(aud == audience, "unexpected Keycloak audience"),
+        Audience::Multiple(aud) => ensure!(
+            aud.len() == 1 && aud[0] == audience,
+            "unexpected Keycloak audience list"
+        ),
+    }
+    ensure!(
+        claims.preferred_username == user,
+        "unexpected Keycloak preferred_username"
+    );
+    ensure!(!claims.sub.is_empty(), "Keycloak subject is empty");
+    ensure!(!claims.jti.is_empty(), "Keycloak token id is empty");
+    ensure!(
+        matches!(claims.exp.checked_sub(claims.iat), Some(1..=300)),
+        "Keycloak assertion lifetime is outside the expected range"
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -392,22 +759,34 @@ async fn keycloak_issues_user_and_service_account_subjects() -> Result<(), Repor
     let fixture = Fixture::new().await?;
     let issued = fixture.issue_subjects().await;
     let cleanup = fixture.cleanup().await;
-    let (user_claims, service_claims) = issued?;
+    let (user_subject, service_subject) = issued?;
     cleanup?;
 
     check_claims(
-        &user_claims,
+        &user_subject.claims,
         &fixture.issuer,
         &fixture.discovery.token_endpoint,
         &fixture.user,
-    );
+    )?;
     check_claims(
-        &service_claims,
+        &service_subject.claims,
         &fixture.issuer,
         &fixture.discovery.token_endpoint,
         &format!("service-account-{}", fixture.client_id),
-    );
-    assert_ne!(user_claims.sub, service_claims.sub);
-    assert_ne!(user_claims.jti, service_claims.jti);
+    )?;
+    assert_ne!(user_subject.claims.sub, service_subject.claims.sub);
+    assert_ne!(user_subject.claims.jti, service_subject.claims.jti);
+    Ok(())
+}
+
+#[tokio::test]
+#[traced_test]
+async fn keycloak_user_and_service_account_jwts_exchange_to_keystone_tokens() -> Result<(), Report>
+{
+    let fixture = Fixture::new().await?;
+    let result = fixture.run_exchange_demo().await;
+    let cleanup = fixture.cleanup().await;
+    result?;
+    cleanup?;
     Ok(())
 }

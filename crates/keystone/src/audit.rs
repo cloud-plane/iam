@@ -435,6 +435,47 @@ pub fn emit_oauth2_grant_event(
     dispatcher.dispatch(payload.sign(dispatcher));
 }
 
+/// Emit a signed record of an external assertion replay.
+pub fn emit_assertion_replay_event(
+    dispatcher: &Arc<AuditDispatcher>,
+    correlation_id: &str,
+    client_id: &str,
+    replay: cadf::AssertionReplayAudit,
+) {
+    let payload = oauth2_payload(
+        dispatcher,
+        correlation_id,
+        "authenticate",
+        build_initiator_unknown(),
+        client_id,
+        Outcome::Failure,
+        Some(OutcomeReason::literal("AssertionReplay")),
+    )
+    .with_assertion_replay(replay);
+    dispatcher.dispatch(payload.sign(dispatcher));
+}
+
+/// Emit a successful external assertion exchange with its replay store.
+pub fn emit_assertion_exchange_event(
+    dispatcher: &Arc<AuditDispatcher>,
+    correlation_id: &str,
+    client_id: &str,
+    initiator: Initiator,
+    replay: cadf::AssertionReplayAudit,
+) {
+    let payload = oauth2_payload(
+        dispatcher,
+        correlation_id,
+        "authenticate",
+        initiator,
+        client_id,
+        Outcome::Success,
+        None,
+    )
+    .with_assertion_replay(replay);
+    dispatcher.dispatch(payload.sign(dispatcher));
+}
+
 /// Like [`emit_oauth2_grant_event`], additionally recording the service
 /// grant the request is made under in a `service_grant` attachment (ADR 0036
 /// §8).
