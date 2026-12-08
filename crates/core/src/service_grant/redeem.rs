@@ -118,9 +118,7 @@ pub struct RedeemedServiceGrant {
     pub grant: ServiceGrant,
     /// The grantee client.
     pub client: OAuth2ClientResource,
-    /// When the grant stops being redeemable: the earlier of its
-    /// `expires_at` and `created_at` plus the client's current
-    /// `max_grant_lifetime`. Tokens must not outlive it.
+    /// The grant's explicit expiry, if set. Tokens must not outlive it.
     pub valid_until: Option<DateTime<Utc>>,
 }
 
@@ -267,19 +265,7 @@ pub async fn redeem_loaded_service_grant_as(
         return Err(ServiceGrantRedeemError::Disabled(grant.id.clone()));
     }
 
-    // The client's current policy bounds the grant: a ceiling or lifetime
-    // tightened after creation applies to existing grants at redemption.
-    let mut valid_until = grant.expires_at;
-    if let Some(max) = policy.max_grant_lifetime {
-        let max =
-            Duration::try_seconds(i64::try_from(max).unwrap_or(i64::MAX)).unwrap_or(Duration::MAX);
-        if let Some(end) = grant.created_at.checked_add_signed(max) {
-            if now > end {
-                return Err(ServiceGrantRedeemError::Disabled(grant.id.clone()));
-            }
-            valid_until = Some(valid_until.map_or(end, |v| v.min(end)));
-        }
-    }
+    let valid_until = grant.expires_at;
     let mut bounded = grant.clone();
     if !policy.max_role_ids.is_empty() {
         bounded.role_ids.retain(|r| policy.max_role_ids.contains(r));
@@ -994,34 +980,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_redeem_applies_current_max_grant_lifetime() {
+    async fn test_redeem_does_not_apply_max_grant_lifetime_after_creation() {
         let mut stored = grant();
         stored.created_at = Utc::now() - Duration::seconds(7200);
         let mut c = client(true);
         if let Some(d) = c.delegation.as_mut() {
             d.max_grant_lifetime = Some(3600);
         }
-        let state = state(stored, c, &["member"], None).await;
-        assert!(matches!(
-            redeem_service_grant(&state, "d1", &svid(SVID), None, "g1", None).await,
-            Err(ServiceGrantRedeemError::Disabled(_))
-        ));
-    }
-
-    #[tokio::test]
-    async fn test_redeem_valid_until_is_earliest_end() {
-        let mut stored = grant();
-        stored.created_at = Utc::now() - Duration::seconds(600);
-        stored.expires_at = Some(Utc::now() + Duration::seconds(86400));
-        let mut c = client(true);
-        if let Some(d) = c.delegation.as_mut() {
-            d.max_grant_lifetime = Some(3600);
-        }
-        let end = stored.created_at + Duration::seconds(3600);
         let state = state(stored, c, &["member"], Some(records_redemption)).await;
         let redeemed = redeem_service_grant(&state, "d1", &svid(SVID), None, "g1", None)
             .await
             .unwrap();
-        assert_eq!(redeemed.valid_until, Some(end));
+        assert_eq!(redeemed.valid_until, None);
+    }
+
+    #[tokio::test]
+    async fn test_redeem_valid_until_uses_explicit_grant_expiry() {
+        let mut stored = grant();
+        stored.created_at = Utc::now() - Duration::seconds(600);
+        let expires_at = Utc::now() + Duration::seconds(86400);
+        stored.expires_at = Some(expires_at);
+        let mut c = client(true);
+        if let Some(d) = c.delegation.as_mut() {
+            d.max_grant_lifetime = Some(3600);
+        }
+        let state = state(stored, c, &["member"], Some(records_redemption)).await;
+        let redeemed = redeem_service_grant(&state, "d1", &svid(SVID), None, "g1", None)
+            .await
+            .unwrap();
+        assert_eq!(redeemed.valid_until, Some(expires_at));
     }
 }

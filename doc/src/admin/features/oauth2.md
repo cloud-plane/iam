@@ -61,7 +61,7 @@ header instead of a 500.
 | `argon2_memory_kib`                     | 65536   | Argon2id memory cost for confidential-client secret hashing.                                                                                     |
 | `argon2_time_cost`                      | 3       | Argon2id iterations.                                                                                                                             |
 | `argon2_parallelism`                    | 4       | Argon2id lanes.                                                                                                                                  |
-| `access_token_lifetime_minutes`         | 15      | `access_token` TTL.                                                                                                                              |
+| `access_token_lifetime_minutes`         | 15      | TTL for minted `access_token`s; it does not set service-grant expiry ([service grants](./service-grants.md#managing-grants)).                       |
 | `id_token_lifetime_minutes`             | 15      | `id_token` TTL.                                                                                                                                  |
 | `authorization_code_lifetime_seconds`   | 60      | Single-use authorization code TTL.                                                                                                               |
 | `refresh_token_lifetime_days`           | 30      | Idle lifetime of a refresh token family; reset on each rotation (never beyond the absolute lifetime).                                            |
