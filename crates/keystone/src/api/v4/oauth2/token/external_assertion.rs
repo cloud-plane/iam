@@ -96,6 +96,7 @@ async fn handle_external_assertion_exchange_with_replay(
             60,
         )
     })?;
+    let replay_store = replay_protection.store_name();
     let exec = ExecutionContext::internal(state);
     let idp = state
         .provider
@@ -177,20 +178,25 @@ async fn handle_external_assertion_exchange_with_replay(
         .await
     {
         if matches!(error, SingleUseError::Replayed) {
-            OAUTH2_METRICS.record_assertion_replay();
+            OAUTH2_METRICS.record_assertion_replay(replay_store);
             tracing::warn!(
                 domain_id,
-                store = "local",
+                store = replay_store,
                 "external assertion replay detected"
             );
             emit_assertion_replay_event(
                 &state.audit_dispatcher,
                 correlation_id,
                 &client.client_id,
-                AssertionReplayAudit::new(domain_id, &unverified_issuer, assertion_jti, "local"),
+                AssertionReplayAudit::new(
+                    domain_id,
+                    &unverified_issuer,
+                    assertion_jti,
+                    replay_store,
+                ),
             );
         }
-        return Err(map_replay_protection_error(error));
+        return Err(map_replay_protection_error(error, replay_store));
     }
     let (vsc, ruleset_version) =
         openstack_keystone_core::oauth2_client::hydrate_external_assertion_context(state, prepared)
@@ -225,7 +231,7 @@ async fn handle_external_assertion_exchange_with_replay(
         correlation_id,
         &client.client_id,
         build_initiator_from_vsc(&vsc),
-        AssertionReplayAudit::new(domain_id, &unverified_issuer, assertion_jti, "local"),
+        AssertionReplayAudit::new(domain_id, &unverified_issuer, assertion_jti, replay_store),
     );
 
     let response = TokenResponse {
@@ -275,11 +281,20 @@ async fn load_identity_provider_jwks(
         })
 }
 
-fn map_replay_protection_error(error: SingleUseError) -> Oauth2TokenError {
+fn map_replay_protection_error(error: SingleUseError, store: &'static str) -> Oauth2TokenError {
     match error {
         SingleUseError::Replayed => Oauth2TokenError::invalid_grant("subject_token is invalid"),
-        SingleUseError::Capacity | SingleUseError::Unavailable(_) => {
-            tracing::warn!(error = %error, "external assertion replay protection unavailable");
+        SingleUseError::Capacity => {
+            OAUTH2_METRICS.record_assertion_replay_store_error(store, "capacity");
+            tracing::warn!(store, "external assertion replay store capacity reached");
+            Oauth2TokenError::temporarily_unavailable(
+                "external assertion replay protection is unavailable",
+                60,
+            )
+        }
+        SingleUseError::Unavailable(error) => {
+            OAUTH2_METRICS.record_assertion_replay_store_error(store, "unavailable");
+            tracing::warn!(store, error = %error, "external assertion replay store unavailable");
             Oauth2TokenError::temporarily_unavailable(
                 "external assertion replay protection is unavailable",
                 60,

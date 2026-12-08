@@ -122,6 +122,11 @@ impl AssertionReplayCache {
         )))
     }
 
+    /// Stable backend name for replay metrics and audit records.
+    pub fn store_name(&self) -> &'static str {
+        self.store.store_name()
+    }
+
     /// Record the `jti` of a verified and authorized assertion, refusing a
     /// replay.
     ///
@@ -218,6 +223,11 @@ mod tests {
 
     fn is_capacity(result: Result<(), SingleUseError>) -> bool {
         matches!(result, Err(SingleUseError::Capacity))
+    }
+
+    #[test]
+    fn replay_cache_exposes_its_store_name() {
+        assert_eq!(cache().store_name(), "local");
     }
 
     #[test]

@@ -208,6 +208,10 @@ impl RaftSingleUseStore {
 
 #[async_trait]
 impl SingleUseStore for RaftSingleUseStore {
+    fn store_name(&self) -> &'static str {
+        "raft"
+    }
+
     async fn consume(
         &self,
         scope: &str,

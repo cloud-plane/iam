@@ -87,6 +87,7 @@ const SERVICE_GRANT_ATTACHMENT: &str = "service_grant";
 /// Name of the optional attachment carrying the on-behalf-of chain of a
 /// delegated request.
 const ON_BEHALF_OF_ATTACHMENT: &str = "on_behalf_of";
+/// Name of the optional attachment carrying external assertion replay details.
 const ASSERTION_REPLAY_ATTACHMENT: &str = "assertion_replay";
 
 /// External assertion identifiers and replay store, reduced to audit-safe text.
@@ -499,6 +500,8 @@ impl CadfEventPayload {
                 },
             }],
         });
+        // TODO: Initialize `attachments` if it is absent or not an array;
+        // optional attachment data is silently omitted otherwise.
         if let (Some((client_id, grant_type)), Some(attachments)) = (
             &self.oauth2,
             event.get_mut("attachments").and_then(Value::as_array_mut),

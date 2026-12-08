@@ -131,7 +131,9 @@ change.
 The local cache never evicts live entries. When full, exchange returns `503`
 with `Retry-After`. A matched assertion is consumed before identity hydration
 and remains consumed if a later step fails. Replay detections emit a signed
-audit event and increment `keystone_single_use_replay_total`.
+audit event and increment `keystone_single_use_replay_total`. Capacity and
+unavailable-store failures increment `keystone_single_use_store_errors_total`,
+with an `outcome` label of `capacity` or `unavailable`.
 
 ## Second factor (TOTP and passkeys)
 

@@ -69,6 +69,10 @@ impl LocalSingleUseStore {
 
 #[async_trait]
 impl SingleUseStore for LocalSingleUseStore {
+    fn store_name(&self) -> &'static str {
+        "local"
+    }
+
     async fn consume(
         &self,
         scope: &str,
