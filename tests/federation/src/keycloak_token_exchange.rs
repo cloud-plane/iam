@@ -34,6 +34,7 @@ use openstack_keystone_api_types::v4::mapping::{
     MappingRule, MappingRuleSetCreate, MappingRuleSetCreateRequest, MatchCriteria,
 };
 use openstack_keystone_api_types::v4::oauth2_client::{GrantType, OAuth2ClientCreateResponse};
+use openstack_keystone_core_types::oauth2_client::OPENSTACK_APIS_AUDIENCE;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use serde_json::Value;
@@ -721,7 +722,7 @@ fn verify_keystone_access_token(token: &str, jwks: &JwkSet, issuer: &str) -> Res
         .ok_or_else(|| eyre!("Keystone signing key {kid} is not in the published JWKS"))?;
     let mut validation = Validation::new(header.alg);
     validation.set_issuer(&[issuer]);
-    validation.set_audience(&[issuer]);
+    validation.set_audience(&[OPENSTACK_APIS_AUDIENCE]);
     validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
     Ok(decode::<Value>(token, &DecodingKey::from_jwk(jwk)?, &validation)?.claims)
 }
