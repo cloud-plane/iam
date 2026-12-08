@@ -20,6 +20,7 @@ jsonwebtoken.workspace = true
 keycloak = { version = "26.7" }
 local-ip-address = { version = "0.6" }
 openstack-keystone-api-types = { workspace = true, features = ["builder" ] }
+openstack-keystone-core-types.workspace = true
 openstack-keystone-jwt-crypto.workspace = true
 reqwest = { workspace = true, features = ["json", "http2", "multipart", "gzip", "deflate", "cookies"] }
 openstack-keystone-tls-provider.workspace = true

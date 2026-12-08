@@ -9456,6 +9456,7 @@ dependencies = [
  "keycloak",
  "local-ip-address",
  "openstack-keystone-api-types",
+ "openstack-keystone-core-types",
  "openstack-keystone-jwt-crypto",
  "openstack-keystone-tls-provider",
  "reqwest",
