@@ -239,9 +239,10 @@ impl Service {
         let dpop =
             crate::oauth2_client::dpop_runtime::DpopRuntime::from_config(&*cfg.config.read().await);
 
-        let assertion_replay = if oauth2_cfg.allow_per_node_assertion_replay {
+        let assertion_replay = if oauth2_cfg.allow_per_node_external_assertion_replay {
             tracing::warn!(
-                "external assertion replay protection is per node and is lost on restart"
+                "external assertion replay protection is per node and is lost on restart \
+                 (allow_per_node_external_assertion_replay is set)"
             );
             Some(
                 crate::oauth2_client::assertion_replay::AssertionReplayCache::local(

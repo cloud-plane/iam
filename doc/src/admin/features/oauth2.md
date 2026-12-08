@@ -89,8 +89,9 @@ header instead of a 500.
 | `jwt_svid_bundles`                      | empty   | Trust-domain bundles to verify JWT-SVIDs against, as `<trust_domain>=file:<path>` or `<trust_domain>=https://<url>` entries. Each trust domain must be a lowercase name (`[a-z0-9.-_]`) and one of the internal interface's, so the internal interface must be a SPIFFE or unix-socket listener. URLs must not carry credentials. Keystone's own domain keys are never used. |
 | `jwt_svid_issuers`                      | empty   | Optional allowlist for the `iss` claim. SPIRE sets `iss` only with `jwt_issuer`; a token without `iss` is accepted, one with `iss` must be listed when this is not empty. |
 | `jwt_svid_algorithms`                   | `ES256`, `RS256` | Accepted JWT-SVID signing algorithms (asymmetric only: `RS`/`PS`/`ES` with 256, 384 or 512, no duplicates). |
-| `assertion_replay_store`                | `raft` with `[distributed_storage]`, else `local` | Where used client assertions are remembered (ADR 0044): `raft` is once per cluster, `local` once per node. An explicit `raft` without Raft storage fails start-up. |
-| `allow_per_node_assertion_replay`       | `false` | Explicitly permits node-local replay for JWT-SVID client authentication with a `local` replay store. External JWT exchange also requires this opt-in and currently uses a node-local cache. |
+| `assertion_replay_store`                | `raft` with `[distributed_storage]`, else `local` | Where JWT-SVID client assertions are remembered (ADR 0044): `raft` is once per cluster, `local` once per node. An explicit `raft` without Raft storage fails start-up. |
+| `allow_per_node_assertion_replay`       | `false` | Explicitly permits node-local replay for JWT-SVID client authentication with a `local` replay store. |
+| `allow_per_node_external_assertion_replay` | `false` | Explicitly permits node-local replay for external JWT subject-token exchange, which currently uses a node-local cache. |
 | `jwt_svid_bundle_refresh_seconds`       | 300     | Longest time between bundle fetches (30 to 86400). Must not exceed `jwt_svid_bundle_max_staleness_seconds`. A shorter `spiffe_refresh_hint` of the bundle wins. |
 | `jwt_svid_bundle_max_staleness_seconds` | 3600    | How long a cached bundle is served while its source is unreachable (60 to 604800). After that assertions are refused. |
 | `allow_host_header_issuer`              | `false` | **Development only.** Lets the issuer and cookie `Secure` flag follow the request `Host`/`X-Forwarded-Proto` headers when `[DEFAULT] public_endpoint` is unset. |
@@ -120,11 +121,12 @@ issued tokens report that persisted version rather than the version returned by
 the update. Do not rely on the version claim to detect mapping updates.
 
 External JWT exchange fails closed with `503` unless
-`allow_per_node_assertion_replay = true`. The only currently available store is
-local, even on a Raft deployment: the same assertion can be exchanged once on
-each node and again after a restart. Enable this option only if that risk is
-acceptable; a durable cluster-wide single-use store is not yet implemented.
-These settings are read at startup and require a restart to change.
+`allow_per_node_external_assertion_replay = true`. The only currently available
+store is local, even on a Raft deployment: the same assertion can be exchanged
+once on each node and again after a restart. Enable this option only if that
+risk is acceptable; a durable cluster-wide single-use store is not yet
+implemented. These settings are read at startup and require a restart to
+change.
 
 The local cache never evicts live entries. When full, exchange returns `503`
 with `Retry-After`. A matched assertion is consumed before identity hydration

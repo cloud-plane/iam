@@ -197,7 +197,7 @@ pub async fn prepare_external_assertion_context(
     let scope_domain = match &scope {
         ScopeInfo::Domain(domain) => domain.id.as_str(),
         ScopeInfo::Project { project_domain, .. } => project_domain.id.as_str(),
-        ScopeInfo::System(_) => domain_id,
+        ScopeInfo::System(_) => return Err(AuthenticationError::ScopeNotAllowed),
         _ => return Err(AuthenticationError::ScopeNotAllowed),
     };
     if scope_domain != domain_id {
@@ -437,7 +437,11 @@ pub fn build_external_assertion_claims(
     let scope_domain_id = match &authz.scope {
         ScopeInfo::Project { project_domain, .. } => project_domain.id.as_str(),
         ScopeInfo::Domain(domain) => domain.id.as_str(),
-        ScopeInfo::System(_) => &client.domain_id,
+        ScopeInfo::System(_) => {
+            return Err(Oauth2ClientProviderError::Validation(
+                "external assertion mappings cannot have system scope".to_string(),
+            ));
+        }
         _ => {
             return Err(Oauth2ClientProviderError::Validation(
                 "external assertion mapping has an unsupported scope".to_string(),
@@ -470,10 +474,11 @@ pub fn build_external_assertion_claims(
             domain_id: domain.id.clone(),
             roles: role_refs,
         },
-        ScopeInfo::System(system_id) => OpenStackScope::System {
-            system_id: system_id.clone(),
-            roles: role_refs,
-        },
+        ScopeInfo::System(_) => {
+            return Err(Oauth2ClientProviderError::Validation(
+                "external assertion mappings cannot have system scope".to_string(),
+            ));
+        }
         _ => OpenStackScope::Unscoped,
     };
 
@@ -518,12 +523,87 @@ fn cap_external_assertion_expiry(
 
 #[cfg(test)]
 mod tests {
-    use super::cap_external_assertion_expiry;
+    use super::{build_external_assertion_claims, cap_external_assertion_expiry};
+    use openstack_keystone_core_types::{
+        auth::{
+            AuthenticationContext, AuthzInfoBuilder, IdentityInfo, PrincipalInfo, ScopeInfo,
+            SecurityContextTestingBuilder, UserIdentityInfo,
+        },
+        oauth2_client::{Audience, OAuth2ClientResourceBuilder},
+        resource::DomainRef,
+        role::RoleRef,
+    };
+
+    use crate::auth::ValidatedSecurityContext;
+    use crate::oauth2_client::Oauth2ClientProviderError;
 
     #[test]
     fn external_token_expiry_never_exceeds_assertion_expiry() {
         assert!(cap_external_assertion_expiry(500, 300, 100).is_ok_and(|exp| exp == 300));
         assert!(cap_external_assertion_expiry(250, 300, 100).is_ok_and(|exp| exp == 250));
         assert!(cap_external_assertion_expiry(300, 100, 100).is_err());
+    }
+
+    #[test]
+    fn external_assertion_claims_reject_system_scope() {
+        let authz = AuthzInfoBuilder::default()
+            .roles(vec![RoleRef {
+                id: "role-1".to_string(),
+                name: Some("member".to_string()),
+                domain_id: None,
+            }])
+            .scope(ScopeInfo::System("all".to_string()))
+            .build();
+        let Ok(authz) = authz else {
+            panic!("test authorization should build");
+        };
+        let principal = PrincipalInfo {
+            identity: IdentityInfo::User(UserIdentityInfo {
+                user_id: "user-1".to_string(),
+                user: None,
+                user_core: None,
+                user_domain: Some(DomainRef {
+                    id: "domain-1".to_string(),
+                    name: "domain-1".to_string(),
+                    enabled: true,
+                }),
+                user_groups: Vec::new(),
+            }),
+        };
+        let vsc = ValidatedSecurityContext::test_new(
+            SecurityContextTestingBuilder::default()
+                .authentication_context(AuthenticationContext::Password)
+                .principal(principal)
+                .authorization(authz)
+                .build(),
+        );
+        let client = OAuth2ClientResourceBuilder::default()
+            .client_id("client-1")
+            .provider_id("provider-1")
+            .domain_id("domain-1")
+            .token_endpoint_auth_method("client_secret_post")
+            .enabled(true)
+            .created_at(0)
+            .updated_at(0)
+            .build();
+        let Ok(client) = client else {
+            panic!("test client should build");
+        };
+
+        assert!(matches!(
+            build_external_assertion_claims(
+                &client,
+                &vsc,
+                "https://issuer.example",
+                "assertion-1".to_string(),
+                1,
+                100,
+                200,
+                200,
+                Audience::control_plane(),
+            ),
+            Err(Oauth2ClientProviderError::Validation(message))
+                if message.contains("system scope")
+        ));
     }
 }

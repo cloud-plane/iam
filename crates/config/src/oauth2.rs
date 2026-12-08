@@ -428,20 +428,24 @@ pub struct Oauth2Provider {
     #[serde(default)]
     pub jwt_svid_algorithms: Vec<String>,
 
-    /// Store of the assertion replay check (ADR 0044 §4): `raft` or `local`.
-    /// Unset means `raft` when `[distributed_storage]` is configured and
-    /// `local` otherwise. An explicit `raft` without Raft storage is a
-    /// start-up error, and so is `local` for JWT-SVID assertions unless
-    /// `allow_per_node_assertion_replay` is set.
+    /// Store of the JWT-SVID client assertion replay check (ADR 0044 §4):
+    /// `raft` or `local`. Unset means `raft` when `[distributed_storage]` is
+    /// configured and `local` otherwise. An explicit `raft` without Raft
+    /// storage is a start-up error, and so is `local` for JWT-SVID assertions
+    /// unless `allow_per_node_assertion_replay` is set.
     #[serde(default)]
     pub assertion_replay_store: Option<AssertionReplayStore>,
 
-    /// Accept that an assertion can be replayed once on every node when the
-    /// replay store is `local`. This is required for JWT-SVID client
-    /// assertions and for external JWT subject-token exchange, whose current
-    /// replay cache is node-local. The operator must state this explicitly.
+    /// Accept that a JWT-SVID client assertion can be replayed once on every
+    /// node when the replay store is `local`. The operator must state this
+    /// explicitly.
     #[serde(default)]
     pub allow_per_node_assertion_replay: bool,
+
+    /// Accept that an external JWT subject token can be replayed once on
+    /// every node. The external exchange replay cache is currently node-local.
+    #[serde(default)]
+    pub allow_per_node_external_assertion_replay: bool,
 
     /// Upper bound, in seconds, between two fetches of a trust-domain bundle.
     /// The `spiffe_refresh_hint` of the bundle shortens it, never lengthens it.
@@ -684,6 +688,7 @@ impl Default for Oauth2Provider {
             jwt_svid_algorithms: Vec::new(),
             assertion_replay_store: None,
             allow_per_node_assertion_replay: false,
+            allow_per_node_external_assertion_replay: false,
             jwt_svid_bundle_refresh_seconds: default_jwt_svid_bundle_refresh_seconds(),
             jwt_svid_bundle_max_staleness_seconds: default_jwt_svid_bundle_max_staleness_seconds(),
         }

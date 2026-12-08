@@ -315,7 +315,9 @@ The operator chooses the store per use case:
 | `[oauth2] dpop_token_replay_store = raft \| local`    | same rule                                            |
 | `[oauth2] dpop_resource_replay_store = local \| raft` | `local`                                              |
 
-The reasoning behind each default is in section 9.
+The reasoning behind each default is in section 9. The OAuth2 setting applies
+only to JWT-SVID client assertions; external JWT exchange uses its local cache
+and the separate `allow_per_node_external_assertion_replay` acknowledgement.
 
 Rules:
 
@@ -331,12 +333,12 @@ Rules:
    - External assertions: when token exchange with external assertions is
      enabled (at least one trusted issuer is configured), `local` is a start-up
      error unless
-     `[oauth2] allow_per_node_assertion_replay = true`, **whether or not Raft is
-     configured**. A deployment that does not use token exchange is not
-     affected and needs no flag. Without Raft, Keystone cannot see other
-     processes behind a load balancer, so it cannot tell a single node from
-     many. The credential is a bare bearer token, so the operator must state
-     that per-node is accepted.
+     `[oauth2] allow_per_node_external_assertion_replay = true`, **whether or
+     not Raft is configured**. A deployment that does not use token exchange
+     is not affected and needs no flag. Without a cluster-wide replay store,
+     Keystone cannot see other processes behind a load balancer, so it cannot
+     tell a single node from many. The credential is a bare bearer token, so
+     the operator must state that per-node is accepted.
    - TOTP and DPoP `/token`: `local` logs a warning at start-up naming the use
      case and its guarantee (section 7). With Raft, the warning is repeated
      while the cluster has more than one voter. It is a warning, not an error:

@@ -352,7 +352,7 @@ async fn test_external_jwt_exchange_with_real_providers() -> Result<()> {
     use tower::ServiceExt;
 
     let (state, _tmp) = crate::common::get_state_with_config(|cfg| {
-        cfg.oauth2.allow_per_node_assertion_replay = true;
+        cfg.oauth2.allow_per_node_external_assertion_replay = true;
         cfg.oauth2.allow_host_header_issuer = true;
     })
     .await?;

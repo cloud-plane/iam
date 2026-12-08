@@ -846,7 +846,7 @@ mod tests {
             .returning(|_, _, _| Ok(None));
         let mut config = openstack_keystone_config::Config::default();
         config.oauth2.allow_host_header_issuer = true;
-        config.oauth2.allow_per_node_assertion_replay = true;
+        config.oauth2.allow_per_node_external_assertion_replay = true;
         let state = openstack_keystone_core::api::tests::get_mocked_state_with_config(
             Provider::mocked_builder()
                 .mock_oauth2_client(clients)
