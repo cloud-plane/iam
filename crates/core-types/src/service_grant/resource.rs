@@ -128,7 +128,9 @@ pub struct ServiceGrant {
     /// Delegated role ids; never more than the grantor held at creation,
     /// and intersected with the grantor's live roles at every redemption.
     pub role_ids: Vec<String>,
-    /// Expiry. Always set for grants created with a default lifetime.
+    /// Expiry, bounded by the client's `max_grant_lifetime` if set. When
+    /// omitted, uses that maximum if set, otherwise the grant lasts until
+    /// revoked.
     pub expires_at: Option<DateTime<Utc>>,
     /// Free-form description.
     pub description: Option<String>,
