@@ -487,35 +487,27 @@ impl CadfEventPayload {
             "target": {"id": self.target.id(), "typeURI": self.target.type_uri()},
             "observer": {"id": self.observer.id(), "typeURI": OBSERVER_TYPE_URI},
             "tags": [format!("{CORRELATION_TAG}{}", self.correlation_id)],
-            "attachments": [{
-                "name": INTEGRITY_ATTACHMENT,
-                "contentType": "application/json",
-                "content": {
-                    "seq": self.seq,
-                    "boot_session_id": self.boot_session_id,
-                    "hmac_key_version": self.hmac_key_version,
-                    "version": self.version,
-                    "domain": self.domain,
-                    "observer_node_id": self.observer.node_id(),
-                },
-            }],
         });
-        // TODO: Initialize `attachments` if it is absent or not an array;
-        // optional attachment data is silently omitted otherwise.
-        if let (Some((client_id, grant_type)), Some(attachments)) = (
-            &self.oauth2,
-            event.get_mut("attachments").and_then(Value::as_array_mut),
-        ) {
+        let mut attachments = vec![json!({
+            "name": INTEGRITY_ATTACHMENT,
+            "contentType": "application/json",
+            "content": {
+                "seq": self.seq,
+                "boot_session_id": self.boot_session_id,
+                "hmac_key_version": self.hmac_key_version,
+                "version": self.version,
+                "domain": self.domain,
+                "observer_node_id": self.observer.node_id(),
+            },
+        })];
+        if let Some((client_id, grant_type)) = &self.oauth2 {
             attachments.push(json!({
                 "name": OAUTH2_ATTACHMENT,
                 "contentType": "application/json",
                 "content": {"client_id": client_id, "grant_type": grant_type},
             }));
         }
-        if let (Some(sg), Some(attachments)) = (
-            &self.service_grant,
-            event.get_mut("attachments").and_then(Value::as_array_mut),
-        ) {
+        if let Some(sg) = &self.service_grant {
             attachments.push(json!({
                 "name": SERVICE_GRANT_ATTACHMENT,
                 "contentType": "application/json",
@@ -528,10 +520,7 @@ impl CadfEventPayload {
                 },
             }));
         }
-        if let (Some(chain), Some(attachments)) = (
-            &self.on_behalf_of,
-            event.get_mut("attachments").and_then(Value::as_array_mut),
-        ) {
+        if let Some(chain) = &self.on_behalf_of {
             let mut content = json!({
                 "root_jti": chain.root_jti,
                 "user_id": chain.user_id,
@@ -549,10 +538,7 @@ impl CadfEventPayload {
                 "content": content,
             }));
         }
-        if let (Some(replay), Some(attachments)) = (
-            &self.assertion_replay,
-            event.get_mut("attachments").and_then(Value::as_array_mut),
-        ) {
+        if let Some(replay) = &self.assertion_replay {
             attachments.push(json!({
                 "name": ASSERTION_REPLAY_ATTACHMENT,
                 "contentType": "application/json",
@@ -563,6 +549,9 @@ impl CadfEventPayload {
                     "store": replay.store,
                 },
             }));
+        }
+        if let Value::Object(map) = &mut event {
+            map.insert("attachments".into(), Value::Array(attachments));
         }
         if let (Some(reason), Value::Object(map)) = (&self.outcome_reason, &mut event) {
             map.insert(
