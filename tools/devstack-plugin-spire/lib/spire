@@ -248,6 +248,9 @@ function _spire_register_static_entries {
     glance_uid=$(id -u glance 2>/dev/null || echo "$uid")
 
     _spire_entry_create_idempotent "spiffe://$SPIRE_TRUST_DOMAIN/service/keystone" "unix:uid:$uid" "spiffe://$SPIRE_TRUST_DOMAIN/service/keystone"
+    # Admin identity keystone-manage presents on [interface_admin]
+    # (admin_svid); kept apart from the service SVIDs above.
+    _spire_entry_create_idempotent "spiffe://$SPIRE_TRUST_DOMAIN/service/keystone-admin" "unix:uid:$uid" "spiffe://$SPIRE_TRUST_DOMAIN/service/keystone-admin"
     _spire_entry_create_idempotent "spiffe://$SPIRE_TRUST_DOMAIN/service/nova-api" "unix:uid:$uid" "spiffe://$SPIRE_TRUST_DOMAIN/service/nova-api"
     _spire_entry_create_idempotent "spiffe://$SPIRE_TRUST_DOMAIN/service/neutron" "unix:uid:$uid" "spiffe://$SPIRE_TRUST_DOMAIN/service/neutron"
     _spire_entry_create_idempotent "spiffe://$SPIRE_TRUST_DOMAIN/service/cinder" "unix:uid:$cinder_uid" "spiffe://$SPIRE_TRUST_DOMAIN/service/cinder"

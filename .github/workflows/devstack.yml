@@ -471,6 +471,23 @@ jobs:
           EOF
           cat /opt/stack/devstack/local.conf
 
+      - name: Install openstack_cli (osc)
+        # Rust OpenStack CLI (github.com/gtema/openstack), preferred over
+        # python-openstackclient where it covers the command. Pinned and
+        # checksum-verified; reads the same clouds.yaml / OS_CLOUD.
+        env:
+          OSC_VERSION: "0.15.0"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tarball=openstack_cli-x86_64-unknown-linux-gnu.tar.xz
+          tmp=$(mktemp -d)
+          gh release download "v${OSC_VERSION}" --repo gtema/openstack \
+            -p "$tarball" -p "$tarball.sha256" -D "$tmp"
+          (cd "$tmp" && sha256sum -c "$tarball.sha256")
+          tar -xJf "$tmp/$tarball" -C "$tmp"
+          sudo install -m 0755 "$tmp"/openstack_cli-x86_64-unknown-linux-gnu/osc /usr/local/bin/osc
+          osc --version
+
       - name: Run stack.sh
         working-directory: /opt/stack/devstack
         run: FORCE=yes ./stack.sh
@@ -488,18 +505,16 @@ jobs:
       - name: Verify rust Keystone is serving directly
         run: curl -sf http://127.0.0.1:8080/v3
 
-      - name: Issue a token via the openstack CLI
-        run: |
-          source /opt/stack/devstack/openrc admin admin
-          openstack token issue
+      - name: Issue a token via the osc CLI
+        run: osc auth login >/dev/null
 
       - name: Verify OpenStack service health
         run: |
-          source /opt/stack/devstack/openrc admin admin
-          openstack compute service list
-          openstack volume service list
-          openstack image list
-          openstack network agent list
+          osc catalog list
+          osc compute service list
+          osc block-storage service list
+          osc image image list
+          osc network agent list
           # devstack no longer binds per-service ports (8774/8776/9292/9696):
           # all APIs are proxied by a single Apache on port 80 via URL path
           # prefixes. -f is omitted on purpose: unauthenticated requests get
@@ -511,12 +526,37 @@ jobs:
 
       - name: Smoke test - boot and delete a cirros instance
         run: |
-          source /opt/stack/devstack/openrc admin admin
-          image_id=$(openstack image list -f value -c ID | head -n1)
-          network_id=$(openstack network list -f value -c ID --long -c "Name" | awk '$0 !~ /public/ {print $1; exit}')
-          openstack server create --image "$image_id" \
-            --flavor cirros256 --network "$network_id" smoke-test --wait
-          openstack server delete smoke-test --wait
+          image_id=$(osc image image list -o json | jq -r '.[0].id')
+          network_id=$(osc network network list -o json \
+            | jq -r '[.[] | select(.name != "public")][0].id')
+          flavor_id=$(osc compute flavor list -o json \
+            | jq -r '.[] | select(.name == "cirros256") | .id')
+          # osc `server create --wait` currently fails with "create
+          # response is missing /server/id" (it looks up /server/id in a
+          # body the SDK already unwrapped). Keep calling osc so a fix
+          # shows up, but do not fail on it: fall back to the python
+          # client. -vvv logs go to stderr; stdout stays clean for jq.
+          server_id=
+          if osc -vvv compute server create --name smoke-test \
+            --image-ref "$image_id" --flavor-ref "$flavor_id" \
+            --networks "{\"uuid\": \"$network_id\"}" --wait -o json \
+            >create.out 2>create.err; then
+            server_id=$(jq -r '.id' create.out)
+          else
+            echo "::warning::osc server create --wait failed, using python openstack client"
+            echo "::group::osc server create stdout"
+            cat create.out
+            echo "::endgroup::"
+            echo "::group::osc server create -vvv trace"
+            cat create.err
+            echo "::endgroup::"
+            # osc may have created the server before failing.
+            openstack server delete --wait smoke-test || true
+            server_id=$(openstack server create smoke-test \
+              --image "$image_id" --flavor "$flavor_id" \
+              --network "$network_id" --wait -f value -c id)
+          fi
+          osc compute server delete "$server_id" --wait
 
       - name: Verify SPIRE server and agent are healthy
         run: |
@@ -604,12 +644,11 @@ jobs:
         run: |
           # Exercise nova-api -> keystone-rs with a fresh token so the
           # auth_token cache cannot satisfy the request on its own.
-          source /opt/stack/devstack/openrc admin admin
-          openstack token issue -f value -c id >/dev/null
-          openstack compute service list >/dev/null
-          openstack volume service list >/dev/null
-          openstack image list >/dev/null
-          openstack network list >/dev/null
+          osc auth login >/dev/null
+          osc compute service list >/dev/null
+          osc block-storage service list >/dev/null
+          osc image image list >/dev/null
+          osc network network list >/dev/null
           sudo journalctl -u devstack@key-rs --no-pager > /tmp/key-rs.log
           grep "SPIFFE mTLS handshake accepted" /tmp/key-rs.log | tee /tmp/handshakes.log || true
           rc=0
@@ -693,8 +732,7 @@ jobs:
           sys.stdout.buffer.write(opener.open("https://127.0.0.1:8081/v3", timeout=10).read())
           ' "$svid" "$key" "$bundle"
 
-          source /opt/stack/devstack/openrc admin admin
-          openstack compute service list
+          osc compute service list
 
       - name: Configure control-plane SPIFFE authorization mapping
         # Gap identified in the Phase 1.6 review: an SVID authenticates at
@@ -714,14 +752,20 @@ jobs:
         # policy/auth/token/show.rego already grants dedicated token-
         # introspection access to, mirroring a real keystonemiddleware
         # service account rather than granting full admin.
+        # Created with `keystone-manage mapping ruleset create`, which
+        # talks to the admin Unix socket (interface_admin) presenting
+        # the service/keystone-admin SVID, so no admin token is needed;
+        # `osc` (openstack_cli) is only used to look up the role ID.
         # Prerequisite: the mapping provider is raft-only, so the key-rs
         # plugin must have brought up its single-node [distributed_storage]
         # (it does when KEYSTONE_RS_SPIFFE_INTERNAL=True, see
         # devstack/lib/keystone-rs) - without it this POST 501s.
         run: |
-          source /opt/stack/devstack/openrc admin admin
-          admin_token=$(openstack token issue -f value -c id)
-          service_role_id=$(openstack role show service -f value -c id)
+          export SPIFFE_ENDPOINT_SOCKET=unix:///opt/stack/data/spire/agent.sock
+          service_role_id=$(osc identity role list --name service -o json \
+            | jq -r '.[0].id')
+          [[ -n "$service_role_id" && "$service_role_id" != null ]] || {
+            echo "service role not found" >&2; exit 1; }
 
           SERVICE_ROLE_ID=$service_role_id python3 - <<'PY' > /tmp/spiffe-control-plane-ruleset.json
           import json, os
@@ -739,20 +783,19 @@ jobs:
               }
               for svc in ("nova-api", "cinder", "glance", "neutron")
           ]
-          print(json.dumps({"mapping": {
+          # keystone-manage wraps the payload in {"mapping": ...} itself.
+          print(json.dumps({
               "mapping_id": "ci-spiffe-control-plane",
               "domain_id": None,
               "source": {"type": "spiffe", "trust_domain": "cloud.trust.domain"},
               "domain_resolution_mode": {"type": "fixed"},
               "enabled": True,
               "rules": rules,
-          }}))
+          }))
           PY
 
-          curl -sf -X POST http://127.0.0.1:8080/v4/mappings/rulesets \
-            -H "X-Auth-Token: $admin_token" \
-            -H "Content-Type: application/json" \
-            -d @/tmp/spiffe-control-plane-ruleset.json
+          /usr/local/bin/keystone-manage -c /etc/keystone/keystone-rs.conf \
+            mapping ruleset create --file /tmp/spiffe-control-plane-ruleset.json
 
       - name: Verify a mapped control-plane SVID performs real authz
         # Upgrades the earlier back-channel check from "transport works"
@@ -764,8 +807,7 @@ jobs:
         # back-channel step - it isn't reused across steps since each `run:`
         # block is a separate shell.
         run: |
-          source /opt/stack/devstack/openrc admin admin
-          subject_token=$(openstack token issue -f value -c id)
+          subject_token=$(osc auth login)
 
           tmpdir=$(mktemp -d)
           /usr/local/bin/spire-agent api fetch x509 \
@@ -827,8 +869,7 @@ jobs:
         # workload to system scope. It is fetched from the agent and
         # selected by URI SAN, as in the check above.
         run: |
-          source /opt/stack/devstack/openrc admin admin
-          subject_token=$(openstack token issue -f value -c id)
+          subject_token=$(osc auth login)
 
           tmpdir=$(mktemp -d)
           /usr/local/bin/spire-agent api fetch x509 \

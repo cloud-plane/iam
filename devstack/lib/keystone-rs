@@ -32,6 +32,9 @@ KEYSTONE_RS_DEV_KEK=${KEYSTONE_RS_DEV_KEK:-4242424242424242424242424242424242424
 # keystonemiddleware (https://review.opendev.org/c/openstack/keystonemiddleware/+/1005601,
 # WIP as of writing) against it.
 KEYSTONE_RS_SPIFFE_INTERNAL=${KEYSTONE_RS_SPIFFE_INTERNAL:-False}
+
+# Admin Unix socket used by keystone-manage when SPIFFE is enabled.
+KEYSTONE_RS_ADMIN_SOCKET=${KEYSTONE_RS_ADMIN_SOCKET:-$DATA_DIR/keystone-rs/admin.sock}
 KEYSTONE_RS_INTERNAL_PORT=${KEYSTONE_RS_INTERNAL_PORT:-8081}
 # Raft gRPC/peer port of the single-node [distributed_storage] the mapping
 # pilot below enables (the mapping provider is raft-only). Must not collide
@@ -153,6 +156,17 @@ function configure_keystone_rs {
         # one (or vice versa in the raft gRPC listener, which pins
         # <spiffe_path_prefix>node itself).
         iniset "$KEYSTONE_RS_CONF" interface_internal svid_path "/service/keystone"
+
+        # Admin Unix socket for keystone-manage (mapping rulesets etc.).
+        # The server presents its own service SVID; the client must
+        # present admin_svid, which the server maps to system admin.
+        # `install -d -o` above only chowns the leaf, so the parent was
+        # created root-owned and the socket bind would fail with EACCES.
+        sudo install -d -o "$STACK_USER" -m 0755 "$(dirname "$KEYSTONE_RS_ADMIN_SOCKET")"
+        iniset "$KEYSTONE_RS_CONF" interface_admin socket_path "$KEYSTONE_RS_ADMIN_SOCKET"
+        iniset "$KEYSTONE_RS_CONF" interface_admin trust_domains "$SPIRE_TRUST_DOMAIN"
+        iniset "$KEYSTONE_RS_CONF" interface_admin svid_path "/service/keystone"
+        iniset "$KEYSTONE_RS_CONF" interface_admin admin_svid "spiffe://$SPIRE_TRUST_DOMAIN/service/keystone-admin"
 
         # An SVID authenticates at TLS, but without mapping.cluster_salt
         # `authenticate_by_mapping` fails closed (HmacDerivationFailed) for
@@ -277,6 +291,10 @@ EOF
     run_process key-rs "$wrapper"
 
     if ! wait_for_connection "http://${KEYSTONE_RS_BIND_HOST}:${KEYSTONE_RS_SERVICE_PORT}/v3"; then
+        # stack.sh aborts here, before any CI log-dump step can run, so
+        # surface why the server died (config, SVID or listener error).
+        sudo systemctl status devstack@key-rs --no-pager || true
+        sudo journalctl -u devstack@key-rs --no-pager -n 100 || true
         die $LINENO "rust Keystone did not become ready"
     fi
 

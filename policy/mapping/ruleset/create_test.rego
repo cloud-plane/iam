@@ -6,6 +6,10 @@ test_allowed_admin if {
 	create.allow with input as {"credentials": {"roles": ["admin"]}}
 }
 
+test_allowed_is_admin if {
+	create.allow with input as {"credentials": {"roles": [], "is_admin": true}, "target": {"mapping": {"rules": [{"identity": {"is_system": true}}]}}}
+}
+
 test_allowed_manager_own_domain if {
 	create.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "fixed"}}}}
 }
