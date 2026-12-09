@@ -19,13 +19,17 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cadf::AssertionReplayAudit;
+use dashmap::DashMap;
+use jsonwebtoken::jwk::JwkSet;
 use serde_json::Value;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use openstack_keystone_config::Oauth2Provider;
 use openstack_keystone_core::auth::ExecutionContext;
 use openstack_keystone_core::oauth2_client::assertion_replay::AssertionReplayCache;
 use openstack_keystone_core::oauth2_client::{
-    SubjectTokenValidationProfile, verify_subject_token_jwt,
+    SubjectTokenValidationProfile, TokenVerificationError, verify_subject_token_jwt,
 };
 use openstack_keystone_core::oauth2_metrics::OAUTH2_METRICS;
 use openstack_keystone_core::single_use::{MAX_ID_LEN, SingleUseError};
@@ -109,20 +113,13 @@ async fn handle_external_assertion_exchange_with_replay(
         })?
         .ok_or_else(|| Oauth2TokenError::invalid_grant("subject_token issuer is not trusted"))?;
 
-    let jwks = load_identity_provider_jwks(&idp).await?;
     let base = crate::api::v4::oauth2::well_known::base_url(state, headers).await;
     let token_endpoint_audience = format!("{base}/v4/oauth2/{domain_id}/token");
     let profile = SubjectTokenValidationProfile::external_assertion(
         std::slice::from_ref(&unverified_issuer),
         &token_endpoint_audience,
     );
-    let verified_claims: Value = verify_subject_token_jwt(&subject_token, &jwks, &profile)
-        .map_err(|error| {
-            tracing::warn!(error = %error, "external assertion rejected");
-            Oauth2TokenError::invalid_grant(
-                "subject_token is invalid, expired, or has invalid claims",
-            )
-        })?;
+    let verified_claims = verify_with_cached_jwks(&idp, &subject_token, &profile).await?;
 
     if verified_claims.get("cnf").is_some() {
         return Err(Oauth2TokenError::invalid_request(
@@ -246,10 +243,188 @@ async fn handle_external_assertion_exchange_with_replay(
     Ok((StatusCode::OK, Json(response)).into_response())
 }
 
-async fn load_identity_provider_jwks(
+/// Time a fetched key set is served without contacting the IdP.
+const JWKS_CACHE_TTL: Duration = Duration::from_secs(300);
+/// Time an expired key set may still be served when the IdP is unreachable.
+///
+/// This bounds how long a key the IdP has withdrawn (for example after a
+/// compromise) can stay trusted while the IdP is unreachable. With a
+/// reachable IdP the window is [`JWKS_CACHE_TTL`].
+const JWKS_STALE_GRACE: Duration = Duration::from_secs(900);
+/// Minimum time between fetch attempts (successful or not) for one key set,
+/// so bad tokens or an unreachable IdP cannot drive outbound requests.
+const JWKS_REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
+/// Upper bound of cached key sets.
+const JWKS_CACHE_MAX_ENTRIES: usize = 256;
+
+struct CachedJwks {
+    jwks: Arc<JwkSet>,
+    /// Last successful fetch.
+    fetched_at: Instant,
+    /// Last fetch attempt, successful or not.
+    attempted_at: Instant,
+}
+
+/// Per-process cache of IdP key sets for external assertion exchange.
+static JWKS_CACHE: LazyLock<DashMap<String, CachedJwks>> = LazyLock::new(DashMap::new);
+
+/// Per-key locks that coalesce concurrent fetches of one key set.
+static JWKS_FETCH_LOCKS: LazyLock<DashMap<String, Arc<tokio::sync::Mutex<()>>>> =
+    LazyLock::new(DashMap::new);
+
+fn jwks_cache_key(idp: &IdentityProvider) -> String {
+    format!(
+        "{}\n{}\n{}",
+        idp.id,
+        idp.jwks_url.as_deref().unwrap_or_default(),
+        idp.oidc_discovery_url.as_deref().unwrap_or_default()
+    )
+}
+
+/// Make room for inserting `key`: nothing to do when it replaces an entry;
+/// otherwise drop entries past the stale grace first, then the oldest one.
+fn jwks_cache_make_room(cache: &DashMap<String, CachedJwks>, key: &str, now: Instant) {
+    if cache.contains_key(key) || cache.len() < JWKS_CACHE_MAX_ENTRIES {
+        return;
+    }
+    cache.retain(|_, entry| now.saturating_duration_since(entry.fetched_at) < JWKS_STALE_GRACE);
+    if cache.len() < JWKS_CACHE_MAX_ENTRIES {
+        return;
+    }
+    let oldest = cache
+        .iter()
+        .min_by_key(|entry| entry.value().fetched_at)
+        .map(|entry| entry.key().clone());
+    if let Some(key) = oldest {
+        cache.remove(&key);
+    }
+}
+
+/// Cached key set with the ages of its last fetch and last attempt.
+fn jwks_cache_lookup(key: &str) -> Option<(Arc<JwkSet>, Duration, Duration)> {
+    JWKS_CACHE.get(key).map(|entry| {
+        (
+            entry.jwks.clone(),
+            entry.fetched_at.elapsed(),
+            entry.attempted_at.elapsed(),
+        )
+    })
+}
+
+/// Whether a cached key set can be served without fetching.
+fn jwks_usable(fetched_age: Duration, attempt_age: Duration, force_refresh: bool) -> bool {
+    if fetched_age >= JWKS_STALE_GRACE {
+        return false;
+    }
+    if force_refresh {
+        attempt_age < JWKS_REFRESH_COOLDOWN
+    } else {
+        fetched_age < JWKS_CACHE_TTL || attempt_age < JWKS_REFRESH_COOLDOWN
+    }
+}
+
+/// Key set of the identity provider, served from the cache when fresh.
+///
+/// Returns the key set and whether it came from the cache. Fetches are
+/// coalesced per key set and rate limited by [`JWKS_REFRESH_COOLDOWN`] after
+/// every attempt, failed ones included. A fetch that fails while a stale
+/// entry is still within the grace period is served from the cache.
+async fn cached_identity_provider_jwks(
+    idp: &IdentityProvider,
+    force_refresh: bool,
+) -> Result<(Arc<JwkSet>, bool), Oauth2TokenError> {
+    let key = jwks_cache_key(idp);
+    if let Some((jwks, fetched_age, attempt_age)) = jwks_cache_lookup(&key)
+        && jwks_usable(fetched_age, attempt_age, force_refresh)
+    {
+        return Ok((jwks, true));
+    }
+
+    let lock = JWKS_FETCH_LOCKS
+        .entry(key.clone())
+        .or_default()
+        .value()
+        .clone();
+    let _guard = lock.lock().await;
+
+    // Another request may have fetched while this one waited for the lock.
+    let cached = jwks_cache_lookup(&key);
+    if let Some((jwks, fetched_age, attempt_age)) = &cached
+        && jwks_usable(*fetched_age, *attempt_age, force_refresh)
+    {
+        return Ok((jwks.clone(), true));
+    }
+
+    match fetch_identity_provider_jwks(idp).await {
+        Ok(jwks) => {
+            let jwks = Arc::new(jwks);
+            let now = Instant::now();
+            jwks_cache_make_room(&JWKS_CACHE, &key, now);
+            JWKS_CACHE.insert(
+                key,
+                CachedJwks {
+                    jwks: jwks.clone(),
+                    fetched_at: now,
+                    attempted_at: now,
+                },
+            );
+            Ok((jwks, false))
+        }
+        Err(error) => {
+            if let Some(mut entry) = JWKS_CACHE.get_mut(&key) {
+                entry.attempted_at = Instant::now();
+            }
+            match cached {
+                Some((jwks, fetched_age, _)) if fetched_age < JWKS_STALE_GRACE => {
+                    tracing::warn!(
+                        identity_provider_id = %idp.id,
+                        "serving stale external assertion key set after refresh failure"
+                    );
+                    Ok((jwks, true))
+                }
+                _ => Err(error),
+            }
+        }
+    }
+}
+
+/// Whether a verification failure may be caused by stale cached keys: the
+/// token names a key the cached set lacks, or its signature does not match.
+fn is_key_error(error: &TokenVerificationError) -> bool {
+    match error {
+        TokenVerificationError::UnknownKeyId(_) => true,
+        TokenVerificationError::Malformed(inner) => matches!(
+            inner.kind(),
+            jsonwebtoken::errors::ErrorKind::InvalidSignature
+        ),
+        _ => false,
+    }
+}
+
+/// Verify the assertion against the cached key set; on a key error retry once
+/// with a refreshed set, since the IdP may have rotated its keys.
+async fn verify_with_cached_jwks(
+    idp: &IdentityProvider,
+    subject_token: &str,
+    profile: &SubjectTokenValidationProfile,
+) -> Result<Value, Oauth2TokenError> {
+    let (jwks, _) = cached_identity_provider_jwks(idp, false).await?;
+    let mut result = verify_subject_token_jwt::<Value>(subject_token, &jwks, profile);
+    if result.as_ref().is_err_and(is_key_error) {
+        let (fresh, _) = cached_identity_provider_jwks(idp, true).await?;
+        if !Arc::ptr_eq(&jwks, &fresh) {
+            result = verify_subject_token_jwt::<Value>(subject_token, &fresh, profile);
+        }
+    }
+    result.map_err(|error| {
+        tracing::warn!(error = %error, "external assertion rejected");
+        Oauth2TokenError::invalid_grant("subject_token is invalid, expired, or has invalid claims")
+    })
+}
+
+async fn fetch_identity_provider_jwks(
     idp: &IdentityProvider,
 ) -> Result<jsonwebtoken::jwk::JwkSet, Oauth2TokenError> {
-    // TODO: Cache discovery metadata and JWKS per issuer with bounded refresh behavior.
     let client = oidc_utils::build_http_client().map_err(|error| {
         tracing::error!(error = %error, "external assertion HTTP client creation failed");
         Oauth2TokenError::internal("subject_token validation failed")
@@ -1098,9 +1273,134 @@ mod tests {
             ..Default::default()
         };
 
-        let Ok(jwks) = load_identity_provider_jwks(&idp).await else {
+        let Ok(jwks) = fetch_identity_provider_jwks(&idp).await else {
             panic!("valid discovery metadata should resolve JWKS");
         };
         assert_eq!(jwks.keys.len(), 1);
+    }
+
+    fn cached_entry(age: Duration) -> CachedJwks {
+        let at = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+        CachedJwks {
+            jwks: Arc::new(JwkSet { keys: Vec::new() }),
+            fetched_at: at,
+            attempted_at: at,
+        }
+    }
+
+    fn unreachable_idp(id: &str) -> IdentityProvider {
+        test_idp("https://issuer.example", "http://127.0.0.1:9/jwks.json").with_id(id)
+    }
+
+    trait WithId {
+        fn with_id(self, id: &str) -> Self;
+    }
+
+    impl WithId for IdentityProvider {
+        fn with_id(mut self, id: &str) -> Self {
+            self.id = id.to_string();
+            self
+        }
+    }
+
+    #[tokio::test]
+    async fn fresh_cached_jwks_is_served_without_fetching() {
+        let idp = unreachable_idp("cache-fresh");
+        JWKS_CACHE.insert(jwks_cache_key(&idp), cached_entry(Duration::from_secs(1)));
+        let Ok((_, from_cache)) = cached_identity_provider_jwks(&idp, false).await else {
+            panic!("fresh entry is served");
+        };
+        assert!(from_cache);
+    }
+
+    #[tokio::test]
+    async fn forced_refresh_inside_cooldown_does_not_fetch() {
+        let idp = unreachable_idp("cache-cooldown");
+        JWKS_CACHE.insert(jwks_cache_key(&idp), cached_entry(Duration::from_secs(1)));
+        let Ok((_, from_cache)) = cached_identity_provider_jwks(&idp, true).await else {
+            panic!("cooldown serves the cached set");
+        };
+        assert!(from_cache);
+    }
+
+    #[tokio::test]
+    async fn stale_jwks_is_served_when_the_idp_is_unreachable() {
+        let idp = unreachable_idp("cache-stale");
+        JWKS_CACHE.insert(
+            jwks_cache_key(&idp),
+            cached_entry(JWKS_CACHE_TTL + Duration::from_secs(1)),
+        );
+        let Ok((_, from_cache)) = cached_identity_provider_jwks(&idp, false).await else {
+            panic!("stale entry within grace is served");
+        };
+        assert!(from_cache);
+    }
+
+    #[tokio::test]
+    async fn jwks_beyond_stale_grace_is_not_served() {
+        let idp = unreachable_idp("cache-expired");
+        JWKS_CACHE.insert(
+            jwks_cache_key(&idp),
+            cached_entry(JWKS_STALE_GRACE + Duration::from_secs(1)),
+        );
+        assert!(cached_identity_provider_jwks(&idp, false).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn failed_fetch_starts_the_cooldown() {
+        let idp = unreachable_idp("cache-failed-attempt");
+        JWKS_CACHE.insert(
+            jwks_cache_key(&idp),
+            cached_entry(JWKS_CACHE_TTL + Duration::from_secs(1)),
+        );
+        // Fails the fetch, serves stale, and records the attempt.
+        assert!(cached_identity_provider_jwks(&idp, false).await.is_ok());
+        let Some((_, _, attempt_age)) = jwks_cache_lookup(&jwks_cache_key(&idp)) else {
+            panic!("entry stays cached");
+        };
+        assert!(attempt_age < JWKS_REFRESH_COOLDOWN);
+        assert!(jwks_usable(
+            JWKS_CACHE_TTL + Duration::from_secs(1),
+            attempt_age,
+            false
+        ));
+    }
+
+    #[test]
+    fn only_key_errors_trigger_a_refresh() {
+        assert!(is_key_error(&TokenVerificationError::UnknownKeyId(
+            "k".into()
+        )));
+        assert!(is_key_error(&TokenVerificationError::Malformed(
+            jsonwebtoken::errors::ErrorKind::InvalidSignature.into()
+        )));
+        assert!(!is_key_error(&TokenVerificationError::InvalidAudience));
+        assert!(!is_key_error(&TokenVerificationError::Malformed(
+            jsonwebtoken::errors::ErrorKind::ExpiredSignature.into()
+        )));
+    }
+
+    #[test]
+    fn replacing_an_entry_does_not_evict() {
+        let cache: DashMap<String, CachedJwks> = DashMap::new();
+        for i in 0..JWKS_CACHE_MAX_ENTRIES {
+            cache.insert(format!("k{i}"), cached_entry(Duration::from_secs(i as u64)));
+        }
+        jwks_cache_make_room(&cache, "k0", Instant::now());
+        assert_eq!(cache.len(), JWKS_CACHE_MAX_ENTRIES);
+    }
+
+    #[test]
+    fn jwks_cache_is_bounded() {
+        let cache: DashMap<String, CachedJwks> = DashMap::new();
+        for i in 0..JWKS_CACHE_MAX_ENTRIES {
+            cache.insert(format!("k{i}"), cached_entry(Duration::from_secs(i as u64)));
+        }
+        jwks_cache_make_room(&cache, "new", Instant::now());
+        assert_eq!(cache.len(), JWKS_CACHE_MAX_ENTRIES - 1);
+        assert!(
+            !cache.contains_key(&format!("k{}", JWKS_CACHE_MAX_ENTRIES - 1)),
+            "the oldest entry is evicted"
+        );
     }
 }
