@@ -720,6 +720,9 @@ impl From<MappingProviderError> for KeystoneApiError {
             MappingProviderError::ApiClientSystemScopeForbidden(x) => Self::BadRequest(format!(
                 "rule '{x}' grants system scope, which is forbidden for API Key (ApiClient) mapping rulesets"
             )),
+            MappingProviderError::TokenExchangeSystemScopeForbidden(x) => Self::BadRequest(format!(
+                "rule '{x}' grants system scope, which is forbidden for token exchange mapping rulesets"
+            )),
             MappingProviderError::ApiClientNonDomainScopeForbidden(x) => Self::BadRequest(format!(
                 "rule '{x}' grants a non-domain scope, which is forbidden for API Key (ApiClient) mapping rulesets (only domain scope is accepted)"
             )),

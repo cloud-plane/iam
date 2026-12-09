@@ -729,6 +729,7 @@ impl MappingApi for MappingService {
     ) -> Result<MappingRuleSet, MappingProviderError> {
         validation::validate_ruleset_create(&ruleset)?;
         validation::validate_api_client_domain_scope(&ruleset.source, &ruleset.rules)?;
+        validation::validate_token_exchange_scope(&ruleset.source, &ruleset.rules)?;
         validate_roles_exist(ctx, &ruleset.rules).await?;
         validate_project_domains(ctx, &ruleset.rules).await?;
         let mapping_id = ruleset
@@ -1105,6 +1106,7 @@ impl MappingApi for MappingService {
         validation::validate_ruleset_create(&create_payload)?;
 
         validation::validate_api_client_domain_scope(&existing.source, &create_payload.rules)?;
+        validation::validate_token_exchange_scope(&existing.source, &create_payload.rules)?;
         validate_roles_exist(ctx, &create_payload.rules).await?;
         validate_project_domains(ctx, &written_rules).await?;
 
@@ -1116,6 +1118,7 @@ impl MappingApi for MappingService {
             enabled: Some(existing.enabled),
             allowed_domains: None,
             rules: Some(new_rules),
+            ruleset_version: Some(new_version),
         };
 
         let updated = if let Some(vsc) = ctx.ctx() {
@@ -1189,19 +1192,30 @@ impl MappingApi for MappingService {
         let merged_rules = data.rules.clone().unwrap_or(existing.rules.clone());
 
         validation::validate_api_client_domain_scope(&existing.source, &merged_rules)?;
+        // Only rules being written are checked, so a legacy ruleset can
+        // still be disabled or have its offending rules replaced.
+        if let Some(rules) = &data.rules {
+            validation::validate_token_exchange_scope(&existing.source, rules)?;
+        }
         validate_roles_exist(ctx, &merged_rules).await?;
         if let Some(rules) = &data.rules {
             validate_project_domains(ctx, rules).await?;
         }
 
+        // The version covers every mutable field (`enabled`, `allowed_domains`
+        // and rules), so derive it from the state the update will produce and
+        // persist it with the update.
+        let predicted = existing.clone().with_update(data.clone());
         let new_version = version::compute_ruleset_version_from_parts(
-            &existing.mapping_id,
-            existing.domain_id.as_deref(),
-            &existing.source,
-            &existing.domain_resolution_mode,
-            existing.enabled,
-            &merged_rules,
+            &predicted.mapping_id,
+            predicted.domain_id.as_deref(),
+            &predicted.source,
+            &predicted.domain_resolution_mode,
+            predicted.enabled,
+            &predicted.rules,
         );
+        let mut data = data;
+        data.ruleset_version = Some(new_version);
 
         let updated = if let Some(vsc) = ctx.ctx() {
             let backend_driver = &self.backend_driver;
@@ -1242,7 +1256,7 @@ impl MappingApi for MappingService {
             domain_resolution_mode: updated.domain_resolution_mode,
             enabled: updated.enabled,
             rules: updated.rules,
-            ruleset_version: new_version,
+            ruleset_version: updated.ruleset_version,
         })
     }
 
@@ -1768,6 +1782,7 @@ mod tests {
                     enabled: Some(true),
                     allowed_domains: None,
                     rules: Some(vec![project_scope_rule()]),
+                    ruleset_version: None,
                 },
             )
             .await;
@@ -2093,6 +2108,7 @@ mod tests {
                     enabled: Some(true),
                     allowed_domains: None,
                     rules: None,
+                    ruleset_version: None,
                 },
             )
             .await
@@ -2123,6 +2139,7 @@ mod tests {
                     enabled: Some(true),
                     allowed_domains: None,
                     rules: None,
+                    ruleset_version: None,
                 },
             )
             .await;

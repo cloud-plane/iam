@@ -197,7 +197,8 @@ pub async fn prepare_external_assertion_context(
     let scope_domain = match &scope {
         ScopeInfo::Domain(domain) => domain.id.as_str(),
         ScopeInfo::Project { project_domain, .. } => project_domain.id.as_str(),
-        ScopeInfo::System(_) => return Err(AuthenticationError::ScopeNotAllowed),
+        // Only domain and project scopes are supported; system scope is
+        // never obtainable through external assertion exchange.
         _ => return Err(AuthenticationError::ScopeNotAllowed),
     };
     if scope_domain != domain_id {

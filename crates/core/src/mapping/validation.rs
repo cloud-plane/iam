@@ -248,6 +248,34 @@ pub fn validate_api_client_domain_scope(
     Ok(())
 }
 
+/// Enforce that token-exchange rulesets never grant system scope.
+///
+/// System scope obtained from an external issuer's claims is the
+/// highest-impact outcome of an external JWT exchange, so it is not
+/// supported. The runtime exchange path rejects it as well; this check
+/// reports the mistake when the ruleset is written.
+pub fn validate_token_exchange_scope(
+    source: &IdentitySource,
+    rules: &[MappingRule],
+) -> Result<(), MappingProviderError> {
+    if !matches!(source, IdentitySource::TokenExchange { .. }) {
+        return Ok(());
+    }
+    for rule in rules {
+        if rule.identity.is_system
+            || rule
+                .authorizations
+                .iter()
+                .any(|auth| matches!(auth, Authorization::System { .. }))
+        {
+            return Err(MappingProviderError::TokenExchangeSystemScopeForbidden(
+                rule.name.clone(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Check if a rule name is a valid identifier.
 ///
 /// Valid names are `[a-zA-Z0-9_./-]+` — alphanumeric, underscores, hyphens,
@@ -1424,6 +1452,7 @@ mod tests {
             rules: Some(vec![simple_rule("new-rule", "user-new")]),
             enabled: None,
             allowed_domains: None,
+            ruleset_version: None,
         };
 
         assert!(validate_ruleset_update(&existing, &update).is_ok());
@@ -1436,6 +1465,7 @@ mod tests {
             ]),
             enabled: None,
             allowed_domains: None,
+            ruleset_version: None,
         };
 
         let result = validate_ruleset_update(&existing, &update_invalid);
@@ -1488,6 +1518,44 @@ mod tests {
             result,
             Err(MappingProviderError::ApiClientSystemScopeForbidden(ref name)) if name == "system-auth-rule"
         ));
+    }
+
+    fn token_exchange_source() -> IdentitySource {
+        IdentitySource::TokenExchange {
+            issuer: "https://idp.example.com".to_string(),
+        }
+    }
+
+    #[test]
+    fn token_exchange_ruleset_rejects_is_system() {
+        let rules = vec![rule_with_is_system("system-rule")];
+        assert!(matches!(
+            validate_token_exchange_scope(&token_exchange_source(), &rules),
+            Err(MappingProviderError::TokenExchangeSystemScopeForbidden(ref name))
+                if name == "system-rule"
+        ));
+    }
+
+    #[test]
+    fn token_exchange_ruleset_rejects_system_authorization() {
+        let rules = vec![rule_with_system_authorization("system-auth-rule")];
+        assert!(matches!(
+            validate_token_exchange_scope(&token_exchange_source(), &rules),
+            Err(MappingProviderError::TokenExchangeSystemScopeForbidden(ref name))
+                if name == "system-auth-rule"
+        ));
+    }
+
+    #[test]
+    fn token_exchange_ruleset_allows_project_scope() {
+        let rules = vec![rule_with_project_authorization("project-rule")];
+        assert!(validate_token_exchange_scope(&token_exchange_source(), &rules).is_ok());
+    }
+
+    #[test]
+    fn token_exchange_guard_ignores_other_sources() {
+        let rules = vec![rule_with_is_system("system-rule")];
+        assert!(validate_token_exchange_scope(&api_client_source(), &rules).is_ok());
     }
 
     #[test]

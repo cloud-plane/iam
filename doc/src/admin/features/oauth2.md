@@ -116,9 +116,21 @@ External JWT exchange supports ephemeral mappings only. A matching local
 identity mapping is rejected before the assertion is consumed or an identity
 is provisioned. Discovery for exchange requires `issuer` and `jwks_uri`, but
 does not require the interactive OIDC authorization and token endpoints.
-Currently, a mapping update can leave the persisted ruleset version unchanged;
-issued tokens report that persisted version rather than the version returned by
-the update. Do not rely on the version claim to detect mapping updates.
+System scope cannot be obtained through external JWT exchange: only domain and
+project scopes are supported. Rulesets with a token exchange source that grant
+`is_system` or system authorizations are rejected when they are written, and an
+exchange matching such a rule is rejected at runtime.
+
+The issuer's signing keys are cached per process for five minutes. A
+verification failure caused by an unknown `kid` or a signature mismatch
+triggers one refresh, to follow key rotation; other failures (expired token,
+wrong audience, invalid claims) never contact the identity provider. Fetch
+attempts, including failed ones, are limited to one every 30 seconds per
+identity provider, and concurrent requests share a single fetch. If the
+identity provider is unreachable, the last key set is served for up to 15
+minutes after it was fetched. A key revoked at the issuer can therefore remain
+accepted for up to five minutes, or up to 15 minutes while the identity
+provider is unreachable.
 
 External JWT exchange fails closed with `503` unless
 `allow_per_node_external_assertion_replay = true`. The only currently available

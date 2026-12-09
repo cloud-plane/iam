@@ -508,7 +508,7 @@ async fn test_external_jwt_exchange_with_real_providers() -> Result<()> {
     );
 
     rule.identity.identity_mode = Some(IdentityMode::Ephemeral);
-    state
+    let updated = state
         .provider
         .get_mapping_provider()
         .update_ruleset(
@@ -518,9 +518,14 @@ async fn test_external_jwt_exchange_with_real_providers() -> Result<()> {
                 enabled: None,
                 allowed_domains: None,
                 rules: Some(vec![rule.clone()]),
+                ruleset_version: None,
             },
         )
         .await?;
+    assert_ne!(
+        updated.ruleset_version, mapping.ruleset_version,
+        "a rules update must change the ruleset version"
+    );
     let persisted = state
         .provider
         .get_mapping_provider()
@@ -550,7 +555,8 @@ async fn test_external_jwt_exchange_with_real_providers() -> Result<()> {
     )?;
     assert_eq!(claims.exp, assertion_exp);
     assert_eq!(claims.client_id, client.client_id);
-    assert_eq!(claims.keystone_ruleset_version, persisted.ruleset_version);
+    assert_eq!(persisted.ruleset_version, updated.ruleset_version);
+    assert_eq!(claims.keystone_ruleset_version, updated.ruleset_version);
     assert_eq!(claims.openstack_context.roles, vec!["member"]);
     assert_eq!(claims.openstack_context.user_name, "external-user");
     assert!(matches!(
