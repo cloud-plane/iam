@@ -226,6 +226,7 @@ impl MappingService {
         &self,
         ctx: &ExecutionContext<'a>,
         req: &MappingAuthRequest,
+        expected_ruleset: Option<&MappingRuleSet>,
     ) -> Result<AuthenticationResult, MappingProviderError> {
         let cfg = ctx.state().config_manager.config.read().await;
         let salt = cfg
@@ -240,7 +241,7 @@ impl MappingService {
                 )
             })?;
 
-        self.authenticate_by_mapping_with_salt(ctx, req, &salt)
+        self.authenticate_by_mapping_with_salt(ctx, req, &salt, expected_ruleset)
             .await
     }
 
@@ -250,6 +251,7 @@ impl MappingService {
         ctx: &ExecutionContext<'a>,
         req: &MappingAuthRequest,
         salt: &[u8],
+        expected_ruleset: Option<&MappingRuleSet>,
     ) -> Result<AuthenticationResult, MappingProviderError> {
         // 1. Resolve ruleset by (domain_id, source) composite index
         let domain_id = req.domain_id.as_deref().unwrap_or("global");
@@ -262,6 +264,12 @@ impl MappingService {
         // 2. Enabled gate
         if !ruleset.enabled {
             return Err(MappingProviderError::DisabledRuleset);
+        }
+        if expected_ruleset.is_some_and(|expected| expected != &ruleset) {
+            return Err(MappingProviderError::CasConflict {
+                subject: ruleset.mapping_id.clone(),
+                description: "mapping ruleset changed during authentication".to_string(),
+            });
         }
 
         // 3. Evaluate claims against ruleset — named rule hint is tried first,
@@ -1335,12 +1343,22 @@ impl MappingApi for MappingService {
         exec: &ExecutionContext<'a>,
         req: &'a MappingAuthRequest,
     ) -> Result<AuthenticationResult, MappingProviderError> {
-        let result = self.authenticate_by_mapping_internal(exec, req).await;
+        let result = self.authenticate_by_mapping_internal(exec, req, None).await;
         if let IdentitySource::Federation { idp_id } = &req.source {
             crate::federation::metrics::FEDERATION_METRICS
                 .record_authentication(idp_id.as_str(), result.is_ok());
         }
         result
+    }
+
+    async fn authenticate_by_mapping_with_ruleset<'a>(
+        &self,
+        exec: &ExecutionContext<'a>,
+        req: &'a MappingAuthRequest,
+        ruleset: &'a MappingRuleSet,
+    ) -> Result<AuthenticationResult, MappingProviderError> {
+        self.authenticate_by_mapping_internal(exec, req, Some(ruleset))
+            .await
     }
 }
 
@@ -2410,6 +2428,48 @@ mod tests {
         assert!(matches!(
             result.unwrap_err(),
             MappingProviderError::NoMatchingRule
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_changed_ruleset_is_rejected_before_hydration() {
+        let state = get_mocked_state_with_salt().await;
+        let source = IdentitySource::TokenExchange {
+            issuer: "https://issuer.example".to_string(),
+        };
+        let original = MappingRuleSet {
+            mapping_id: "mapping-1".to_string(),
+            domain_id: Some("domain-1".to_string()),
+            source: source.clone(),
+            domain_resolution_mode: DomainResolutionMode::Fixed,
+            enabled: true,
+            rules: vec![],
+            ruleset_version: 1,
+        };
+        let mut changed = original.clone();
+        changed.ruleset_version = 2;
+        let mut backend = MockMappingBackend::new();
+        backend
+            .expect_get_ruleset_by_source()
+            .returning(move |_, _, _| Ok(Some(changed.clone())));
+        let service = MappingService::from_driver(backend);
+        let request = MappingAuthRequest {
+            domain_id: Some("domain-1".to_string()),
+            source,
+            unique_workload_id: "subject".to_string(),
+            claims: HashMap::new(),
+            rule_name: None,
+        };
+        let result = service
+            .authenticate_by_mapping_with_ruleset(
+                &ExecutionContext::internal(&state),
+                &request,
+                &original,
+            )
+            .await;
+        assert!(matches!(
+            result,
+            Err(MappingProviderError::CasConflict { .. })
         ));
     }
 

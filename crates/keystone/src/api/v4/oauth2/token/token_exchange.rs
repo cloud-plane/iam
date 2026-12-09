@@ -36,14 +36,12 @@ use crate::api::v4::oauth2::well_known::base_url;
 
 use super::exchange_request::{ACCESS_TOKEN_TYPE, validate_exchange_request};
 
-/// RFC 8693 Token Exchange grant (ADR 0026 §12 "v2 shape", implemented as
-/// the follow-up amendment the ADR itself defers this grant's concrete
-/// shape to). Trades an existing Keystone-native delegated credential
-/// (trust or application credential; EC2 deferred) for a native
-/// `OpenStackAccessTokenClaims`. Gating: the exchanging client must hold
-/// `token-exchange` in its own `grant_types` -- SystemAdmin-only to enable,
-/// mirroring `pre_authorized`'s gating (ADR 0026 §5), enforced at client
-/// create/update time, not here.
+/// RFC 8693 Token Exchange grant (ADR 0026 §12 "v2 shape"). Dispatches
+/// Keystone-native credentials to the native exchange flow and external JWT
+/// assertions to the IdP-backed mapping flow. Gating: the exchanging client
+/// must hold `token-exchange` in its own `grant_types` -- SystemAdmin-only to
+/// enable, mirroring `pre_authorized`'s gating (ADR 0026 §5), enforced at
+/// client create/update time, not here.
 pub(super) async fn handle_token_exchange_grant(
     state: &ServiceState,
     domain_id: &str,
@@ -112,9 +110,35 @@ pub(super) async fn handle_token_exchange_grant(
     .await?;
 
     let (vsc, delegation_context, credential_expires_at) =
-        openstack_keystone_core::oauth2_client::validate_subject_token(state, &subject_token)
+        match openstack_keystone_core::oauth2_client::validate_subject_token(state, &subject_token)
             .await
-            .map_err(exchange_error)?;
+        {
+            Ok(subject) => subject,
+            Err(
+                openstack_keystone_core::oauth2_client::TokenExchangeError::InvalidSubjectToken(
+                    openstack_keystone_core_types::token::TokenProviderError::InvalidToken {
+                        ..
+                    },
+                ),
+            ) if form.subject_token_type.as_deref()
+                == Some(super::exchange_request::JWT_TOKEN_TYPE) =>
+            {
+                return super::external_assertion::handle_external_assertion_exchange(
+                    state,
+                    domain_id,
+                    headers,
+                    correlation_id,
+                    form,
+                    &client,
+                    subject_token,
+                    confirmation,
+                    scope,
+                    oauth2_cfg,
+                )
+                .await;
+            }
+            Err(error) => return Err(exchange_error(error)),
+        };
 
     // The Keystone-native tokens this grant accepts carry no confirmation
     // claim. A subject token that does is a sender-constrained token whose
@@ -747,45 +771,106 @@ mod tests {
                 "server_error",
             ),
         ] {
-            let client = token_exchange_client().await;
-            let mut clients = MockOauth2ClientProvider::default();
-            clients
-                .expect_effective_dpop_mode()
-                .returning(|_, _, _| Ok(openstack_keystone_config::DpopMode::Disabled));
-            clients
-                .expect_get_by_client_id()
-                .returning(move |_, _| Ok(Some(client.clone())));
-            let mut tokens = crate::token::MockTokenProvider::default();
-            tokens
-                .expect_validate_to_context()
-                .times(1)
-                .returning(move |_, _, _, _| {
-                    Err(match kind {
-                        "expired" => TokenProviderError::Expired,
-                        "revoked" => TokenProviderError::TokenRevoked,
-                        _ => TokenProviderError::Driver {
-                            source: Box::new(std::io::Error::other("test backend unavailable")),
-                        },
-                    })
-                });
-            let state = get_mocked_state(
-                Provider::mocked_builder()
-                    .mock_oauth2_client(clients)
-                    .mock_token(tokens),
-                true,
-                None,
-            )
-            .await;
-            let mut api = openapi_router().with_state(state);
-            let response = api.as_service().oneshot(request(
-                "grant_type=urn:ietf:params:oauth:grant-type:token-exchange&client_id=client-1&client_secret=s3cr3t&subject_token=subject&subject_token_type=urn:ietf:params:oauth:token-type:access_token"
-            )).await.unwrap();
-            assert_eq!(response.status(), status, "{kind}");
-            let body = json_body(response).await;
-            assert_eq!(body["error"], code, "{kind}: {body}");
-            assert!(body.get("access_token").is_none());
-            assert!(!body.to_string().contains("test backend unavailable"));
+            for subject_type in [
+                super::ACCESS_TOKEN_TYPE,
+                super::super::exchange_request::JWT_TOKEN_TYPE,
+            ] {
+                let client = token_exchange_client().await;
+                let mut clients = MockOauth2ClientProvider::default();
+                clients
+                    .expect_effective_dpop_mode()
+                    .returning(|_, _, _| Ok(openstack_keystone_config::DpopMode::Disabled));
+                clients
+                    .expect_get_by_client_id()
+                    .returning(move |_, _| Ok(Some(client.clone())));
+                let mut tokens = crate::token::MockTokenProvider::default();
+                tokens
+                    .expect_validate_to_context()
+                    .times(1)
+                    .returning(move |_, _, _, _| {
+                        Err(match kind {
+                            "expired" => TokenProviderError::Expired,
+                            "revoked" => TokenProviderError::TokenRevoked,
+                            _ => TokenProviderError::Driver {
+                                source: Box::new(std::io::Error::other("test backend unavailable")),
+                            },
+                        })
+                    });
+                let state = get_mocked_state(
+                    Provider::mocked_builder()
+                        .mock_oauth2_client(clients)
+                        .mock_token(tokens),
+                    true,
+                    None,
+                )
+                .await;
+                let mut api = openapi_router().with_state(state);
+                let response = api.as_service().oneshot(request(&format!(
+                "grant_type=urn:ietf:params:oauth:grant-type:token-exchange&client_id=client-1&client_secret=s3cr3t&subject_token=subject&subject_token_type={subject_type}"
+            ))).await.unwrap();
+                assert_eq!(response.status(), status, "{kind}");
+                let body = json_body(response).await;
+                assert_eq!(body["error"], code, "{kind}: {body}");
+                assert!(body.get("access_token").is_none());
+                assert!(!body.to_string().contains("test backend unavailable"));
+            }
         }
+    }
+
+    #[tokio::test]
+    async fn test_external_jwt_falls_back_after_native_invalid_token() {
+        use openstack_keystone_core_types::token::TokenProviderError;
+
+        let client = token_exchange_client().await;
+        let mut clients = MockOauth2ClientProvider::default();
+        clients
+            .expect_effective_dpop_mode()
+            .returning(|_, _, _| Ok(openstack_keystone_config::DpopMode::Disabled));
+        clients
+            .expect_get_by_client_id()
+            .returning(move |_, _| Ok(Some(client.clone())));
+        let mut tokens = crate::token::MockTokenProvider::default();
+        tokens
+            .expect_validate_to_context()
+            .times(1)
+            .returning(|_, _, _, _| {
+                Err(TokenProviderError::InvalidToken {
+                    source: "unrecognized token".into(),
+                })
+            });
+        let mut federation = crate::federation::MockFederationProvider::default();
+        federation
+            .expect_get_identity_provider_by_issuer()
+            .times(1)
+            .withf(|_, domain, issuer| domain == "domain-1" && issuer == "https://idp.example")
+            .returning(|_, _, _| Ok(None));
+        let mut config = openstack_keystone_config::Config::default();
+        config.oauth2.allow_host_header_issuer = true;
+        config.oauth2.allow_per_node_external_assertion_replay = true;
+        let state = openstack_keystone_core::api::tests::get_mocked_state_with_config(
+            Provider::mocked_builder()
+                .mock_oauth2_client(clients)
+                .mock_token(tokens)
+                .mock_federation(federation),
+            true,
+            None,
+            config,
+        )
+        .await;
+        let mut api = openapi_router().with_state(state);
+        let token = crate::federation::api::oidc_utils::fixtures::make_jwt(
+            &serde_json::json!({"iss": "https://idp.example"}),
+            None,
+        );
+        let response = api
+            .as_service()
+            .oneshot(request(&format!(
+                "grant_type=urn:ietf:params:oauth:grant-type:token-exchange&client_id=client-1&client_secret=s3cr3t&subject_token={token}&subject_token_type=urn:ietf:params:oauth:token-type:jwt"
+            )))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(json_body(response).await["error"], "invalid_grant");
     }
 
     #[tokio::test]

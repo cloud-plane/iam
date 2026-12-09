@@ -70,6 +70,13 @@ pub enum SingleUseError {
 /// Records that a `(scope, id)` pair was used.
 #[async_trait]
 pub trait SingleUseStore: Send + Sync {
+    /// Stable, low-cardinality backend name for telemetry and audit labels.
+    ///
+    /// Implementations must return a fixed value, never user-controlled data.
+    fn store_name(&self) -> &'static str {
+        "custom"
+    }
+
     /// Record `(scope, id)`. `expires` is the first unix second at which the
     /// entry is dead; it must not be earlier than the last moment the same
     /// credential could still pass verification.

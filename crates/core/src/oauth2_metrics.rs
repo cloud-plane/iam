@@ -47,6 +47,8 @@ pub struct Oauth2Metrics {
     janitor_last_run_timestamp_seconds: GaugeVec<1>,
     revocations_total: CounterVec<1>,
     refresh_foreign_client_total: CounterVec<0>,
+    assertion_replay_total: CounterVec<2>,
+    assertion_replay_store_errors_total: CounterVec<3>,
 }
 
 impl Oauth2Metrics {
@@ -138,6 +140,18 @@ impl Oauth2Metrics {
                 "Refresh tokens presented by a client other than their owner.",
                 [],
             ),
+            assertion_replay_total: CounterVec::new(
+                meter,
+                "keystone_single_use_replay_total",
+                "Single-use credential replay detections by use case and store.",
+                ["use_case", "store"],
+            ),
+            assertion_replay_store_errors_total: CounterVec::new(
+                meter,
+                "keystone_single_use_store_errors_total",
+                "Single-use store capacity and availability errors by use case, store and outcome.",
+                ["use_case", "store", "outcome"],
+            ),
         }
     }
 
@@ -220,6 +234,21 @@ impl Oauth2Metrics {
         self.refresh_foreign_client_total.inc([]);
     }
 
+    /// Count an external assertion replay against `store`.
+    pub fn record_assertion_replay(&self, store: &'static str) {
+        self.assertion_replay_total
+            .inc([Label::fixed("assertion"), Label::fixed(store)]);
+    }
+
+    /// Count an external assertion replay-store capacity or availability error.
+    pub fn record_assertion_replay_store_error(&self, store: &'static str, outcome: &'static str) {
+        self.assertion_replay_store_errors_total.inc([
+            Label::fixed("assertion"),
+            Label::fixed(store),
+            Label::fixed(outcome),
+        ]);
+    }
+
     /// Count the refresh token families matched by a revocation. `reason` is
     /// a fixed `RefreshTokenRevocationReason` name. Counted for operator and
     /// client revocations made through the API and for user and domain
@@ -289,6 +318,29 @@ mod tests {
             "keystone_oauth2_refresh_reuse_detected_total{domain_id=\"d1\",client_id=\"c1\"} 1\n"
         ));
         assert!(!text.contains("user_id"));
+    }
+
+    #[test]
+    fn assertion_replay_metric_has_bounded_labels() {
+        let (pipeline, m) = fixture();
+        m.record_assertion_replay("raft");
+        let text = pipeline.render();
+        assert!(text.contains("keystone_single_use_replay_total"));
+        assert!(text.contains("use_case=\"assertion\""));
+        assert!(text.contains("store=\"raft\""));
+    }
+
+    #[test]
+    fn assertion_replay_store_errors_are_labeled() {
+        let (pipeline, m) = fixture();
+        m.record_assertion_replay_store_error("local", "capacity");
+        m.record_assertion_replay_store_error("raft", "unavailable");
+        let text = pipeline.render();
+        assert!(text.contains("keystone_single_use_store_errors_total"));
+        assert!(text.contains("store=\"local\""));
+        assert!(text.contains("outcome=\"capacity\""));
+        assert!(text.contains("store=\"raft\""));
+        assert!(text.contains("outcome=\"unavailable\""));
     }
 
     #[test]
