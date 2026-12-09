@@ -21,6 +21,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0  # get all commits
+          persist-credentials: false
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
@@ -37,6 +38,12 @@ jobs:
 
       - name: Prepare the work dir
         run: mkdir -p codegenerator/wrk/openapi_specs/identity
+
+      # `crates/storage` build.rs requires `protoc` to build keystone
+      - name: Install protobuf-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
 
       - name: Generate OpenAPI
         run: cargo run --bin keystone -- --dump-openapi yaml > codegenerator/wrk/openapi_specs/identity/keystone_rust.yaml
@@ -57,10 +64,14 @@ jobs:
 
       - name: Set PR variables
         id: vars
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: |
-          echo "pr_number=${{ github.event.pull_request.number }}" >> $GITHUB_OUTPUT
-          echo "branch_name=${{ github.event.pull_request.head.ref }}" >> $GITHUB_OUTPUT
-          echo "merge_sha=${{ github.event.pull_request.merge_commit_sha }}" >> $GITHUB_OUTPUT
+          echo "pr_number=${PR_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
+          echo "merge_sha=${MERGE_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Resolve best commit message for the merged PR
         id: commit
@@ -114,10 +125,13 @@ jobs:
           set_output "$COMMIT_MSG"
 
       - name: Clone target repository
+        env:
+          OPENSTACK_REPO_TOKEN: ${{ secrets.OPENSTACK_REPO_TOKEN }}
+          BRANCH_NAME: ${{ steps.vars.outputs.branch_name }}
         run: |
-          git clone https://x-access-token:${{ secrets.OPENSTACK_REPO_TOKEN }}@github.com/gtema/openstack.git target-repo
+          git clone "https://x-access-token:${OPENSTACK_REPO_TOKEN}@github.com/gtema/openstack.git" target-repo
           cd target-repo
-          git checkout -b "ks_${{ steps.vars.outputs.branch_name }}" || git checkout "ks_${{ steps.vars.outputs.branch_name }}"
+          git checkout -b "ks_${BRANCH_NAME}" || git checkout "ks_${BRANCH_NAME}"
 
       - name: Copy files to target repo
         run: |
@@ -136,6 +150,9 @@ jobs:
 
       - name: Commit files
         id: sync
+        env:
+          BRANCH_NAME: ${{ steps.vars.outputs.branch_name }}
+          COMMIT_MESSAGE: ${{ steps.commit.outputs.commit_message }}
         run: |
           cd target-repo
           git config --global user.name "github-actions[bot]"
@@ -148,18 +165,20 @@ jobs:
           fi
 
           git add .
-          git commit -m "${{ steps.commit.outputs.commit_message }}" || echo "No changes to commit"
-          git push origin "ks_${{ steps.vars.outputs.branch_name }}"
+          git commit -m "${COMMIT_MESSAGE}" || echo "No changes to commit"
+          git push origin "ks_${BRANCH_NAME}"
           echo "no_changes=false" >> $GITHUB_OUTPUT
 
       - name: Create PR in target repo
         env:
           GH_TOKEN: ${{ secrets.OPENSTACK_REPO_TOKEN }}
+          BRANCH_NAME: ${{ steps.vars.outputs.branch_name }}
+          COMMIT_MESSAGE: ${{ steps.commit.outputs.commit_message }}
         if: steps.sync.outputs.no_changes == 'false'
         run: |
           gh pr create \
             --repo gtema/openstack \
-            --head "ks_${{ steps.vars.outputs.branch_name }}" \
+            --head "ks_${BRANCH_NAME}" \
             --base main \
-            --title "${{ steps.commit.outputs.commit_message }}" \
-            --body "Automated PR created after merging '${{ steps.vars.outputs.branch_name }}' in the gtema/keystone repo."
+            --title "${COMMIT_MESSAGE}" \
+            --body "Automated PR created after merging '${BRANCH_NAME}' in the gtema/keystone repo."
