@@ -150,6 +150,15 @@ pub enum MappingProviderError {
     )]
     ApiClientSystemScopeForbidden(String),
 
+    /// A ruleset sourced from an external token-exchange issuer granted
+    /// `is_system` or `Authorization::System`. System scope cannot be
+    /// obtained through external JWT exchange; the runtime exchange path
+    /// rejects it and this write-time check surfaces the mistake early.
+    #[error(
+        "rule '{0}' grants system scope, which is forbidden for token exchange mapping rulesets"
+    )]
+    TokenExchangeSystemScopeForbidden(String),
+
     /// A ruleset sourced from an API Key (SCIM ingress) provider granted an
     /// authorization other than `Authorization::Domain`. Per ADR 0021, API
     /// Keys are domain-owned machine identities, so only a domain-scoped

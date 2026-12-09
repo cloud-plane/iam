@@ -361,6 +361,7 @@ impl From<api::MappingRuleSetUpdate> for core::MappingRuleSetUpdate {
             enabled: value.enabled,
             allowed_domains: value.allowed_domains,
             rules: value.rules.map(|r| r.into_iter().map(Into::into).collect()),
+            ruleset_version: None,
         }
     }
 }

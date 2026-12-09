@@ -89,6 +89,12 @@ pub struct MappingRuleSetUpdate {
 
     /// Replace the entire rules vector.
     pub rules: Option<Vec<MappingRule>>,
+
+    /// Content-aware version of the updated ruleset, computed by the
+    /// provider. Persisting it keeps stored and reported versions aligned;
+    /// `None` keeps the stored version.
+    #[serde(default)]
+    pub ruleset_version: Option<u128>,
 }
 
 /// Mapping ruleset list query parameters.
@@ -143,7 +149,7 @@ impl MappingRuleSet {
             domain_resolution_mode,
             enabled: update.enabled.unwrap_or(self.enabled),
             rules: update.rules.unwrap_or(self.rules),
-            ruleset_version: self.ruleset_version,
+            ruleset_version: update.ruleset_version.unwrap_or(self.ruleset_version),
         }
     }
 }

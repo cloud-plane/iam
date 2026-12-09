@@ -59,6 +59,7 @@ async fn test_system_ruleset_immutable() -> Result<()> {
                 enabled: Some(false),
                 allowed_domains: None,
                 rules: None,
+                ruleset_version: None,
             },
         )
         .await;
@@ -141,6 +142,7 @@ async fn test_system_global_ruleset_immutable() -> Result<()> {
                 enabled: Some(false),
                 allowed_domains: None,
                 rules: None,
+                ruleset_version: None,
             },
         )
         .await;

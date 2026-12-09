@@ -1755,6 +1755,7 @@ mod tests {
             enabled: Some(false),
             allowed_domains: None,
             rules: None,
+            ruleset_version: None,
         };
         let result = backend.update_ruleset_impl(&storage, "rs-5", update).await;
         assert!(result.is_ok());

@@ -52,6 +52,7 @@ async fn test_update() -> Result<()> {
         enabled: Some(false),
         allowed_domains: None,
         rules: Some(vec![new_rule.clone()]),
+        ruleset_version: None,
     };
 
     let res = state
@@ -88,6 +89,7 @@ async fn test_update_allowed_domains() -> Result<()> {
         enabled: None,
         allowed_domains: Some(vec!["domain-b".into(), "domain-c".into()]),
         rules: None,
+        ruleset_version: None,
     };
 
     let res = state
@@ -140,6 +142,7 @@ async fn test_update_global() -> Result<()> {
         enabled: Some(false),
         allowed_domains: None,
         rules: Some(vec![new_rule.clone()]),
+        ruleset_version: None,
     };
 
     let res = state
