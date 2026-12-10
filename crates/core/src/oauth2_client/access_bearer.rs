@@ -413,6 +413,137 @@ mod tests {
         ));
     }
 
+    /// A registered client of `domain-1`, with the given state.
+    fn client(
+        enabled: bool,
+        domain_id: &str,
+        grants: Vec<GrantType>,
+    ) -> openstack_keystone_core_types::oauth2_client::OAuth2ClientResource {
+        openstack_keystone_core_types::oauth2_client::OAuth2ClientResourceBuilder::default()
+            .client_id("client-1")
+            .provider_id("provider-1")
+            .domain_id(domain_id)
+            .token_endpoint_auth_method("client_secret_basic")
+            .grant_types(grants)
+            .enabled(enabled)
+            .created_at(0)
+            .updated_at(0)
+            .build()
+            .unwrap()
+    }
+
+    /// Run a validly signed token against the given client registration and
+    /// mapping; everything before the client lookup succeeds.
+    async fn run_with_client(
+        registered: Option<openstack_keystone_core_types::oauth2_client::OAuth2ClientResource>,
+        mapping: crate::mocks::MockMappingProvider,
+    ) -> Result<(), AccessBearerError> {
+        let (token, jwks) = sign(&claims());
+        let mut keys = MockOauth2KeyProvider::new();
+        keys.expect_jwks().returning(move |_, _| Ok(jwks.clone()));
+        keys.expect_is_jti_revoked().returning(|_, _, _| Ok(false));
+        keys.expect_revoked_jtis()
+            .returning(|_, _| Ok(Default::default()));
+        let mut clients = crate::mocks::MockOauth2ClientProvider::new();
+        clients
+            .expect_get_by_client_id()
+            .withf(|_, id| id == "client-1")
+            .returning(move |_, _| Ok(registered.clone()));
+        let mut config = openstack_keystone_config::Config::default();
+        config.default.public_endpoint = Some("https://ks.example".parse().unwrap());
+        let state = get_mocked_state(
+            Some(config),
+            Some(
+                Provider::mocked_builder()
+                    .mock_oauth2_key(keys)
+                    .mock_oauth2_client(clients)
+                    .mock_mapping(mapping),
+            ),
+        )
+        .await;
+        authenticate_access_bearer(&state, &token).await.map(|_| ())
+    }
+
+    /// The registration is checked live: an unknown, disabled, foreign or
+    /// grant-less client never gets as far as the mapping engine.
+    #[tokio::test]
+    async fn test_client_that_is_gone_is_refused_before_the_mapping() {
+        let cc = vec![GrantType::ClientCredentials];
+        for registered in [
+            None,
+            Some(client(false, "domain-1", cc.clone())),
+            Some(client(true, "domain-2", cc.clone())),
+            Some(client(true, "domain-1", vec![GrantType::AuthorizationCode])),
+        ] {
+            let mut mapping = crate::mocks::MockMappingProvider::new();
+            mapping.expect_get_ruleset_by_source().never();
+            assert!(
+                matches!(
+                    run_with_client(registered.clone(), mapping).await,
+                    Err(AccessBearerError::ClientGone(_))
+                ),
+                "{registered:?}"
+            );
+        }
+    }
+
+    /// A client whose ruleset was removed (or disabled) stops working at once,
+    /// although its token has not expired.
+    #[tokio::test]
+    async fn test_client_without_a_ruleset_is_refused() {
+        let mut mapping = crate::mocks::MockMappingProvider::new();
+        mapping
+            .expect_get_ruleset_by_source()
+            .once()
+            .returning(|_, _, _| Ok(None));
+        assert!(matches!(
+            run_with_client(
+                Some(client(true, "domain-1", vec![GrantType::ClientCredentials])),
+                mapping
+            )
+            .await,
+            Err(AccessBearerError::ClientGone(_))
+        ));
+    }
+
+    /// A disabled ruleset, or one that no longer yields an authorization,
+    /// ends the token as a removed ruleset does.
+    #[tokio::test]
+    async fn test_disabled_or_empty_ruleset_is_refused() {
+        use openstack_keystone_core_types::mapping::{
+            DomainResolutionMode, IdentitySource, MappingRuleSet,
+        };
+        for enabled in [false, true] {
+            let ruleset = MappingRuleSet {
+                mapping_id: "m1".into(),
+                domain_id: Some("domain-1".into()),
+                source: IdentitySource::OAuth2Client {
+                    provider_id: "provider-1".into(),
+                },
+                domain_resolution_mode: DomainResolutionMode::Fixed,
+                enabled,
+                rules: Vec::new(),
+                ruleset_version: 1,
+            };
+            let mut mapping = crate::mocks::MockMappingProvider::new();
+            mapping
+                .expect_get_ruleset_by_source()
+                .once()
+                .returning(move |_, _, _| Ok(Some(ruleset.clone())));
+            assert!(
+                matches!(
+                    run_with_client(
+                        Some(client(true, "domain-1", vec![GrantType::ClientCredentials])),
+                        mapping
+                    )
+                    .await,
+                    Err(AccessBearerError::ClientGone(_))
+                ),
+                "enabled: {enabled}"
+            );
+        }
+    }
+
     fn jwt(payload: &str) -> String {
         format!("h.{}.s", URL_SAFE_NO_PAD.encode(payload))
     }
