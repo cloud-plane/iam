@@ -82,8 +82,12 @@ requires an administrator.
   id added to the ceiling must be an existing role; ids already stored are not
   re-checked, so a role deleted later simply never matches and does not block
   edits.
-- `max_grant_lifetime` (seconds) caps `expires_at`. Without it a grant may be
-  created without an expiry.
+- `max_grant_lifetime` (seconds) is an optional ceiling on an explicit
+  `expires_at` at grant creation. An explicit future expiry is allowed even
+  when no maximum is configured. If `expires_at` is omitted, the grant has no
+  automatic expiry and remains valid until revoked or otherwise disabled; the
+  `[oauth2] access_token_lifetime_minutes` setting controls token lifetime,
+  not grant lifetime.
 - `max_grants_per_project` caps live grants per (project, client). The
   `[delegation] max_grants_per_project` backstop applies on top. Exceeding
   either answers `429`.
@@ -175,9 +179,9 @@ grant_type=urn:openstack:params:oauth:grant-type:service-grant
 
 On every redemption Keystone checks that the grant exists and is enabled and
 unexpired, that the SVID matches one of the grantee client's `spiffe_ids`, that
-the client is enabled and still accepts grants (its current `max_role_ids` and
-`max_grant_lifetime`, counted from the grant's creation, apply to existing
-grants too), that the grantor, the project
+the client is enabled and still accepts grants (its current `max_role_ids`
+apply to existing grants too; `max_grant_lifetime` only capped an explicit
+expiry at creation), that the grantor, the project
 and its domain are enabled, and that the grantor still holds at least one of
 the requested roles. The token carries `grant.role_ids ∩ grantor's live roles`
 (further narrowed by `roles`). No refresh token is issued.

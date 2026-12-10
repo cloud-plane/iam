@@ -75,7 +75,9 @@ pub struct DelegationPolicy {
     #[serde(default)]
     pub max_role_ids: Vec<String>,
 
-    /// Upper bound, in seconds, on a service grant's lifetime.
+    /// Upper bound, in seconds, on a service grant's lifetime (1 to
+    /// [`MAX_GRANT_LIFETIME_SECS`]). When unset, grants have no automatic
+    /// expiry and last until revoked.
     #[serde(default)]
     pub max_grant_lifetime: Option<u64>,
 
@@ -87,6 +89,31 @@ pub struct DelegationPolicy {
     /// Upper bound on live grants per (project, client).
     #[serde(default)]
     pub max_grants_per_project: Option<u32>,
+}
+
+/// Upper bound for `DelegationPolicy::max_grant_lifetime`: 10 years in
+/// seconds. Far inside chrono's range, so deadline arithmetic cannot
+/// overflow on a validated policy.
+pub const MAX_GRANT_LIFETIME_SECS: u64 = 10 * 365 * 24 * 3600;
+
+impl DelegationPolicy {
+    /// Reject limits that would make later grant creation fail: zero values,
+    /// and a `max_grant_lifetime` above [`MAX_GRANT_LIFETIME_SECS`].
+    pub fn validate(&self) -> Result<(), String> {
+        if self.max_operation_lifetime == Some(0) || self.max_grants_per_project == Some(0) {
+            return Err("delegation lifetimes and limits must be positive".to_string());
+        }
+        if self
+            .max_grant_lifetime
+            .is_some_and(|secs| !(1..=MAX_GRANT_LIFETIME_SECS).contains(&secs))
+        {
+            return Err(format!(
+                "delegation.max_grant_lifetime must be between 1 and \
+                 {MAX_GRANT_LIFETIME_SECS} seconds"
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl OAuth2ClientResource {
@@ -711,5 +738,32 @@ mod tests {
         );
         let record: OAuth2ClientResource = serde_json::from_value(value).unwrap();
         assert!(!record.dpop_bound_access_tokens);
+    }
+
+    #[test]
+    fn test_delegation_policy_validate() {
+        let with =
+            |grant: Option<u64>, op: Option<u64>, per_project: Option<u32>| DelegationPolicy {
+                service_grants: true,
+                max_grant_lifetime: grant,
+                max_operation_lifetime: op,
+                max_grants_per_project: per_project,
+                ..Default::default()
+            };
+        // Valid.
+        assert!(with(None, None, None).validate().is_ok());
+        assert!(with(Some(1), None, None).validate().is_ok());
+        assert!(
+            with(Some(MAX_GRANT_LIFETIME_SECS), Some(600), Some(5))
+                .validate()
+                .is_ok()
+        );
+        // Invalid grant lifetime.
+        for bad in [0, MAX_GRANT_LIFETIME_SECS + 1, u64::MAX] {
+            assert!(with(Some(bad), None, None).validate().is_err(), "{bad}");
+        }
+        // Other zero limits.
+        assert!(with(None, Some(0), None).validate().is_err());
+        assert!(with(None, None, Some(0)).validate().is_err());
     }
 }
