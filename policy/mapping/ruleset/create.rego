@@ -40,33 +40,44 @@ allow if {
 	"admin" in input.credentials.roles
 }
 
+# The admin-socket SVID (`interface_admin.admin_svid`) is a roleless
+# system admin identified by `is_admin`.
+allow if {
+	input.credentials.is_admin
+}
+
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.global_ruleset
 	not "admin" in input.credentials.roles
+	not input.credentials.is_admin
 	msg := "creating a global mapping ruleset requires `admin` role."
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.foreign_ruleset
 	not "admin" in input.credentials.roles
+	not input.credentials.is_admin
 	msg := "creating a mapping ruleset for another domain requires `admin` role."
 }
 
 violation contains {"field": "is_system", "msg": msg} if {
 	mapping_common.is_system_ruleset
 	not "admin" in input.credentials.roles
+	not input.credentials.is_admin
 	msg := "creating a system mapping ruleset requires `admin` role."
 }
 
 violation contains {"field": "authorizations", "msg": msg} if {
 	mapping_common.out_of_domain_authorization
 	not "admin" in input.credentials.roles
+	not input.credentials.is_admin
 	msg := "granting system scope or scope in another domain requires `admin` role."
 }
 
 violation contains {"field": "domain_resolution_mode", "msg": msg} if {
 	mapping_common.claims_mode_resolution
 	not "admin" in input.credentials.roles
+	not input.credentials.is_admin
 	msg := "claims-based domain resolution mode requires `admin` role."
 }
 
@@ -75,6 +86,7 @@ violation contains {"field": "role", "msg": msg} if {
 	not mapping_common.is_system_ruleset
 	not mapping_common.claims_mode_resolution
 	not "admin" in input.credentials.roles
+	not input.credentials.is_admin
 	not "manager" in input.credentials.roles
 	msg := "creating a mapping ruleset requires `manager` role."
 }
