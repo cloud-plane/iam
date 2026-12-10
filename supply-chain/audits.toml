@@ -101,6 +101,12 @@ criteria = "safe-to-deploy"
 version = "0.3.34"
 notes = "Full read with AI assistance. Unsafe confined to the standard Arc-based RawWaker vtable (refcounts balanced via ManuallyDrop), noop waker (repr(transparent) cast) and FutureObj lifetime erasure with matching Box drop. No build.rs, fs, net or process access."
 
+[[audits.ipnet]]
+who = "Artem Goncharov <artem.goncharov@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "2.12.2 -> 2.12.3"
+notes = "No new unsafe code, minimal changes in features config and replacing core:: for basic types."
+
 [[audits.mac_address]]
 who = "Artem Goncharov <artem.goncharov@gmail.com>"
 criteria = "safe-to-deploy"
