@@ -56,6 +56,7 @@ ______________________________________________________________________
   - [Verifying release artifacts](admin/verify-artifacts.md)
   - [API policy enforcement](admin/policy.md)
   - [Fernet tokens](admin/tokens/fernet.md)
+  - [OAuth2 JWT tokens](admin/tokens/oauth2.md)
   - [Distributed encrypted storage](admin/storage/distributed.md)
   - [Passkeys](admin/features/passkeys.md)
   - [Multi-factor authentication rules](admin/features/mfa.md)

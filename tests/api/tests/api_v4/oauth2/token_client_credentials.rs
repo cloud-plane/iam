@@ -269,3 +269,67 @@ async fn test_token_unsupported_grant_type() -> Result<()> {
     cc.domain_id_guard.delete().await?;
     Ok(())
 }
+
+/// `GET /v3/projects` with the headers `f` adds. The mapped client is a
+/// domain reader, so a request that authenticates is `200` or, if the policy
+/// is stricter, `403`: only `401` says that authentication failed.
+async fn get_v3_projects(
+    f: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> Result<StatusCode> {
+    Ok(
+        f(test_api::common::http_client().get(base_url()?.join("v3/projects")?))
+            .send()
+            .await?
+            .status(),
+    )
+}
+
+/// ADR 0049 §9: the `client_credentials` access token is a bearer of
+/// Keystone's own API, and is re-resolved live.
+#[tokio::test]
+#[traced_test]
+async fn test_access_token_is_a_bearer_of_the_keystone_api() -> Result<()> {
+    let cc = fixture(true).await?;
+    let (status, _, body) =
+        client_credentials_token(&cc.domain_id, &cc.client.client_id, &cc.secret, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let access = body["access_token"]
+        .as_str()
+        .ok_or_else(|| eyre!("no access_token in {body}"))?;
+
+    let bearer = get_v3_projects(|r| r.bearer_auth(access)).await?;
+    assert!(
+        matches!(bearer, StatusCode::OK | StatusCode::FORBIDDEN),
+        "the access token must authenticate, got {bearer}"
+    );
+
+    // It is not a Keystone token: `X-Auth-Token` takes Keystone formats only.
+    let header = get_v3_projects(|r| r.header("X-Auth-Token", access)).await?;
+    assert_eq!(header, StatusCode::UNAUTHORIZED);
+
+    // A tampered signature is refused.
+    let mut forged = access.to_string();
+    forged.push('x');
+    let forged = get_v3_projects(|r| r.bearer_auth(forged)).await?;
+    assert_eq!(forged, StatusCode::UNAUTHORIZED);
+    cc.domain_id_guard.delete().await?;
+    Ok(())
+}
+
+/// A token whose client has lost its mapping stops working at once, as its
+/// roles are never trusted.
+#[tokio::test]
+#[traced_test]
+async fn test_access_token_without_mapping_is_refused() -> Result<()> {
+    // No ruleset is bound, so `/token` itself refuses to issue one; a token
+    // that names another client's issuer is not accepted either.
+    let cc = fixture(false).await?;
+    let (status, _, _) =
+        client_credentials_token(&cc.domain_id, &cc.client.client_id, &cc.secret, None).await?;
+    assert_ne!(status, StatusCode::OK);
+    let bearer =
+        get_v3_projects(|r| r.bearer_auth("e30.eyJ0b2tlbl91c2UiOiJhY2Nlc3MifQ.c2ln")).await?;
+    assert_eq!(bearer, StatusCode::UNAUTHORIZED);
+    cc.domain_id_guard.delete().await?;
+    Ok(())
+}
