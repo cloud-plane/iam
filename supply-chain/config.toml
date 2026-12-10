@@ -223,10 +223,6 @@ criteria = "safe-to-deploy"
 version = "0.2.3"
 criteria = "safe-to-deploy"
 
-[[exemptions.base64]]
-version = "0.23.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.base64ct]]
 version = "1.8.3"
 criteria = "safe-to-deploy"
