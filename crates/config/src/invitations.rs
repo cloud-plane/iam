@@ -32,6 +32,15 @@ pub struct InvitationsProvider {
     #[serde(default = "default_retention")]
     pub retention: u64,
 
+    /// Seconds between two runs of the invitation janitor.
+    #[serde(default = "default_janitor_interval")]
+    pub janitor_interval: u64,
+
+    /// Seconds an `accepting` invitation may sit before the janitor rolls it
+    /// forward (ADR 0046 §4).
+    #[serde(default = "default_accepting_timeout")]
+    pub accepting_timeout: u64,
+
     /// `GET /v4/domains/{domain_id}/invitations` pagination limits.
     #[serde(default)]
     pub list_limit: ListLimitConfig,
@@ -39,6 +48,14 @@ pub struct InvitationsProvider {
 
 fn default_max_pending_per_domain() -> u64 {
     1_000
+}
+
+fn default_janitor_interval() -> u64 {
+    3600
+}
+
+fn default_accepting_timeout() -> u64 {
+    300
 }
 
 fn default_retention() -> u64 {
@@ -51,6 +68,8 @@ impl Default for InvitationsProvider {
             enabled: false,
             max_pending_per_domain: default_max_pending_per_domain(),
             retention: default_retention(),
+            janitor_interval: default_janitor_interval(),
+            accepting_timeout: default_accepting_timeout(),
             list_limit: ListLimitConfig::default(),
         }
     }

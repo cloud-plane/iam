@@ -256,6 +256,11 @@ mod invitation {
                 token: &'a str,
             ) -> Result<Invitation, InvitationProviderError>;
 
+            async fn sweep_invitations<'a>(
+                &self,
+                ctx: &ExecutionContext<'a>,
+            ) -> Result<InvitationSweepReport, InvitationProviderError>;
+
             async fn revoke_invitation<'a>(
                 &self,
                 ctx: &ExecutionContext<'a>,

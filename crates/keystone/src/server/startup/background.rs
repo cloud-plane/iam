@@ -55,6 +55,7 @@ use crate::trust::TrustHook;
 use openstack_keystone_core::api_key::janitor as api_key_janitor;
 use openstack_keystone_core::auth::ExecutionContext;
 use openstack_keystone_core::cadf_hook::CadfAuditHook;
+use openstack_keystone_core::invitation::janitor as invitation_janitor;
 use openstack_keystone_core::keystone::ServiceState;
 use openstack_keystone_core::oauth2_key::janitor as oauth2_key_janitor;
 use openstack_keystone_core::oauth2_session::janitor as oauth2_session_janitor;
@@ -84,7 +85,10 @@ pub async fn spawn_all(startup: &Startup, phase_start: Instant) {
     //    §3)
     //  - OAuth2 expired session/code/device/refresh-token purge (ADR 0026 §9)
     //  - Service grant expiry disablement + retention purge (ADR 0036 §8)
+    //  - Invitation expiry, stuck-accept completion and retention purge (ADR
+    //    0046 §4, §9); a no-op while `[invitations] enabled` is false
     api_key_janitor::spawn(state.clone());
+    invitation_janitor::spawn(state.clone());
     scim_resource_janitor::spawn(state.clone());
     if state.oauth2_enabled().await {
         oauth2_key_janitor::spawn(state.clone());

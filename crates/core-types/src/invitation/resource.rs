@@ -263,6 +263,19 @@ impl std::fmt::Debug for InvitationCreated {
     }
 }
 
+/// Outcome of one janitor sweep (ADR 0046 §4, §9).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InvitationSweepReport {
+    /// Lapsed pending invitations moved to `expired`.
+    pub expired: usize,
+    /// Stuck `accepting` invitations rolled forward to `accepted`.
+    pub completed: usize,
+    /// Ended invitations deleted after the retention period.
+    pub deleted: usize,
+    /// Invitations a write failed for.
+    pub errors: usize,
+}
+
 /// Filters for listing invitations. Every set filter must match.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InvitationListParameters {

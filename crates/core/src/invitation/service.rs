@@ -400,6 +400,55 @@ impl InvitationService {
     }
 }
 
+impl InvitationService {
+    /// Write the offered grants for the claimant, then mark the invitation
+    /// accepted. Idempotent: an equal assignment counts as done, so a repeat
+    /// after a partial failure, or by the janitor, grants nothing twice.
+    async fn finish_accept(
+        &self,
+        state: &ServiceState,
+        claimed: Invitation,
+    ) -> Result<Invitation, InvitationProviderError> {
+        let internal = ExecutionContext::internal(state);
+        let claimant = claimed.accepted_by.clone().ok_or_else(|| {
+            InvitationProviderError::Conflict("the invitation has no claimant".to_string())
+        })?;
+        let acceptor = Acceptor { user: claimant };
+        // Grants are idempotent: an equal assignment counts as done.
+        for (r#type, target_id, role_id) in grant_targets(&claimed.domain_id, &claimed.grants) {
+            let assignment = AssignmentCreateBuilder::default()
+                .actor_id(acceptor.user.user_id.clone())
+                .role_id(role_id)
+                .target_id(target_id)
+                .r#type(r#type)
+                .inherited(false)
+                .build()
+                .map_err(|e| InvitationProviderError::Provider(e.to_string()))?;
+            let exists = state
+                .provider
+                .get_assignment_provider()
+                .check_grant(&internal, &assignment_for_check(&assignment))
+                .await
+                .map_err(|e| InvitationProviderError::Provider(e.to_string()))?;
+            if !exists {
+                state
+                    .provider
+                    .get_assignment_provider()
+                    .create_grant(&internal, assignment)
+                    .await
+                    .map_err(|e| InvitationProviderError::Provider(e.to_string()))?;
+            }
+        }
+
+        let done = claimed
+            .transition(InvitationState::Accepted, Utc::now())
+            .ok_or_else(|| {
+                InvitationProviderError::Conflict("the invitation changed concurrently".into())
+            })?;
+        self.backend_driver.update_invitation(state, done).await
+    }
+}
+
 #[async_trait]
 impl InvitationApi for InvitationService {
     #[tracing::instrument(name = "provider.invitation.create", level = "debug", skip_all)]
@@ -725,38 +774,7 @@ impl InvitationApi for InvitationService {
                 self.backend_driver.update_invitation(state, next).await?
             };
 
-            // Grants are idempotent: an equal assignment counts as done.
-            for (r#type, target_id, role_id) in grant_targets(&claimed.domain_id, &claimed.grants) {
-                let assignment = AssignmentCreateBuilder::default()
-                    .actor_id(acceptor.user.user_id.clone())
-                    .role_id(role_id)
-                    .target_id(target_id)
-                    .r#type(r#type)
-                    .inherited(false)
-                    .build()
-                    .map_err(|e| InvitationProviderError::Provider(e.to_string()))?;
-                let exists = state
-                    .provider
-                    .get_assignment_provider()
-                    .check_grant(&internal, &assignment_for_check(&assignment))
-                    .await
-                    .map_err(|e| InvitationProviderError::Provider(e.to_string()))?;
-                if !exists {
-                    state
-                        .provider
-                        .get_assignment_provider()
-                        .create_grant(&internal, assignment)
-                        .await
-                        .map_err(|e| InvitationProviderError::Provider(e.to_string()))?;
-                }
-            }
-
-            let done = claimed
-                .transition(InvitationState::Accepted, Utc::now())
-                .ok_or_else(|| {
-                    InvitationProviderError::Conflict("the invitation changed concurrently".into())
-                })?;
-            self.backend_driver.update_invitation(state, done).await
+            self.finish_accept(state, claimed).await
         };
         crate::audited_if_ctx! {
             ctx: ctx,
@@ -821,6 +839,73 @@ impl InvitationApi for InvitationService {
                 "audit dispatch failed; operation not performed".to_string()
             ),
         }
+    }
+
+    #[tracing::instrument(name = "provider.invitation.sweep", level = "debug", skip_all)]
+    async fn sweep_invitations<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+    ) -> Result<InvitationSweepReport, InvitationProviderError> {
+        let state = ctx.state();
+        let (retention, timeout) = {
+            let config = state.config_manager.config.read().await;
+            (
+                config.invitations.retention,
+                config.invitations.accepting_timeout,
+            )
+        };
+        let to_duration = |secs: u64| {
+            i64::try_from(secs)
+                .ok()
+                .and_then(Duration::try_seconds)
+                .unwrap_or(Duration::MAX)
+        };
+        let (retention, timeout) = (to_duration(retention), to_duration(timeout));
+        let now = Utc::now();
+
+        let mut report = InvitationSweepReport::default();
+        for invitation in self
+            .backend_driver
+            .list_invitations(state, &InvitationListParameters::default())
+            .await?
+        {
+            let (domain_id, id) = (invitation.domain_id.clone(), invitation.id.clone());
+            let result = if invitation.is_expired(now) {
+                // The end time is the expiry, not the sweep time.
+                match invitation.transition(InvitationState::Expired, now) {
+                    Some(mut expired) => {
+                        expired.ended_at = Some(expired.expires_at);
+                        self.backend_driver
+                            .update_invitation(state, expired)
+                            .await
+                            .map(|_| report.expired += 1)
+                    }
+                    None => continue,
+                }
+            } else if invitation.state == InvitationState::Accepting
+                && invitation
+                    .claimed_at
+                    .is_some_and(|c| c.checked_add_signed(timeout).is_some_and(|t| t <= now))
+            {
+                // A half-applied accept is completed, never undone: the
+                // principal was verified before the claim (ADR 0046 §4).
+                self.finish_accept(state, invitation)
+                    .await
+                    .map(|_| report.completed += 1)
+            } else if invitation.is_sweepable(now, retention) {
+                self.backend_driver
+                    .delete_invitation(state, &domain_id, &id)
+                    .await
+                    .map(|()| report.deleted += 1)
+            } else {
+                continue;
+            };
+            if let Err(e) = result {
+                tracing::warn!(invitation_id = %id, error = %e, "invitation sweep: write failed");
+                report.errors += 1;
+            }
+        }
+        Ok(report)
     }
 
     #[tracing::instrument(name = "provider.invitation.revoke", level = "debug", skip_all, fields(domain_id = %domain_id, id = %id))]
@@ -1598,6 +1683,85 @@ mod tests {
             .await;
         assert_eq!(out.unwrap().state, InvitationState::Declined);
         assert_eq!(seen.grants.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn test_sweep_expires_completes_and_deletes() {
+        let seen = Seen::default();
+        let state = accept_state(manager_roles(), true, false, &seen).await;
+
+        let mut lapsed = offer();
+        lapsed.id = "lapsed".into();
+        lapsed.expires_at = Utc::now() - Duration::hours(1);
+        let mut fresh = offer();
+        fresh.id = "fresh".into();
+        let mut stuck = offer();
+        stuck.id = "stuck".into();
+        stuck.state = InvitationState::Accepting;
+        stuck.version = 2;
+        stuck.claimed_at = Some(Utc::now() - Duration::hours(1));
+        stuck.accepted_by = Some(UserRef {
+            issuer: LOCAL_ISSUER.into(),
+            user_id: "u2".into(),
+        });
+        let mut recent_claim = stuck.clone();
+        recent_claim.id = "recent".into();
+        recent_claim.claimed_at = Some(Utc::now());
+        let mut old_end = offer();
+        old_end.id = "old".into();
+        old_end.state = InvitationState::Revoked;
+        old_end.ended_at = Some(Utc::now() - Duration::days(91));
+        let mut new_end = offer();
+        new_end.id = "new".into();
+        new_end.state = InvitationState::Declined;
+        new_end.ended_at = Some(Utc::now() - Duration::days(1));
+
+        let deleted = Arc::new(Mutex::new(Vec::<String>::new()));
+        let mut backend = MockInvitationBackend::new();
+        let all = vec![lapsed, fresh, stuck, recent_claim, old_end, new_end];
+        backend
+            .expect_list_invitations()
+            .returning(move |_, _| Ok(all.clone()));
+        let states = seen.states.clone();
+        backend.expect_update_invitation().returning(move |_, i| {
+            if let Ok(mut states) = states.lock() {
+                states.push(i.state);
+            }
+            Ok(i)
+        });
+        let d = deleted.clone();
+        backend
+            .expect_delete_invitation()
+            .returning(move |_, _, id| {
+                if let Ok(mut d) = d.lock() {
+                    d.push(id.to_string());
+                }
+                Ok(())
+            });
+        let svc = InvitationService {
+            backend_driver: Arc::new(backend),
+        };
+        let report = svc
+            .sweep_invitations(&ExecutionContext::internal(&state))
+            .await
+            .unwrap();
+        assert_eq!(
+            report,
+            InvitationSweepReport {
+                expired: 1,
+                completed: 1,
+                deleted: 1,
+                errors: 0
+            }
+        );
+        // Lapsed -> expired; stuck -> accepted with its grant written once;
+        // only the old ended invitation is deleted.
+        assert_eq!(
+            *seen.states.lock().unwrap(),
+            [InvitationState::Expired, InvitationState::Accepted]
+        );
+        assert_eq!(seen.grants.load(Ordering::SeqCst), 1);
+        assert_eq!(*deleted.lock().unwrap(), ["old".to_string()]);
     }
 
     #[test]

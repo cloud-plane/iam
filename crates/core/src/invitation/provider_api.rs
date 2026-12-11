@@ -69,6 +69,13 @@ pub trait InvitationApi: Send + Sync {
         token: &'a str,
     ) -> Result<Invitation, InvitationProviderError>;
 
+    /// One janitor sweep: expire lapsed pending invitations, roll stuck
+    /// accepts forward, delete ended invitations past the retention period.
+    async fn sweep_invitations<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+    ) -> Result<InvitationSweepReport, InvitationProviderError>;
+
     /// Revoke a pending invitation.
     async fn revoke_invitation<'a>(
         &self,
