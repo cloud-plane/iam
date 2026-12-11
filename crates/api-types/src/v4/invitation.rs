@@ -222,3 +222,31 @@ pub struct InvitationListParameters {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<InvitationState>,
 }
+
+/// Request to accept or decline an invitation. The token is the credential.
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(Validate))]
+pub struct InvitationAnswer {
+    /// The invitation token.
+    #[cfg_attr(feature = "validate", validate(length(min = 1, max = 256)))]
+    pub token: String,
+}
+
+impl std::fmt::Debug for InvitationAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InvitationAnswer")
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Accept or decline request.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(Validate))]
+pub struct InvitationAnswerRequest {
+    /// The answer.
+    #[cfg_attr(feature = "validate", validate(nested))]
+    pub invitation: InvitationAnswer,
+}

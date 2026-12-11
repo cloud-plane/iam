@@ -5,10 +5,13 @@ let a domain manager offer role assignments on a domain to a person, who
 accepts with their own account. The person keeps their own domain and
 identity; accepting adds assignments, it never copies or moves a user.
 
-> **Status:** the create, list, show and revoke endpoints are implemented.
-> Accept, decline, the invitee-side list, group grants, delivery of the link
-> and the retention sweep are not yet. Invitations are disabled by default and
-> need the Raft storage backend.
+> **Status:** create, list, show, revoke, accept, decline and the invitee's
+> own list are implemented. Preview, group grants, delivery of the link, rate
+> limits, the retention sweep, the sweeper for stuck accepts and the
+> provenance tag on granted assignments (ADR §7) are not yet. Email-constrained
+> invitations cannot be accepted until the `verified_email` user attribute
+> (ADR §4a) exists. Invitations are disabled by default and need the Raft
+> storage backend.
 
 ## Enabling
 
@@ -48,6 +51,22 @@ Create body:
 a hash and never returned), `link_only` (whoever redeems the link first) or
 `user` (a named user). Grants are `domain` or `project` roles; group grants are
 not supported yet.
+
+### Answering an invitation (`/v4/invitations`)
+
+| Method | Path       | Purpose                                                              |
+| ------ | ---------- | -------------------------------------------------------------------- |
+| `GET`  | `/`        | The caller's own invitations, in every state (user references only). |
+| `POST` | `/accept`  | Accept with `{"invitation": {"token": "..."}}`.                      |
+| `POST` | `/decline` | Decline. Only the named invitee; link-only cannot be declined.       |
+
+Accepting requires a fresh interactive login: password, TOTP, WebAuthn or
+OIDC, issued within the invitation's `max_auth_age_secs` (default 600). A
+token derived from another token, an application credential, a trust, a
+service grant or a restricted token is refused. The inviter cannot accept their
+own invitation. At accept time the provider checks again that the inviter is
+enabled and still allowed to make the offer; if not, the invitation is revoked.
+Accepting twice grants nothing twice.
 
 ## Who may invite
 
