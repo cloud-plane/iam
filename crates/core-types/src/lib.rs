@@ -33,6 +33,7 @@ pub mod federation;
 pub mod freshness;
 pub mod identity;
 pub mod idmapping;
+pub mod invitation;
 pub mod k8s_auth;
 pub mod limit;
 pub mod mapping;
