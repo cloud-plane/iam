@@ -140,11 +140,20 @@ impl RaftInvitationBackend {
                 ),
             });
         }
-        // The token hash is the index key; it never changes.
-        if curr.data.token_hash != invitation.token_hash {
+        // Only lifecycle fields change: state, claim, end time, delivery. The
+        // token hash is the index key, and who invited whom to what never
+        // changes after creation.
+        let immutable_changed = curr.data.token_hash != invitation.token_hash
+            || curr.data.invited_by != invitation.invited_by
+            || curr.data.invitee != invitation.invitee
+            || curr.data.grants != invitation.grants
+            || curr.data.created_at != invitation.created_at
+            || curr.data.expires_at != invitation.expires_at
+            || curr.data.max_auth_age_secs != invitation.max_auth_age_secs;
+        if immutable_changed {
             return Err(StoreError::Conflict {
                 subject: key,
-                description: "the token hash of an invitation is immutable".to_string(),
+                description: "only the lifecycle fields of an invitation can change".to_string(),
             });
         }
         storage
@@ -501,6 +510,17 @@ mod tests {
         }
         assert!(matches!(
             backend.update_impl(&storage, tampered.unwrap()).await,
+            Err(StoreError::Conflict { .. })
+        ));
+        // Neither can the grants.
+        let mut widened = invitation("i2", "d1", 2)
+            .transition(InvitationState::Revoked, Utc::now())
+            .unwrap();
+        widened.grants = vec![InvitationGrant::Domain {
+            role_ids: vec!["admin".into()],
+        }];
+        assert!(matches!(
+            backend.update_impl(&storage, widened).await,
             Err(StoreError::Conflict { .. })
         ));
     }
