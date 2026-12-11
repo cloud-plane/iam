@@ -108,6 +108,7 @@ pub mod oauth2_session;
 // references the anchor() function from each one.
 include!(concat!(env!("OUT_DIR"), "/inventory_anchors.rs"));
 
+pub mod invitation;
 pub mod plugin_manager;
 pub mod policy;
 pub mod policy_store;

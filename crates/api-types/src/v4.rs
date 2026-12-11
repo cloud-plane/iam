@@ -15,6 +15,7 @@
 pub mod api_key;
 pub mod auth;
 pub mod auth_plugin;
+pub mod invitation;
 pub mod mapping;
 pub mod oauth2_client;
 pub mod oauth2_consent;
@@ -29,6 +30,8 @@ pub mod vendordata;
 
 #[cfg(feature = "conv")]
 mod api_key_conv;
+#[cfg(feature = "conv")]
+mod invitation_conv;
 #[cfg(feature = "conv")]
 mod oauth2_client_conv;
 #[cfg(feature = "conv")]
