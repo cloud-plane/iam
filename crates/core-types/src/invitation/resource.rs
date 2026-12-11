@@ -22,6 +22,8 @@ pub const DEFAULT_LIFETIME_SECS: i64 = 72 * 3600;
 pub const MAX_LIFETIME_SECS: i64 = 30 * 24 * 3600;
 /// Default maximum age of the accepting login (ADR 0046 §4).
 pub const DEFAULT_MAX_AUTH_AGE_SECS: i64 = 600;
+/// Maximum accepted value of the accepting login's maximum age (ADR 0046 §4).
+pub const MAX_MAX_AUTH_AGE_SECS: i64 = 3600;
 
 /// Principal reference: `(issuer, user_id)`.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -244,12 +246,21 @@ pub enum InviteeCreate {
 }
 
 /// Response to create: the stored record and the token, shown once.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct InvitationCreated {
     /// The stored record.
     pub invitation: Invitation,
     /// The plaintext token (44 random alphanumerics, over 256 bits).
     pub token: String,
+}
+
+impl std::fmt::Debug for InvitationCreated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InvitationCreated")
+            .field("invitation", &self.invitation)
+            .field("token", &"<redacted>")
+            .finish()
+    }
 }
 
 /// Filters for listing invitations. Every set filter must match.

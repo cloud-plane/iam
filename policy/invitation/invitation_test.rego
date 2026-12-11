@@ -37,7 +37,7 @@ test_domain_manager_allowed_everywhere if {
 }
 
 test_admin_allowed if {
-	admin := user({"roles": ["admin"]})
+	admin := user({"roles": ["admin"], "domain_id": "d1"})
 	create.allow with input as create_input(admin)
 	show.allow with input as existing_input(admin)
 }
@@ -82,4 +82,19 @@ test_missing_invitation_is_decided_by_domain if {
 	show.allow with input as missing
 	other := {"credentials": manager, "target": {"invitation": null}, "existing": {"invitation": {"id": "nope", "domain_id": "d9"}}}
 	not show.allow with input as other
+}
+
+test_admin_of_another_scope_denied if {
+	other := user({"roles": ["admin"], "domain_id": "d2"})
+	not show.allow with input as existing_input(other)
+	not delete.allow with input as existing_input(other)
+	not list.allow with input as list_input(other)
+	project_admin := user({"roles": ["admin"], "project_id": "p1"})
+	not delete.allow with input as existing_input(project_admin)
+}
+
+test_system_admin_allowed if {
+	sys := user({"roles": ["admin"], "system": "all"})
+	show.allow with input as existing_input(sys)
+	delete.allow with input as existing_input(sys)
 }

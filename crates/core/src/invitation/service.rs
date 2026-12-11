@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 
 use openstack_keystone_config::Config;
 use openstack_keystone_core_types::assignment::RoleAssignmentListParametersBuilder;
-use openstack_keystone_core_types::auth::{AuthenticationContext, IdentityInfo, SecurityContext};
+use openstack_keystone_core_types::auth::{IdentityInfo, SecurityContext};
 use openstack_keystone_core_types::events::{Event, EventPayload, Operation};
 use openstack_keystone_core_types::invitation::*;
 
@@ -92,17 +92,11 @@ fn ensure_interactive_human(sc: &SecurityContext) -> Result<(), InvitationProvid
         return forbidden("a restricted token cannot create invitations");
     }
     let ctx = sc.authentication_context();
-    let interactive = match ctx {
-        AuthenticationContext::Password
-        | AuthenticationContext::Totp
-        | AuthenticationContext::WebauthN
-        | AuthenticationContext::Oidc { .. } => true,
-        AuthenticationContext::Token(_) => ctx
-            .methods()
-            .iter()
-            .all(|m| INTERACTIVE_METHODS.contains(&m.as_str())),
-        _ => false,
-    };
+    // One list decides for direct logins and for tokens rescoped from them.
+    let interactive = ctx
+        .methods()
+        .iter()
+        .all(|m| INTERACTIVE_METHODS.contains(&m.as_str()));
     if !interactive || ctx.is_delegated() {
         return forbidden("only an interactive login may create invitations");
     }
@@ -144,8 +138,11 @@ async fn assigned_roles(
         .collect())
 }
 
-fn role_ids_of(roles: &BTreeSet<(String, Option<String>)>) -> BTreeSet<String> {
-    roles.iter().map(|(id, _)| id.clone()).collect()
+/// Whether the roles include `admin`.
+fn is_admin_role(roles: &BTreeSet<(String, Option<String>)>) -> bool {
+    roles
+        .iter()
+        .any(|(_, name)| name.as_deref() == Some("admin"))
 }
 
 /// Whether the roles include one that may invite (`manager` or `admin`).
@@ -157,11 +154,14 @@ fn may_invite(roles: &BTreeSet<(String, Option<String>)>) -> bool {
 
 /// Check every offered role against the roles the inviter holds on the same
 /// target (ADR 0046 §5: an invitation never grants more than the inviter could
-/// grant directly).
+/// grant directly). `admin` can be offered only by an admin; `manager` only by
+/// an admin too, until a domain setting allows manager-to-manager invitations
+/// (no such setting exists yet, so the stricter rule applies).
 fn ensure_roles_bounded(
     what: &str,
     role_ids: &[String],
-    held: &BTreeSet<String>,
+    held: &BTreeSet<(String, Option<String>)>,
+    inviter_is_admin: bool,
 ) -> Result<(), InvitationProviderError> {
     if role_ids.is_empty() {
         return Err(InvitationProviderError::Validation(format!(
@@ -169,9 +169,14 @@ fn ensure_roles_bounded(
         )));
     }
     for role in role_ids {
-        if !held.contains(role) {
+        let Some((_, name)) = held.iter().find(|(id, _)| id == role) else {
             return Err(InvitationProviderError::Validation(format!(
                 "role {role} is not held by the inviter on {what}"
+            )));
+        };
+        if name.as_deref().is_some_and(|n| INVITER_ROLES.contains(&n)) && !inviter_is_admin {
+            return Err(InvitationProviderError::Forbidden(format!(
+                "only an admin of the domain may offer the manager or admin role ({role})"
             )));
         }
     }
@@ -192,6 +197,16 @@ fn is_plausible_email(email: &str) -> bool {
                 && !domain.starts_with('.')
                 && !domain.ends_with('.')
         })
+}
+
+/// Report a lapsed pending invitation as expired, which is what it is,
+/// whether or not a sweep has persisted the transition yet.
+fn with_effective_state(mut invitation: Invitation, now: chrono::DateTime<Utc>) -> Invitation {
+    if invitation.is_expired(now) {
+        invitation.state = InvitationState::Expired;
+        invitation.ended_at.get_or_insert(invitation.expires_at);
+    }
+    invitation
 }
 
 /// Invitation provider.
@@ -253,10 +268,10 @@ impl InvitationApi for InvitationService {
             )));
         }
         let max_auth_age = data.max_auth_age_secs.unwrap_or(DEFAULT_MAX_AUTH_AGE_SECS);
-        if max_auth_age <= 0 || max_auth_age > DEFAULT_MAX_AUTH_AGE_SECS * 6 {
-            return Err(InvitationProviderError::Validation(
-                "max_auth_age_secs is out of range".to_string(),
-            ));
+        if max_auth_age <= 0 || max_auth_age > MAX_MAX_AUTH_AGE_SECS {
+            return Err(InvitationProviderError::Validation(format!(
+                "max_auth_age_secs must be between 1 and {MAX_MAX_AUTH_AGE_SECS}"
+            )));
         }
 
         let domain_enabled = state
@@ -281,8 +296,12 @@ impl InvitationApi for InvitationService {
                 "only a manager or admin of the domain may invite".to_string(),
             ));
         }
-        let domain_role_ids = role_ids_of(&domain_roles);
+        let inviter_is_admin = is_admin_role(&domain_roles);
 
+        // Soft limit: the count and the create are separate steps, so
+        // concurrent creates can overshoot slightly. Lapsed invitations that
+        // are still stored as pending do not count.
+        let now = Utc::now();
         let pending = self
             .backend_driver
             .list_invitations(
@@ -294,7 +313,9 @@ impl InvitationApi for InvitationService {
                 },
             )
             .await?
-            .len() as u64;
+            .iter()
+            .filter(|i| i.is_acceptable(now))
+            .count() as u64;
         if pending >= max_pending {
             return Err(InvitationProviderError::Validation(format!(
                 "the domain has reached its limit of {max_pending} pending invitations"
@@ -307,7 +328,7 @@ impl InvitationApi for InvitationService {
         for grant in &data.grants {
             match grant {
                 InvitationGrant::Domain { role_ids } => {
-                    ensure_roles_bounded("the domain", role_ids, &domain_role_ids)?;
+                    ensure_roles_bounded("the domain", role_ids, &domain_roles, inviter_is_admin)?;
                 }
                 InvitationGrant::Project {
                     project_id,
@@ -325,11 +346,9 @@ impl InvitationApi for InvitationService {
                                 "project {project_id} is not an enabled project of the domain"
                             ))
                         })?;
-                    let mut held = role_ids_of(
-                        &assigned_roles(state, &inviter, None, Some(&project.id)).await?,
-                    );
-                    held.extend(domain_role_ids.iter().cloned());
-                    ensure_roles_bounded("the project", role_ids, &held)?;
+                    let mut held = assigned_roles(state, &inviter, None, Some(&project.id)).await?;
+                    held.extend(domain_roles.iter().cloned());
+                    ensure_roles_bounded("the project", role_ids, &held, inviter_is_admin)?;
                 }
                 InvitationGrant::Group { .. } => {
                     return Err(InvitationProviderError::Validation(
@@ -355,7 +374,6 @@ impl InvitationApi for InvitationService {
         };
 
         let token = generate_token();
-        let now = Utc::now();
         let invitation = Invitation {
             id: uuid::Uuid::new_v4().simple().to_string(),
             version: 1,
@@ -400,9 +418,12 @@ impl InvitationApi for InvitationService {
         domain_id: &'a str,
         id: &'a str,
     ) -> Result<Option<Invitation>, InvitationProviderError> {
-        self.backend_driver
+        let now = Utc::now();
+        Ok(self
+            .backend_driver
             .get_invitation(ctx.state(), domain_id, id)
-            .await
+            .await?
+            .map(|i| with_effective_state(i, now)))
     }
 
     #[tracing::instrument(name = "provider.invitation.list", level = "debug", skip_all)]
@@ -411,9 +432,19 @@ impl InvitationApi for InvitationService {
         ctx: &ExecutionContext<'a>,
         params: &InvitationListParameters,
     ) -> Result<Vec<Invitation>, InvitationProviderError> {
-        self.backend_driver
+        let now = Utc::now();
+        let mut found: Vec<Invitation> = self
+            .backend_driver
             .list_invitations(ctx.state(), params)
-            .await
+            .await?
+            .into_iter()
+            .map(|i| with_effective_state(i, now))
+            .collect();
+        // A lapsed invitation is stored as pending until a sweep ends it.
+        if params.state == Some(InvitationState::Pending) {
+            found.retain(|i| i.state == InvitationState::Pending);
+        }
+        Ok(found)
     }
 
     #[tracing::instrument(name = "provider.invitation.revoke", level = "debug", skip_all, fields(domain_id = %domain_id, id = %id))]
@@ -429,6 +460,11 @@ impl InvitationApi for InvitationService {
             .get_invitation(state, domain_id, id)
             .await?
             .ok_or_else(|| InvitationProviderError::NotFound(id.to_string()))?;
+        if current.is_expired(Utc::now()) {
+            return Err(InvitationProviderError::Conflict(
+                "the invitation has expired".into(),
+            ));
+        }
         let revoked = current
             .transition(InvitationState::Revoked, Utc::now())
             .ok_or_else(|| {
@@ -449,6 +485,7 @@ impl InvitationApi for InvitationService {
 #[cfg(test)]
 mod tests {
     use openstack_keystone_core_types::assignment::{Assignment, AssignmentType};
+    use openstack_keystone_core_types::auth::AuthenticationContext;
     use openstack_keystone_core_types::auth::{
         PrincipalInfo, SecurityContextTestingBuilder, UserIdentityInfo,
     };
@@ -495,7 +532,10 @@ mod tests {
     /// caller holds `manager` on the domain and `member` on the project.
     async fn state() -> ServiceState {
         state_with(
-            vec![assignment("manager", "d1", AssignmentType::UserDomain)],
+            vec![
+                assignment("manager", "d1", AssignmentType::UserDomain),
+                assignment("member", "d1", AssignmentType::UserDomain),
+            ],
             1000,
         )
         .await
@@ -628,7 +668,7 @@ mod tests {
             .create_invitation(
                 &ctx,
                 create(
-                    vec![domain_grant("manager")],
+                    vec![domain_grant("member")],
                     InviteeCreate::Email {
                         email: "A@Example.com".into(),
                     },
@@ -674,12 +714,45 @@ mod tests {
         };
         assert!(
             service()
-                .create_invitation(&ctx, project("manager"))
+                .create_invitation(&ctx, project("member"))
                 .await
                 .is_ok()
         );
         let err = service().create_invitation(&ctx, project("admin")).await;
         assert!(matches!(err, Err(InvitationProviderError::Validation(_))));
+    }
+
+    #[tokio::test]
+    async fn test_manager_cannot_offer_manager_but_admin_can() {
+        let state = state().await;
+        let v = vsc(AuthenticationContext::Password);
+        let ctx = ExecutionContext::from_auth(&state, &v);
+        let err = service()
+            .create_invitation(
+                &ctx,
+                create(vec![domain_grant("manager")], InviteeCreate::LinkOnly),
+            )
+            .await;
+        assert!(matches!(err, Err(InvitationProviderError::Forbidden(_))));
+
+        let state = state_with(
+            vec![
+                assignment("admin", "d1", AssignmentType::UserDomain),
+                assignment("manager", "d1", AssignmentType::UserDomain),
+            ],
+            1000,
+        )
+        .await;
+        let ctx = ExecutionContext::from_auth(&state, &v);
+        assert!(
+            service()
+                .create_invitation(
+                    &ctx,
+                    create(vec![domain_grant("manager")], InviteeCreate::LinkOnly)
+                )
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -801,7 +874,7 @@ mod tests {
     #[test]
     fn test_token_hash_is_stable_and_tokens_differ() {
         assert_eq!(token_hash("abc"), token_hash("abc"));
-        assert_ne!(token_hash("abc"), token_hash("abd"));
+        assert_ne!(token_hash("abc"), token_hash("and"));
         assert_ne!(generate_token(), generate_token());
     }
 }

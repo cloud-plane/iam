@@ -183,7 +183,7 @@ pub struct InvitationResponse {
 }
 
 /// Creation response: the invitation and its token, shown once.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct InvitationCreatedResponse {
     /// The invitation.
@@ -191,6 +191,15 @@ pub struct InvitationCreatedResponse {
 
     /// The token. It is not retrievable again.
     pub token: String,
+}
+
+impl std::fmt::Debug for InvitationCreatedResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InvitationCreatedResponse")
+            .field("invitation", &self.invitation)
+            .field("token", &"<redacted>")
+            .finish()
+    }
 }
 
 /// Invitation list response.

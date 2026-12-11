@@ -150,10 +150,19 @@ impl RaftInvitationBackend {
             || curr.data.created_at != invitation.created_at
             || curr.data.expires_at != invitation.expires_at
             || curr.data.max_auth_age_secs != invitation.max_auth_age_secs;
-        if immutable_changed {
+        if immutable_changed || curr.data.domain_id != invitation.domain_id {
             return Err(StoreError::Conflict {
                 subject: key,
                 description: "only the lifecycle fields of an invitation can change".to_string(),
+            });
+        }
+        if curr.data.state != invitation.state && !curr.data.state.can_become(invitation.state) {
+            return Err(StoreError::Conflict {
+                subject: key,
+                description: format!(
+                    "invitation {} cannot move from {:?} to {:?}",
+                    invitation.id, curr.data.state, invitation.state
+                ),
             });
         }
         storage

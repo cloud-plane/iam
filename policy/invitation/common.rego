@@ -9,9 +9,20 @@ not_delegated if {
 	object.get(input.credentials, "service_grant_id", null) == null
 }
 
-is_admin if {
+# An admin is bound to the target domain like a manager, or holds the
+# system scope. An admin role on an unrelated project or domain gives no
+# access to another domain's invitations.
+is_admin(domain_id) if {
 	not_delegated
 	"admin" in input.credentials.roles
+	input.credentials.system == "all"
+}
+
+is_admin(domain_id) if {
+	not_delegated
+	"admin" in input.credentials.roles
+	input.credentials.domain_id != null
+	input.credentials.domain_id == domain_id
 }
 
 is_domain_manager(domain_id) if {
@@ -21,8 +32,8 @@ is_domain_manager(domain_id) if {
 	input.credentials.domain_id == domain_id
 }
 
-# The provider re-checks the caller's current assignments on the domain, so
-# this is the coarse gate only.
-may_manage(domain_id) if is_admin
+# Create re-checks the caller's current assignments on the domain in the
+# provider. Show, list and revoke rest on this rule alone.
+may_manage(domain_id) if is_admin(domain_id)
 
 may_manage(domain_id) if is_domain_manager(domain_id)
