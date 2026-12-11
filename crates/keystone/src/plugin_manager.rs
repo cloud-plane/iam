@@ -69,6 +69,8 @@ use openstack_keystone_core::scim_realm::ScimRealmProviderError;
 use openstack_keystone_core::scim_realm::backend::ScimRealmBackend;
 use openstack_keystone_core::scim_resource::ScimResourceProviderError;
 use openstack_keystone_core::scim_resource::backend::ScimResourceBackend;
+use openstack_keystone_core::invitation::InvitationProviderError;
+use openstack_keystone_core::invitation::backend::InvitationBackend;
 use openstack_keystone_core::service_grant::ServiceGrantProviderError;
 use openstack_keystone_core::service_grant::backend::ServiceGrantBackend;
 use openstack_keystone_core::token::TokenProviderError;
@@ -110,6 +112,8 @@ pub struct PluginManager {
     mapping_backends: HashMap<String, Arc<dyn MappingBackend>>,
     /// OAuth2 client backend plugins.
     oauth2_client_backends: HashMap<String, Arc<dyn Oauth2ClientBackend>>,
+    /// Invitation backend plugins.
+    invitation_backends: HashMap<String, Arc<dyn InvitationBackend>>,
     /// Service grant backend plugins.
     service_grant_backends: HashMap<String, Arc<dyn ServiceGrantBackend>>,
     /// OAuth2 signing key backend plugins.
@@ -405,6 +409,24 @@ impl PluginManagerApi for PluginManager {
     ) -> Result<&Arc<dyn ServiceGrantBackend>, ServiceGrantProviderError> {
         self.service_grant_backends.get(name.as_ref()).ok_or(
             ServiceGrantProviderError::UnsupportedDriver(name.as_ref().to_string()),
+        )
+    }
+
+    /// Get registered invitation backend.
+    ///
+    /// # Parameters
+    /// * `name` - The name of the backend to retrieve.
+    ///
+    /// # Returns
+    /// A `Result` containing a reference to the `InvitationBackend` if
+    /// found, or an `InvitationProviderError`.
+    #[allow(clippy::borrowed_box)]
+    fn get_invitation_backend<S: AsRef<str>>(
+        &self,
+        name: S,
+    ) -> Result<&Arc<dyn InvitationBackend>, InvitationProviderError> {
+        self.invitation_backends.get(name.as_ref()).ok_or(
+            InvitationProviderError::UnsupportedDriver(name.as_ref().to_string()),
         )
     }
 
@@ -812,6 +834,20 @@ impl PluginManagerApi for PluginManager {
             .insert(name.as_ref().to_string(), plugin);
     }
 
+    /// Register invitation backend.
+    ///
+    /// # Parameters
+    /// * `name` - The name of the backend to register.
+    /// * `plugin` - The backend implementation to register.
+    fn register_invitation_backend<S: AsRef<str>>(
+        &mut self,
+        name: S,
+        plugin: Arc<dyn InvitationBackend>,
+    ) {
+        self.invitation_backends
+            .insert(name.as_ref().to_string(), plugin);
+    }
+
     /// Register service grant backend.
     ///
     /// # Parameters
@@ -1023,6 +1059,7 @@ impl PluginManager {
             idmapping_backends: HashMap::new(),
             mapping_backends: HashMap::new(),
             oauth2_client_backends: HashMap::new(),
+            invitation_backends: HashMap::new(),
             service_grant_backends: HashMap::new(),
             oauth2_key_backends: HashMap::new(),
             oauth2_session_backends: HashMap::new(),
@@ -1051,6 +1088,7 @@ impl PluginManager {
         register_backends(config, &mut slf.idmapping_backends).await?;
         register_backends(config, &mut slf.mapping_backends).await?;
         register_backends(config, &mut slf.oauth2_client_backends).await?;
+        register_backends(config, &mut slf.invitation_backends).await?;
         register_backends(config, &mut slf.service_grant_backends).await?;
         register_backends(config, &mut slf.oauth2_key_backends).await?;
         register_backends(config, &mut slf.oauth2_session_backends).await?;

@@ -132,6 +132,7 @@ fn build_target_from_event(event: &Event) -> Target {
             (provider_id, "data/security/identity/oauth2-client")
         }
         EventPayload::ServiceGrant { id, .. } => (id, "data/security/identity/service-grant"),
+        EventPayload::Invitation { id, .. } => (id, "data/security/identity/invitation"),
         EventPayload::Oauth2SsoSession { sso_ref, .. } => {
             (sso_ref, "data/security/identity/oauth2-sso-session")
         }

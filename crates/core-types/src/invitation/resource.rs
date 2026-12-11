@@ -248,7 +248,7 @@ pub enum InviteeCreate {
 pub struct InvitationCreated {
     /// The stored record.
     pub invitation: Invitation,
-    /// The plaintext token (URL-safe base64 of 256 random bits).
+    /// The plaintext token (44 random alphanumerics, over 256 bits).
     pub token: String,
 }
 

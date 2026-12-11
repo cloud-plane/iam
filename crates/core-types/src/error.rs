@@ -38,6 +38,7 @@ use crate::resource::ResourceProviderError;
 use crate::revoke::RevokeProviderError;
 use crate::role::RoleProviderError;
 use crate::scim::{ScimRealmProviderError, ScimResourceProviderError};
+use crate::invitation::InvitationProviderError;
 use crate::service_grant::ServiceGrantProviderError;
 use crate::spiffe_key::SpiffeKeyProviderError;
 use crate::token::TokenProviderError;
@@ -183,6 +184,14 @@ pub enum KeystoneError {
         /// The source of the error.
         #[from]
         source: Oauth2ClientProviderError,
+    },
+
+    /// Invitation provider.
+    #[error(transparent)]
+    InvitationProvider {
+        /// The source of the error.
+        #[from]
+        source: InvitationProviderError,
     },
 
     /// Service grant provider.

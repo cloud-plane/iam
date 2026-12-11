@@ -208,6 +208,48 @@ mod oauth2_client {
 }
 pub use oauth2_client::MockOauth2ClientProvider;
 
+mod invitation {
+    use super::*;
+
+    use openstack_keystone_core_types::invitation::*;
+
+    use crate::invitation::{InvitationApi, InvitationProviderError};
+
+    mock! {
+        pub InvitationProvider {}
+
+        #[async_trait]
+        impl InvitationApi for InvitationProvider {
+            async fn create_invitation<'a>(
+                &self,
+                ctx: &ExecutionContext<'a>,
+                data: InvitationCreate,
+            ) -> Result<InvitationCreated, InvitationProviderError>;
+
+            async fn get_invitation<'a>(
+                &self,
+                ctx: &ExecutionContext<'a>,
+                domain_id: &'a str,
+                id: &'a str,
+            ) -> Result<Option<Invitation>, InvitationProviderError>;
+
+            async fn list_invitations<'a>(
+                &self,
+                ctx: &ExecutionContext<'a>,
+                params: &InvitationListParameters,
+            ) -> Result<Vec<Invitation>, InvitationProviderError>;
+
+            async fn revoke_invitation<'a>(
+                &self,
+                ctx: &ExecutionContext<'a>,
+                domain_id: &'a str,
+                id: &'a str,
+            ) -> Result<Invitation, InvitationProviderError>;
+        }
+    }
+}
+pub use invitation::MockInvitationProvider;
+
 mod service_grant {
     use super::*;
 
