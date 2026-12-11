@@ -250,3 +250,25 @@ pub struct InvitationAnswerRequest {
     #[cfg_attr(feature = "validate", validate(nested))]
     pub invitation: InvitationAnswer,
 }
+
+/// What a token holder sees before logging in.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct InvitationPreview {
+    /// Name of the target domain.
+    pub domain_name: String,
+
+    /// Expiry.
+    pub expires_at: DateTime<Utc>,
+
+    /// Names of the roles on offer.
+    pub role_names: Vec<String>,
+}
+
+/// Preview response.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct InvitationPreviewResponse {
+    /// The preview.
+    pub invitation: InvitationPreview,
+}

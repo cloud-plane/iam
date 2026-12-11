@@ -21,18 +21,25 @@
 //! `input.existing.invitation` carries the listed item for the per-item
 //! re-check of the list.
 
-use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+};
 use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use validator::Validate;
 
 use openstack_keystone_api_types::v4::invitation::{
-    Invitation, InvitationAnswerRequest, InvitationList, InvitationResponse,
+    Invitation, InvitationAnswerRequest, InvitationList, InvitationPreview,
+    InvitationPreviewResponse, InvitationResponse,
 };
 use openstack_keystone_core::auth::ExecutionContext;
 use openstack_keystone_core::policy::{PolicyError, policy_object};
 
 use crate::api::auth::Auth;
+use crate::api::common::PeerAddr;
 use crate::api::error::KeystoneApiError;
 use crate::keystone::ServiceState;
 
@@ -53,6 +60,67 @@ pub(super) fn openapi_router() -> OpenApiRouter<ServiceState> {
         .routes(routes!(list))
         .routes(routes!(accept))
         .routes(routes!(decline))
+        .routes(routes!(preview))
+}
+
+/// Per-IP throttle for the token-guarded endpoints (ADR 0046 §9, ADR 0022):
+/// applied before any backend work, since the token is a bearer credential.
+fn throttle(
+    state: &ServiceState,
+    headers: &HeaderMap,
+    peer: Option<std::net::SocketAddr>,
+) -> Result<(), KeystoneApiError> {
+    state
+        .rate_limiters
+        .check_ip(headers, peer.map(|a| a.ip()))
+        .map_err(|retry_after| KeystoneApiError::TooManyRequests {
+            retry_after: retry_after.as_secs(),
+        })
+}
+
+/// Preview an invitation before logging in.
+///
+/// Unauthenticated: the token is the credential. Returns only the domain
+/// name, the role names and the expiry, and only for a pending invitation, so
+/// the recipient can decide whether to log in. Rate limited per source address.
+#[utoipa::path(
+    post,
+    path = "/preview",
+    operation_id = "/invitation_invitee:preview",
+    request_body = InvitationAnswerRequest,
+    responses(
+        (status = OK, description = "What is on offer", body = InvitationPreviewResponse),
+        (status = NOT_FOUND, description = "No pending invitation for this token"),
+        (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded"),
+    ),
+    tag="invitation_invitee"
+)]
+#[tracing::instrument(
+    name = "api::v4::invitee::preview",
+    level = "debug",
+    skip(state, headers, req),
+    err(Debug)
+)]
+async fn preview(
+    State(state): State<ServiceState>,
+    headers: HeaderMap,
+    PeerAddr(peer): PeerAddr,
+    Json(req): Json<InvitationAnswerRequest>,
+) -> Result<impl IntoResponse, KeystoneApiError> {
+    throttle(&state, &headers, peer)?;
+    req.validate()?;
+    let preview = state
+        .provider
+        .get_invitation_provider()
+        .preview_invitation(&ExecutionContext::internal(&state), &req.invitation.token)
+        .await?;
+    Ok((
+        StatusCode::OK,
+        Json(InvitationPreviewResponse {
+            invitation: InvitationPreview::from(preview),
+        }),
+    )
+        .into_response())
 }
 
 /// List the invitations addressed to the caller.
@@ -143,14 +211,17 @@ async fn list(
 #[tracing::instrument(
     name = "api::v4::invitee::accept",
     level = "debug",
-    skip(state, user_auth, req),
+    skip(state, user_auth, headers, req),
     err(Debug)
 )]
 async fn accept(
     Auth(user_auth): Auth,
     State(state): State<ServiceState>,
+    headers: HeaderMap,
+    PeerAddr(peer): PeerAddr,
     Json(req): Json<InvitationAnswerRequest>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
+    throttle(&state, &headers, peer)?;
     req.validate()?;
     state
         .policy_enforcer
@@ -197,14 +268,17 @@ async fn accept(
 #[tracing::instrument(
     name = "api::v4::invitee::decline",
     level = "debug",
-    skip(state, user_auth, req),
+    skip(state, user_auth, headers, req),
     err(Debug)
 )]
 async fn decline(
     Auth(user_auth): Auth,
     State(state): State<ServiceState>,
+    headers: HeaderMap,
+    PeerAddr(peer): PeerAddr,
     Json(req): Json<InvitationAnswerRequest>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
+    throttle(&state, &headers, peer)?;
     req.validate()?;
     state
         .policy_enforcer
@@ -241,7 +315,10 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
-    use openstack_keystone_api_types::v4::invitation::{InvitationList, InvitationResponse};
+    use openstack_keystone_api_types::v4::invitation::{
+        InvitationList, InvitationPreviewResponse, InvitationResponse,
+    };
+    use openstack_keystone_core_types::invitation::InvitationPreview;
     use openstack_keystone_core_types::invitation::{InvitationProviderError, InvitationState};
 
     use super::super::invitation::tests::invitation;
@@ -410,5 +487,100 @@ mod tests {
             .filter(|c| c.policy_name == "identity/invitation/show_own")
             .count();
         assert_eq!(shows, 2);
+    }
+
+    #[tokio::test]
+    async fn test_preview_is_unauthenticated_and_minimal() {
+        let mut mock = MockInvitationProvider::default();
+        mock.expect_preview_invitation()
+            .withf(|_, token| token == "secret-token")
+            .returning(|_, _| {
+                Ok(InvitationPreview {
+                    domain_name: "Acme".into(),
+                    role_names: vec!["member".into()],
+                    expires_at: chrono::Utc::now(),
+                })
+            });
+        // `unauthorized = true`: no token on the request, and it still works.
+        let state =
+            get_mocked_state(Provider::mocked_builder().mock_invitation(mock), true, None).await;
+        let response = call(state, post("/preview").body(Body::from(BODY)).unwrap()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let res: InvitationPreviewResponse = serde_json::from_slice(&body).unwrap();
+        assert_eq!(res.invitation.domain_name, "Acme");
+        assert!(!String::from_utf8_lossy(&body).contains("secret-token"));
+    }
+
+    #[tokio::test]
+    async fn test_preview_unknown_token_and_invalid_body() {
+        let mut mock = MockInvitationProvider::default();
+        mock.expect_preview_invitation()
+            .returning(|_, _| Err(InvitationProviderError::NotFound("invitation".into())));
+        let state =
+            get_mocked_state(Provider::mocked_builder().mock_invitation(mock), true, None).await;
+        let response = call(
+            state.clone(),
+            post("/preview").body(Body::from(BODY)).unwrap(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let response = call(
+            state,
+            post("/preview")
+                .body(Body::from(r#"{"invitation": {"token": ""}}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn test_preview_rate_limited_per_ip() {
+        use openstack_keystone_config::{Config, RateLimitSection};
+        let config = Config {
+            rate_limit_global_ip: RateLimitSection {
+                enabled: true,
+                burst_size: 1,
+                replenish_rate_per_second: 1,
+            },
+            ..Config::default()
+        };
+        let mut mock = MockInvitationProvider::default();
+        mock.expect_preview_invitation().times(1).returning(|_, _| {
+            Ok(InvitationPreview {
+                domain_name: "Acme".into(),
+                role_names: vec![],
+                expires_at: chrono::Utc::now(),
+            })
+        });
+        let state = std::sync::Arc::new(
+            openstack_keystone_core::keystone::Service::new(
+                openstack_keystone_config::ConfigManager::not_watched(config),
+                sea_orm::DatabaseConnection::default(),
+                Provider::mocked_builder()
+                    .mock_invitation(mock)
+                    .build()
+                    .unwrap(),
+                std::sync::Arc::new(openstack_keystone_core::policy::MockPolicy::default()),
+                cadf::AuditDispatcher::noop(),
+                None,
+            )
+            .await
+            .unwrap(),
+        );
+        let client: std::net::SocketAddr = "203.0.113.9:1234".parse().unwrap();
+        let req = || {
+            let mut r = post("/preview").body(Body::from(BODY)).unwrap();
+            r.extensions_mut()
+                .insert(axum::extract::ConnectInfo(client));
+            r
+        };
+        // The first request passes, the second from the same address is
+        // rejected before the provider is called.
+        let first = call(state.clone(), req()).await;
+        let second = call(state, req()).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 }

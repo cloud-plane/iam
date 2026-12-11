@@ -263,6 +263,19 @@ impl std::fmt::Debug for InvitationCreated {
     }
 }
 
+/// What an unauthenticated token holder may see before logging in (ADR 0046
+/// §2): enough to decide whether to continue, nothing about who else is
+/// invited or who is a member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvitationPreview {
+    /// Name of the target domain.
+    pub domain_name: String,
+    /// Names of every role on offer.
+    pub role_names: Vec<String>,
+    /// Expiry.
+    pub expires_at: DateTime<Utc>,
+}
+
 /// Outcome of one janitor sweep (ADR 0046 §4, §9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InvitationSweepReport {

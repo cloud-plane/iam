@@ -841,6 +841,53 @@ impl InvitationApi for InvitationService {
         }
     }
 
+    #[tracing::instrument(name = "provider.invitation.preview", level = "debug", skip_all)]
+    async fn preview_invitation<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        token: &'a str,
+    ) -> Result<InvitationPreview, InvitationProviderError> {
+        let state = ctx.state();
+        let internal = ExecutionContext::internal(state);
+        let enabled = state.config_manager.config.read().await.invitations.enabled;
+        let not_found = || InvitationProviderError::NotFound("invitation".to_string());
+        if !enabled {
+            return Err(not_found());
+        }
+        let hash = token_hash(token);
+        let invitation = self
+            .backend_driver
+            .get_invitation_by_token_hash(state, &hash)
+            .await?
+            .filter(|i| bool::from(i.token_hash.ct_eq(&hash)))
+            .filter(|i| i.is_acceptable(Utc::now()))
+            .ok_or_else(not_found)?;
+
+        let domain = state
+            .provider
+            .get_resource_provider()
+            .get_domain(&internal, &invitation.domain_id)
+            .await
+            .map_err(|e| InvitationProviderError::Provider(e.to_string()))?
+            .filter(|d| d.enabled)
+            .ok_or_else(not_found)?;
+        let mut role_names = BTreeSet::new();
+        for (_, _, role_id) in grant_targets(&invitation.domain_id, &invitation.grants) {
+            let role = state
+                .provider
+                .get_role_provider()
+                .get_role(&internal, &role_id)
+                .await
+                .map_err(|e| InvitationProviderError::Provider(e.to_string()))?;
+            role_names.insert(role.map_or(role_id, |r| r.name));
+        }
+        Ok(InvitationPreview {
+            domain_name: domain.name,
+            role_names: role_names.into_iter().collect(),
+            expires_at: invitation.expires_at,
+        })
+    }
+
     #[tracing::instrument(name = "provider.invitation.sweep", level = "debug", skip_all)]
     async fn sweep_invitations<'a>(
         &self,

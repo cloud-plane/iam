@@ -69,6 +69,14 @@ pub trait InvitationApi: Send + Sync {
         token: &'a str,
     ) -> Result<Invitation, InvitationProviderError>;
 
+    /// What the holder of `token` may see before authenticating. Only for a
+    /// pending, unexpired invitation; anything else is `NotFound`.
+    async fn preview_invitation<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        token: &'a str,
+    ) -> Result<InvitationPreview, InvitationProviderError>;
+
     /// One janitor sweep: expire lapsed pending invitations, roll stuck
     /// accepts forward, delete ended invitations past the retention period.
     async fn sweep_invitations<'a>(

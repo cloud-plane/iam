@@ -142,3 +142,13 @@ impl api::InvitationCreate {
         }
     }
 }
+
+impl From<core::InvitationPreview> for api::InvitationPreview {
+    fn from(value: core::InvitationPreview) -> Self {
+        Self {
+            domain_name: value.domain_name,
+            expires_at: value.expires_at,
+            role_names: value.role_names,
+        }
+    }
+}

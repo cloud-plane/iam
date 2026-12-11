@@ -59,6 +59,7 @@ not supported yet.
 | `GET`  | `/`        | The caller's own invitations, in every state (user references only). |
 | `POST` | `/accept`  | Accept with `{"invitation": {"token": "..."}}`.                      |
 | `POST` | `/decline` | Decline. Only the named invitee; link-only cannot be declined.       |
+| `POST` | `/preview` | Unauthenticated: domain name, role names and expiry of a pending one. |
 
 Accepting requires a fresh interactive login: password, TOTP, WebAuthn or
 OIDC, issued within the invitation's `max_auth_age_secs` (default 600). A
@@ -67,6 +68,18 @@ service grant or a restricted token is refused. The inviter cannot accept their
 own invitation. At accept time the provider checks again that the inviter is
 enabled and still allowed to make the offer; if not, the invitation is revoked.
 Accepting twice grants nothing twice.
+
+`preview`, `accept` and `decline` are rate limited per source address. The
+preview needs no login so the recipient can see what is on offer before signing
+in. It answers 404 for any token that is unknown, ended, expired or belongs to a
+disabled domain.
+
+### Background sweep
+
+A leader-only janitor runs every `[invitations] janitor_interval` seconds
+(default 3600). It marks lapsed pending invitations as expired, finishes
+accepts stuck longer than `accepting_timeout` (default 300 seconds), and deletes
+ended invitations older than the retention period.
 
 ## Who may invite
 
