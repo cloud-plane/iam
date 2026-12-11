@@ -239,6 +239,23 @@ mod invitation {
                 params: &InvitationListParameters,
             ) -> Result<Vec<Invitation>, InvitationProviderError>;
 
+            async fn list_invitations_for_invitee<'a>(
+                &self,
+                ctx: &ExecutionContext<'a>,
+            ) -> Result<Vec<Invitation>, InvitationProviderError>;
+
+            async fn accept_invitation<'a>(
+                &self,
+                ctx: &ExecutionContext<'a>,
+                token: &'a str,
+            ) -> Result<Invitation, InvitationProviderError>;
+
+            async fn decline_invitation<'a>(
+                &self,
+                ctx: &ExecutionContext<'a>,
+                token: &'a str,
+            ) -> Result<Invitation, InvitationProviderError>;
+
             async fn revoke_invitation<'a>(
                 &self,
                 ctx: &ExecutionContext<'a>,

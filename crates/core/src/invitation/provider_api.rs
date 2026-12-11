@@ -46,6 +46,29 @@ pub trait InvitationApi: Send + Sync {
         params: &InvitationListParameters,
     ) -> Result<Vec<Invitation>, InvitationProviderError>;
 
+    /// List the invitations addressed to the authenticated caller by user
+    /// reference, in every state. Never a lookup by address or id.
+    async fn list_invitations_for_invitee<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+    ) -> Result<Vec<Invitation>, InvitationProviderError>;
+
+    /// Accept the invitation the `token` belongs to, as the authenticated
+    /// caller (ADR 0046 §4).
+    async fn accept_invitation<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        token: &'a str,
+    ) -> Result<Invitation, InvitationProviderError>;
+
+    /// Decline the invitation the `token` belongs to, as the authenticated
+    /// caller. Only the named invitee may decline.
+    async fn decline_invitation<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        token: &'a str,
+    ) -> Result<Invitation, InvitationProviderError>;
+
     /// Revoke a pending invitation.
     async fn revoke_invitation<'a>(
         &self,

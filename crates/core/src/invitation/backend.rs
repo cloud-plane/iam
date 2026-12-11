@@ -45,6 +45,13 @@ pub trait InvitationBackend: Send + Sync {
         token_hash: &'a [u8; 32],
     ) -> Result<Option<Invitation>, InvitationProviderError>;
 
+    /// List the invitations naming `user` as the invitee, in every state.
+    async fn list_invitations_for_user<'a>(
+        &self,
+        state: &ServiceState,
+        user: &'a UserRef,
+    ) -> Result<Vec<Invitation>, InvitationProviderError>;
+
     /// List invitations matching every set filter, ordered by id.
     async fn list_invitations(
         &self,

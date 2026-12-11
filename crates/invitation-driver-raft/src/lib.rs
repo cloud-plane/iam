@@ -19,7 +19,12 @@
 //!
 //! - `invitation:token_idx:v1:<token_hash_hex>:<domain_id>:<id>`
 //!
-//! The record and its index key are written and removed in one transaction.
+//! - `invitation:user_idx:v1:<user_id>:<domain_id>:<id>`: invitations that name
+//!   a user as the invitee, so a user lists only invitations addressed to them
+//!   by touching only their own keys. Email and link-only invitations have no
+//!   such entry.
+//!
+//! The record and its index keys are written and removed in one transaction.
 //! IDs never contain `:` (UUIDs and Keystone ids), so the key segments split
 //! unambiguously.
 
@@ -38,6 +43,7 @@ use openstack_keystone_distributed_storage::{
 
 const PRIMARY: &str = "invitation:v1:";
 const TOKEN_IDX: &str = "invitation:token_idx:v1:";
+const USER_IDX: &str = "invitation:user_idx:v1:";
 
 /// Raft invitation backend.
 #[derive(Default)]
@@ -59,6 +65,43 @@ impl RaftInvitationBackend {
             invitation.domain_id,
             invitation.id
         )
+    }
+
+    /// Every index key of the record: the token hash, and the named invitee.
+    fn index_keys(invitation: &Invitation) -> Vec<String> {
+        let mut keys = vec![Self::token_key(invitation)];
+        if let InviteeHint::User { user } = &invitation.invitee {
+            keys.push(format!(
+                "{USER_IDX}{}:{}:{}",
+                user.user_id, invitation.domain_id, invitation.id
+            ));
+        }
+        keys
+    }
+
+    async fn list_for_user_impl(
+        &self,
+        storage: &dyn StorageApi,
+        user: &UserRef,
+    ) -> Result<Vec<Invitation>, StoreError> {
+        let prefix = format!("{USER_IDX}{}:", user.user_id);
+        let mut found = Vec::new();
+        for key in storage.prefix_index(prefix.as_bytes()).await? {
+            let Some((domain_id, id)) = key
+                .get(prefix.len()..)
+                .and_then(|rest| rest.split_once(':'))
+            else {
+                continue;
+            };
+            if let Some(env) = self.get_impl(storage, domain_id, id).await? {
+                // The index omits the issuer: filter on the record.
+                if env.data.invitee == (InviteeHint::User { user: user.clone() }) {
+                    found.push(env.data);
+                }
+            }
+        }
+        found.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(found)
     }
 
     async fn get_impl(
@@ -100,15 +143,17 @@ impl RaftInvitationBackend {
         invitation: Invitation,
     ) -> Result<Invitation, StoreError> {
         let primary_key = Self::primary_key(&invitation.domain_id, &invitation.id);
-        let mutations = vec![
-            Mutation::create_if_absent(
-                primary_key.clone(),
-                invitation.clone(),
-                Metadata::new(),
-                None::<&str>,
-            )?,
-            Mutation::set_index(Self::token_key(&invitation)),
-        ];
+        let mut mutations = vec![Mutation::create_if_absent(
+            primary_key.clone(),
+            invitation.clone(),
+            Metadata::new(),
+            None::<&str>,
+        )?];
+        mutations.extend(
+            Self::index_keys(&invitation)
+                .into_iter()
+                .map(Mutation::set_index),
+        );
         let id = invitation.id.clone();
         require_no_conflict(storage.transaction(mutations).await, move || {
             StoreError::Conflict {
@@ -189,10 +234,16 @@ impl RaftInvitationBackend {
             return Err(not_found());
         };
         let subject = Self::primary_key(domain_id, id);
-        let mutations = vec![
-            Mutation::remove(subject.clone(), None::<&str>, Some(curr.metadata.revision)),
-            Mutation::remove_index(Self::token_key(&curr.data)),
-        ];
+        let mut mutations = vec![Mutation::remove(
+            subject.clone(),
+            None::<&str>,
+            Some(curr.metadata.revision),
+        )];
+        mutations.extend(
+            Self::index_keys(&curr.data)
+                .into_iter()
+                .map(Mutation::remove_index),
+        );
         require_no_conflict(storage.transaction(mutations).await, move || {
             StoreError::Conflict {
                 subject,
@@ -311,6 +362,21 @@ impl InvitationBackend for RaftInvitationBackend {
         self.get_by_token_hash_impl(storage(state)?, token_hash)
             .await
             .map_err(|e| map_err(e, "token"))
+    }
+
+    #[tracing::instrument(
+        name = "driver.raft.invitation.list_for_user",
+        level = "debug",
+        skip_all
+    )]
+    async fn list_invitations_for_user<'a>(
+        &self,
+        state: &ServiceState,
+        user: &'a UserRef,
+    ) -> Result<Vec<Invitation>, InvitationProviderError> {
+        self.list_for_user_impl(storage(state)?, user)
+            .await
+            .map_err(|e| map_err(e, "list"))
     }
 
     #[tracing::instrument(name = "driver.raft.invitation.list", level = "debug", skip_all, fields(params = ?params))]
@@ -532,6 +598,61 @@ mod tests {
             backend.update_impl(&storage, widened).await,
             Err(StoreError::Conflict { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn test_list_for_user_touches_only_own_keys() {
+        let backend = RaftInvitationBackend::default();
+        let storage = MockStorage::default();
+        let user = |id: &str| UserRef {
+            issuer: "local".into(),
+            user_id: id.into(),
+        };
+        for (id, domain, hash, invitee) in [
+            ("i1", "d1", 1, InviteeHint::User { user: user("u1") }),
+            ("i2", "d2", 2, InviteeHint::User { user: user("u1") }),
+            ("i3", "d1", 3, InviteeHint::User { user: user("u2") }),
+            ("i4", "d1", 4, InviteeHint::LinkOnly),
+            (
+                "i5",
+                "d1",
+                5,
+                InviteeHint::Email {
+                    email_hash: "ab".into(),
+                },
+            ),
+        ] {
+            let mut i = invitation(id, domain, hash);
+            i.invitee = invitee;
+            backend.create_impl(&storage, i).await.unwrap();
+        }
+        let mine = backend
+            .list_for_user_impl(&storage, &user("u1"))
+            .await
+            .unwrap();
+        assert_eq!(
+            mine.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["i1", "i2"]
+        );
+        // Another issuer with the same user id sees nothing.
+        let foreign = UserRef {
+            issuer: "other".into(),
+            user_id: "u1".into(),
+        };
+        assert!(
+            backend
+                .list_for_user_impl(&storage, &foreign)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // Deleting removes the user index entry too.
+        backend.delete_impl(&storage, "d1", "i1").await.unwrap();
+        let mine = backend
+            .list_for_user_impl(&storage, &user("u1"))
+            .await
+            .unwrap();
+        assert_eq!(mine.len(), 1);
     }
 
     #[tokio::test]
