@@ -54,6 +54,9 @@ use crate::identity::MockIdentityProvider;
 use crate::idmapping::IdMappingApi;
 #[cfg(any(test, feature = "mock"))]
 use crate::idmapping::MockIdMappingProvider;
+use crate::invitation::InvitationApi;
+#[cfg(any(test, feature = "mock"))]
+use crate::invitation::MockInvitationProvider;
 use crate::k8s_auth::K8sAuthApi;
 use crate::k8s_auth::K8sHttpClient;
 #[cfg(any(test, feature = "mock"))]
@@ -165,6 +168,8 @@ pub struct Provider {
     scim_realm: Box<dyn ScimRealmApi>,
     /// SCIM resource ownership index provider.
     scim_resource: Box<dyn ScimResourceApi>,
+    /// Invitation provider (ADR 0046).
+    invitation: Box<dyn InvitationApi>,
     /// Service grant provider (ADR 0036).
     service_grant: Box<dyn ServiceGrantApi>,
     /// SPIFFE attestation signing key provider (SPIRE integration plan,
@@ -250,6 +255,12 @@ impl ProviderBuilder {
     pub fn mock_oauth2_client(self, value: impl Oauth2ClientApi + 'static) -> Self {
         let mut new = self;
         new.oauth2_client = Some(Box::new(value));
+        new
+    }
+
+    pub fn mock_invitation(self, value: impl InvitationApi + 'static) -> Self {
+        let mut new = self;
+        new.invitation = Some(Box::new(value));
         new
     }
 
@@ -418,6 +429,10 @@ impl Provider {
             cfg,
             plugin_manager,
         )?);
+        let invitation = Box::new(crate::invitation::InvitationService::new(
+            cfg,
+            plugin_manager,
+        )?);
         let service_grant = Box::new(crate::service_grant::ServiceGrantService::new(
             cfg,
             plugin_manager,
@@ -450,6 +465,7 @@ impl Provider {
             role,
             scim_realm,
             scim_resource,
+            invitation,
             service_grant,
             spiffe_key,
             token,
@@ -474,6 +490,7 @@ impl Provider {
             .mock_mapping(MockMappingProvider::default())
             .mock_nova_client(MockNovaClientProvider::default())
             .mock_oauth2_client(MockOauth2ClientProvider::default())
+            .mock_invitation(MockInvitationProvider::default())
             .mock_service_grant(MockServiceGrantProvider::default())
             .mock_oauth2_key(MockOauth2KeyProvider::default())
             .mock_oauth2_session(MockOauth2SessionProvider::default())
@@ -559,6 +576,11 @@ impl Provider {
     /// Get the OAuth2 client provider.
     pub fn get_oauth2_client_provider(&self) -> &dyn Oauth2ClientApi {
         &*self.oauth2_client
+    }
+
+    /// Get the invitation provider (ADR 0046).
+    pub fn get_invitation_provider(&self) -> &dyn InvitationApi {
+        &*self.invitation
     }
 
     /// Get the service grant provider (ADR 0036).

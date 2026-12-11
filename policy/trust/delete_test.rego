@@ -5,6 +5,7 @@ import data.identity.trust.delete
 test_allowed if {
 	delete.allow with input as {"credentials": {"roles": ["admin"]}, "existing": {"trust": {"trustor_user_id": "other", "trustee_user_id": "other2"}}}
 	delete.allow with input as {"credentials": {"roles": ["member"], "user_id": "u1"}, "existing": {"trust": {"trustor_user_id": "u1", "trustee_user_id": "other"}}}
+
 	# Python: no role required, only being the trustor.
 	delete.allow with input as {"credentials": {"roles": [], "user_id": "u1"}, "existing": {"trust": {"trustor_user_id": "u1", "trustee_user_id": "other"}}}
 }

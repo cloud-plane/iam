@@ -1,0 +1,880 @@
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+// Crypto inventory: INV-1; see doc/src/contributor/crypto-inventory.md
+//! # Invitation provider (ADR 0046)
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use chrono::{Duration, Utc};
+use rand::distr::{Alphanumeric, SampleString};
+use sha2::{Digest, Sha256};
+
+use openstack_keystone_config::Config;
+use openstack_keystone_core_types::assignment::RoleAssignmentListParametersBuilder;
+use openstack_keystone_core_types::auth::{IdentityInfo, SecurityContext};
+use openstack_keystone_core_types::events::{Event, EventPayload, Operation};
+use openstack_keystone_core_types::invitation::*;
+
+use crate::auth::ExecutionContext;
+use crate::events::AuditDispatchError;
+use crate::invitation::backend::InvitationBackend;
+use crate::invitation::{InvitationApi, InvitationProviderError};
+use crate::keystone::ServiceState;
+use crate::plugin_manager::PluginManagerApi;
+
+/// The only backend registered for the invitation provider.
+const BACKEND_NAME: &str = "raft";
+
+/// Issuer recorded for local principals.
+pub const LOCAL_ISSUER: &str = "local";
+
+/// Methods an inviter's token may be built from (ADR 0046 §5): interactive
+/// human logins only.
+const INTERACTIVE_METHODS: [&str; 5] = ["password", "totp", "x509", "openid", "token"];
+
+/// Roles whose holder may invite into a domain (ADR 0046 §5), by name.
+const INVITER_ROLES: [&str; 2] = ["manager", "admin"];
+
+/// Maximum number of grants in one invitation.
+const MAX_GRANTS: usize = 50;
+
+/// Audit and hook event of an operation on one invitation. IDs only.
+pub fn invitation_event(operation: Operation, domain_id: &str, id: &str) -> Event {
+    Event::new(
+        operation,
+        EventPayload::Invitation {
+            domain_id: domain_id.to_string(),
+            id: id.to_string(),
+        },
+    )
+}
+
+/// SHA-256 of an invitation token, the lookup key stored in the record.
+pub fn token_hash(token: &str) -> [u8; 32] {
+    Sha256::digest(token.as_bytes()).into()
+}
+
+/// Token length in characters: 44 alphanumerics carry about 262 bits.
+const TOKEN_LEN: usize = 44;
+
+/// Generate a token from the OS-seeded RNG, at least 256 bits of entropy.
+fn generate_token() -> String {
+    Alphanumeric.sample_string(&mut rand::rng(), TOKEN_LEN)
+}
+
+/// Hex SHA-256 digest of an email hint ([`email_hint_hash`]).
+fn hash_email(email: &str) -> String {
+    email_hint_hash(email, |b| Sha256::digest(b).into())
+}
+
+/// Whether the caller's authentication chain may invite (ADR 0046 §5): an
+/// interactive human login, never delegated. Keyed on the authentication
+/// chain, never on the token scope.
+fn ensure_interactive_human(sc: &SecurityContext) -> Result<(), InvitationProviderError> {
+    let forbidden = |msg: &str| Err(InvitationProviderError::Forbidden(msg.to_string()));
+    if !matches!(sc.principal().identity, IdentityInfo::User(_)) {
+        return forbidden("invitations can only be created by users");
+    }
+    if sc.token_restriction().is_some() {
+        return forbidden("a restricted token cannot create invitations");
+    }
+    let ctx = sc.authentication_context();
+    // One list decides for direct logins and for tokens rescoped from them.
+    let interactive = ctx
+        .methods()
+        .iter()
+        .all(|m| INTERACTIVE_METHODS.contains(&m.as_str()));
+    if !interactive || ctx.is_delegated() {
+        return forbidden("only an interactive login may create invitations");
+    }
+    Ok(())
+}
+
+/// Roles `user_id` holds on a domain or project from role assignments
+/// (groups, inheritance and implied roles included), never from a token's
+/// scoped roles. Returns `(role_id, role_name)` pairs.
+async fn assigned_roles(
+    state: &ServiceState,
+    user_id: &str,
+    domain_id: Option<&str>,
+    project_id: Option<&str>,
+) -> Result<BTreeSet<(String, Option<String>)>, InvitationProviderError> {
+    let mut builder = RoleAssignmentListParametersBuilder::default();
+    builder
+        .user_id(user_id)
+        .effective(true)
+        .include_names(true)
+        .resolve_implied_roles(true);
+    if let Some(domain_id) = domain_id {
+        builder.domain_id(domain_id);
+    }
+    if let Some(project_id) = project_id {
+        builder.project_id(project_id);
+    }
+    let params = builder
+        .build()
+        .map_err(|e| InvitationProviderError::Provider(e.to_string()))?;
+    Ok(state
+        .provider
+        .get_assignment_provider()
+        .list_role_assignments(&ExecutionContext::internal(state), &params)
+        .await
+        .map_err(|e| InvitationProviderError::Provider(e.to_string()))?
+        .into_iter()
+        .map(|a| (a.role_id, a.role_name))
+        .collect())
+}
+
+/// Whether the roles include `admin`.
+fn is_admin_role(roles: &BTreeSet<(String, Option<String>)>) -> bool {
+    roles
+        .iter()
+        .any(|(_, name)| name.as_deref() == Some("admin"))
+}
+
+/// Whether the roles include one that may invite (`manager` or `admin`).
+fn may_invite(roles: &BTreeSet<(String, Option<String>)>) -> bool {
+    roles
+        .iter()
+        .any(|(_, name)| name.as_deref().is_some_and(|n| INVITER_ROLES.contains(&n)))
+}
+
+/// Check every offered role against the roles the inviter holds on the same
+/// target (ADR 0046 §5: an invitation never grants more than the inviter could
+/// grant directly). `admin` can be offered only by an admin; `manager` only by
+/// an admin too, until a domain setting allows manager-to-manager invitations
+/// (no such setting exists yet, so the stricter rule applies).
+fn ensure_roles_bounded(
+    what: &str,
+    role_ids: &[String],
+    held: &BTreeSet<(String, Option<String>)>,
+    inviter_is_admin: bool,
+) -> Result<(), InvitationProviderError> {
+    if role_ids.is_empty() {
+        return Err(InvitationProviderError::Validation(format!(
+            "a grant on {what} needs at least one role"
+        )));
+    }
+    for role in role_ids {
+        let Some((_, name)) = held.iter().find(|(id, _)| id == role) else {
+            return Err(InvitationProviderError::Validation(format!(
+                "role {role} is not held by the inviter on {what}"
+            )));
+        };
+        if name.as_deref().is_some_and(|n| INVITER_ROLES.contains(&n)) && !inviter_is_admin {
+            return Err(InvitationProviderError::Forbidden(format!(
+                "only an admin of the domain may offer the manager or admin role ({role})"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Cheap syntactic check of an email hint: one `@`, a non-empty local part, a
+/// dotted domain part, no whitespace, at most 254 bytes. Delivery and the
+/// verified-email match are the real checks.
+fn is_plausible_email(email: &str) -> bool {
+    let email = email.trim();
+    email.len() <= 254
+        && !email.contains(char::is_whitespace)
+        && email.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && !domain.contains('@')
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+        })
+}
+
+/// Report a lapsed pending invitation as expired, which is what it is,
+/// whether or not a sweep has persisted the transition yet.
+fn with_effective_state(mut invitation: Invitation, now: chrono::DateTime<Utc>) -> Invitation {
+    if invitation.is_expired(now) {
+        invitation.state = InvitationState::Expired;
+        invitation.ended_at.get_or_insert(invitation.expires_at);
+    }
+    invitation
+}
+
+/// Invitation provider.
+pub struct InvitationService {
+    /// Backend driver.
+    backend_driver: Arc<dyn InvitationBackend>,
+}
+
+impl InvitationService {
+    /// Create a new `InvitationService`.
+    pub fn new<P: PluginManagerApi>(
+        _config: &Config,
+        plugin_manager: &P,
+    ) -> Result<Self, InvitationProviderError> {
+        let backend_driver = plugin_manager.get_invitation_backend(BACKEND_NAME)?.clone();
+        Ok(Self { backend_driver })
+    }
+}
+
+#[async_trait]
+impl InvitationApi for InvitationService {
+    #[tracing::instrument(name = "provider.invitation.create", level = "debug", skip_all)]
+    async fn create_invitation<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        data: InvitationCreate,
+    ) -> Result<InvitationCreated, InvitationProviderError> {
+        let state = ctx.state();
+        let internal = ExecutionContext::internal(state);
+        let sc = ctx.ctx().ok_or_else(|| {
+            InvitationProviderError::Forbidden(
+                "invitations are created by an authenticated user".to_string(),
+            )
+        })?;
+        let (enabled, max_pending) = {
+            let config = state.config_manager.config.read().await;
+            (
+                config.invitations.enabled,
+                config.invitations.max_pending_per_domain,
+            )
+        };
+        if !enabled {
+            return Err(InvitationProviderError::Forbidden(
+                "invitations are not enabled".to_string(),
+            ));
+        }
+        ensure_interactive_human(sc)?;
+        let inviter = sc.principal().get_user_id();
+
+        if data.grants.is_empty() || data.grants.len() > MAX_GRANTS {
+            return Err(InvitationProviderError::Validation(format!(
+                "an invitation needs between 1 and {MAX_GRANTS} grants"
+            )));
+        }
+        let lifetime = data.lifetime_secs.unwrap_or(DEFAULT_LIFETIME_SECS);
+        if lifetime <= 0 || lifetime > MAX_LIFETIME_SECS {
+            return Err(InvitationProviderError::Validation(format!(
+                "lifetime_secs must be between 1 and {MAX_LIFETIME_SECS}"
+            )));
+        }
+        let max_auth_age = data.max_auth_age_secs.unwrap_or(DEFAULT_MAX_AUTH_AGE_SECS);
+        if max_auth_age <= 0 || max_auth_age > MAX_MAX_AUTH_AGE_SECS {
+            return Err(InvitationProviderError::Validation(format!(
+                "max_auth_age_secs must be between 1 and {MAX_MAX_AUTH_AGE_SECS}"
+            )));
+        }
+
+        let domain_enabled = state
+            .provider
+            .get_resource_provider()
+            .get_domain(&internal, &data.domain_id)
+            .await
+            .map_err(|e| InvitationProviderError::Provider(e.to_string()))?
+            .is_some_and(|d| d.enabled);
+        if !domain_enabled {
+            return Err(InvitationProviderError::Validation(format!(
+                "domain {} does not exist or is disabled",
+                data.domain_id
+            )));
+        }
+
+        // Only a manager or admin of the domain invites (ADR 0046 §5), judged
+        // from current assignments, never from the token's scope.
+        let domain_roles = assigned_roles(state, &inviter, Some(&data.domain_id), None).await?;
+        if !may_invite(&domain_roles) {
+            return Err(InvitationProviderError::Forbidden(
+                "only a manager or admin of the domain may invite".to_string(),
+            ));
+        }
+        let inviter_is_admin = is_admin_role(&domain_roles);
+
+        // Soft limit: the count and the create are separate steps, so
+        // concurrent creates can overshoot slightly. Lapsed invitations that
+        // are still stored as pending do not count.
+        let now = Utc::now();
+        let pending = self
+            .backend_driver
+            .list_invitations(
+                state,
+                &InvitationListParameters {
+                    domain_id: Some(data.domain_id.clone()),
+                    state: Some(InvitationState::Pending),
+                    ..Default::default()
+                },
+            )
+            .await?
+            .iter()
+            .filter(|i| i.is_acceptable(now))
+            .count() as u64;
+        if pending >= max_pending {
+            return Err(InvitationProviderError::Validation(format!(
+                "the domain has reached its limit of {max_pending} pending invitations"
+            )));
+        }
+
+        // Bound every offered grant by what the inviter holds on the same
+        // target. A domain manager administers the domain's projects, so
+        // their domain roles bound project grants too.
+        for grant in &data.grants {
+            match grant {
+                InvitationGrant::Domain { role_ids } => {
+                    ensure_roles_bounded("the domain", role_ids, &domain_roles, inviter_is_admin)?;
+                }
+                InvitationGrant::Project {
+                    project_id,
+                    role_ids,
+                } => {
+                    let project = state
+                        .provider
+                        .get_resource_provider()
+                        .get_project(&internal, project_id)
+                        .await
+                        .map_err(|e| InvitationProviderError::Provider(e.to_string()))?
+                        .filter(|p| p.enabled && p.domain_id == data.domain_id)
+                        .ok_or_else(|| {
+                            InvitationProviderError::Validation(format!(
+                                "project {project_id} is not an enabled project of the domain"
+                            ))
+                        })?;
+                    let mut held = assigned_roles(state, &inviter, None, Some(&project.id)).await?;
+                    held.extend(domain_roles.iter().cloned());
+                    ensure_roles_bounded("the project", role_ids, &held, inviter_is_admin)?;
+                }
+                InvitationGrant::Group { .. } => {
+                    return Err(InvitationProviderError::Validation(
+                        "group membership grants are not supported yet".to_string(),
+                    ));
+                }
+            }
+        }
+
+        let invitee = match data.invitee {
+            InviteeCreate::Email { email } => {
+                if !is_plausible_email(&email) {
+                    return Err(InvitationProviderError::Validation(
+                        "invalid email address".to_string(),
+                    ));
+                }
+                InviteeHint::Email {
+                    email_hash: hash_email(&email),
+                }
+            }
+            InviteeCreate::LinkOnly => InviteeHint::LinkOnly,
+            InviteeCreate::User { user } => InviteeHint::User { user },
+        };
+
+        let token = generate_token();
+        let invitation = Invitation {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            version: 1,
+            domain_id: data.domain_id,
+            invited_by: UserRef {
+                issuer: LOCAL_ISSUER.to_string(),
+                user_id: inviter,
+            },
+            invitee,
+            grants: data.grants,
+            state: InvitationState::Pending,
+            created_at: now,
+            expires_at: now + Duration::seconds(lifetime),
+            ended_at: None,
+            max_auth_age_secs: max_auth_age,
+            accepted_by: None,
+            claimed_at: None,
+            token_hash: token_hash(&token),
+            delivery: DeliveryState::None,
+        };
+        let event = invitation_event(Operation::Create, &invitation.domain_id, &invitation.id);
+        let op = async {
+            self.backend_driver
+                .create_invitation(state, invitation)
+                .await
+        };
+        let invitation = crate::audited_if_ctx! {
+            ctx: ctx,
+            event: event,
+            operation: op,
+            on_audit_error: |_: AuditDispatchError| InvitationProviderError::Provider(
+                "audit dispatch failed; operation not performed".to_string()
+            ),
+        }?;
+        Ok(InvitationCreated { invitation, token })
+    }
+
+    #[tracing::instrument(name = "provider.invitation.get", level = "debug", skip_all, fields(domain_id = %domain_id, id = %id))]
+    async fn get_invitation<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        domain_id: &'a str,
+        id: &'a str,
+    ) -> Result<Option<Invitation>, InvitationProviderError> {
+        let now = Utc::now();
+        Ok(self
+            .backend_driver
+            .get_invitation(ctx.state(), domain_id, id)
+            .await?
+            .map(|i| with_effective_state(i, now)))
+    }
+
+    #[tracing::instrument(name = "provider.invitation.list", level = "debug", skip_all)]
+    async fn list_invitations<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        params: &InvitationListParameters,
+    ) -> Result<Vec<Invitation>, InvitationProviderError> {
+        let now = Utc::now();
+        let mut found: Vec<Invitation> = self
+            .backend_driver
+            .list_invitations(ctx.state(), params)
+            .await?
+            .into_iter()
+            .map(|i| with_effective_state(i, now))
+            .collect();
+        // A lapsed invitation is stored as pending until a sweep ends it.
+        if params.state == Some(InvitationState::Pending) {
+            found.retain(|i| i.state == InvitationState::Pending);
+        }
+        Ok(found)
+    }
+
+    #[tracing::instrument(name = "provider.invitation.revoke", level = "debug", skip_all, fields(domain_id = %domain_id, id = %id))]
+    async fn revoke_invitation<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        domain_id: &'a str,
+        id: &'a str,
+    ) -> Result<Invitation, InvitationProviderError> {
+        let state = ctx.state();
+        let current = self
+            .backend_driver
+            .get_invitation(state, domain_id, id)
+            .await?
+            .ok_or_else(|| InvitationProviderError::NotFound(id.to_string()))?;
+        if current.is_expired(Utc::now()) {
+            return Err(InvitationProviderError::Conflict(
+                "the invitation has expired".into(),
+            ));
+        }
+        let revoked = current
+            .transition(InvitationState::Revoked, Utc::now())
+            .ok_or_else(|| {
+                InvitationProviderError::Conflict("only a pending invitation can be revoked".into())
+            })?;
+        let op = async { self.backend_driver.update_invitation(state, revoked).await };
+        crate::audited_if_ctx! {
+            ctx: ctx,
+            event: invitation_event(Operation::Revoke, domain_id, id),
+            operation: op,
+            on_audit_error: |_: AuditDispatchError| InvitationProviderError::Provider(
+                "audit dispatch failed; operation not performed".to_string()
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openstack_keystone_core_types::assignment::{Assignment, AssignmentType};
+    use openstack_keystone_core_types::auth::AuthenticationContext;
+    use openstack_keystone_core_types::auth::{
+        PrincipalInfo, SecurityContextTestingBuilder, UserIdentityInfo,
+    };
+    use openstack_keystone_core_types::resource::{Domain, Project};
+
+    use super::*;
+    use crate::assignment::MockAssignmentProvider;
+    use crate::auth::ValidatedSecurityContext;
+    use crate::invitation::backend::MockInvitationBackend;
+    use crate::provider::Provider;
+    use crate::resource::MockResourceProvider;
+    use crate::tests::get_mocked_state;
+
+    fn vsc(auth: AuthenticationContext) -> ValidatedSecurityContext {
+        ValidatedSecurityContext::test_new(
+            SecurityContextTestingBuilder::default()
+                .authentication_context(auth)
+                .principal(PrincipalInfo {
+                    identity: IdentityInfo::User(UserIdentityInfo {
+                        user_id: "u1".to_string(),
+                        user: None,
+                        user_core: None,
+                        user_domain: None,
+                        user_groups: Vec::new(),
+                    }),
+                })
+                .build(),
+        )
+    }
+
+    fn assignment(role_id: &str, target: &str, r#type: AssignmentType) -> Assignment {
+        Assignment {
+            actor_id: "u1".into(),
+            role_id: role_id.into(),
+            role_name: Some(role_id.into()),
+            target_id: target.into(),
+            r#type,
+            inherited: false,
+            implied_via: None,
+        }
+    }
+
+    /// State where domain `d1` is enabled, project `p1` belongs to it, and the
+    /// caller holds `manager` on the domain and `member` on the project.
+    async fn state() -> ServiceState {
+        state_with(
+            vec![
+                assignment("manager", "d1", AssignmentType::UserDomain),
+                assignment("member", "d1", AssignmentType::UserDomain),
+            ],
+            1000,
+        )
+        .await
+    }
+
+    /// Like [`state`], with the caller's domain assignments and the pending
+    /// cap given.
+    async fn state_with(domain_roles: Vec<Assignment>, max_pending: u64) -> ServiceState {
+        let mut resource = MockResourceProvider::default();
+        resource.expect_get_domain().returning(|_, id| {
+            Ok((id == "d1").then(|| Domain {
+                id: id.to_string(),
+                enabled: true,
+                name: "d1".into(),
+                ..Default::default()
+            }))
+        });
+        resource.expect_get_project().returning(|_, id| {
+            Ok(Some(Project {
+                id: id.to_string(),
+                domain_id: "d1".into(),
+                enabled: true,
+                name: "p".into(),
+                ..Default::default()
+            }))
+        });
+        let mut assign = MockAssignmentProvider::default();
+        assign
+            .expect_list_role_assignments()
+            .returning(move |_, q| {
+                Ok(if q.project_id.is_some() {
+                    vec![assignment("member", "p1", AssignmentType::UserProject)]
+                } else {
+                    domain_roles.clone()
+                })
+            });
+        let mut config = openstack_keystone_config::Config::default();
+        config.invitations.enabled = true;
+        config.invitations.max_pending_per_domain = max_pending;
+        get_mocked_state(
+            Some(config),
+            Some(
+                Provider::mocked_builder()
+                    .mock_resource(resource)
+                    .mock_assignment(assign),
+            ),
+        )
+        .await
+    }
+
+    fn pending_stub() -> Invitation {
+        Invitation {
+            id: "i0".into(),
+            version: 1,
+            domain_id: "d1".into(),
+            invited_by: UserRef {
+                issuer: LOCAL_ISSUER.into(),
+                user_id: "u1".into(),
+            },
+            invitee: InviteeHint::LinkOnly,
+            grants: vec![],
+            state: InvitationState::Pending,
+            created_at: Utc::now(),
+            expires_at: Utc::now() + Duration::hours(1),
+            ended_at: None,
+            max_auth_age_secs: DEFAULT_MAX_AUTH_AGE_SECS,
+            accepted_by: None,
+            claimed_at: None,
+            token_hash: [0; 32],
+            delivery: DeliveryState::None,
+        }
+    }
+
+    fn service() -> InvitationService {
+        let mut backend = MockInvitationBackend::new();
+        backend.expect_create_invitation().returning(|_, i| Ok(i));
+        backend.expect_update_invitation().returning(|_, i| Ok(i));
+        backend
+            .expect_list_invitations()
+            .returning(|_, _| Ok(vec![]));
+        backend.expect_get_invitation().returning(|_, domain, id| {
+            Ok(Some(Invitation {
+                id: id.to_string(),
+                version: 1,
+                domain_id: domain.to_string(),
+                invited_by: UserRef {
+                    issuer: LOCAL_ISSUER.into(),
+                    user_id: "u1".into(),
+                },
+                invitee: InviteeHint::LinkOnly,
+                grants: vec![],
+                state: InvitationState::Pending,
+                created_at: Utc::now(),
+                expires_at: Utc::now() + Duration::hours(1),
+                ended_at: None,
+                max_auth_age_secs: DEFAULT_MAX_AUTH_AGE_SECS,
+                accepted_by: None,
+                claimed_at: None,
+                token_hash: [0; 32],
+                delivery: DeliveryState::None,
+            }))
+        });
+        InvitationService {
+            backend_driver: Arc::new(backend),
+        }
+    }
+
+    fn create(grants: Vec<InvitationGrant>, invitee: InviteeCreate) -> InvitationCreate {
+        InvitationCreate {
+            domain_id: "d1".into(),
+            invitee,
+            grants,
+            lifetime_secs: None,
+            max_auth_age_secs: None,
+        }
+    }
+
+    fn domain_grant(role: &str) -> InvitationGrant {
+        InvitationGrant::Domain {
+            role_ids: vec![role.into()],
+        }
+    }
+
+    #[tokio::test]
+    async fn test_create_returns_token_and_stores_only_hash() {
+        let state = state().await;
+        let v = vsc(AuthenticationContext::Password);
+        let ctx = ExecutionContext::from_auth(&state, &v);
+        let out = service()
+            .create_invitation(
+                &ctx,
+                create(
+                    vec![domain_grant("member")],
+                    InviteeCreate::Email {
+                        email: "A@Example.com".into(),
+                    },
+                ),
+            )
+            .await;
+        let out = out.unwrap_or_else(|e| panic!("create failed: {e}"));
+        assert_eq!(out.token.len(), TOKEN_LEN);
+        assert_eq!(out.invitation.token_hash, token_hash(&out.token));
+        assert_eq!(out.invitation.state, InvitationState::Pending);
+        assert_eq!(out.invitation.invited_by.user_id, "u1");
+        // The plaintext address is not in the record, only its hash.
+        assert_eq!(
+            out.invitation.invitee,
+            InviteeHint::Email {
+                email_hash: hash_email("a@example.com")
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn test_create_rejects_role_the_inviter_lacks() {
+        let state = state().await;
+        let v = vsc(AuthenticationContext::Password);
+        let ctx = ExecutionContext::from_auth(&state, &v);
+        let err = service()
+            .create_invitation(
+                &ctx,
+                create(vec![domain_grant("admin")], InviteeCreate::LinkOnly),
+            )
+            .await;
+        assert!(matches!(err, Err(InvitationProviderError::Validation(_))));
+        // A domain manager may offer their domain roles on a project of the
+        // domain, but not a role they hold nowhere.
+        let project = |role: &str| {
+            create(
+                vec![InvitationGrant::Project {
+                    project_id: "p1".into(),
+                    role_ids: vec![role.into()],
+                }],
+                InviteeCreate::LinkOnly,
+            )
+        };
+        assert!(
+            service()
+                .create_invitation(&ctx, project("member"))
+                .await
+                .is_ok()
+        );
+        let err = service().create_invitation(&ctx, project("admin")).await;
+        assert!(matches!(err, Err(InvitationProviderError::Validation(_))));
+    }
+
+    #[tokio::test]
+    async fn test_manager_cannot_offer_manager_but_admin_can() {
+        let state = state().await;
+        let v = vsc(AuthenticationContext::Password);
+        let ctx = ExecutionContext::from_auth(&state, &v);
+        let err = service()
+            .create_invitation(
+                &ctx,
+                create(vec![domain_grant("manager")], InviteeCreate::LinkOnly),
+            )
+            .await;
+        assert!(matches!(err, Err(InvitationProviderError::Forbidden(_))));
+
+        let state = state_with(
+            vec![
+                assignment("admin", "d1", AssignmentType::UserDomain),
+                assignment("manager", "d1", AssignmentType::UserDomain),
+            ],
+            1000,
+        )
+        .await;
+        let ctx = ExecutionContext::from_auth(&state, &v);
+        assert!(
+            service()
+                .create_invitation(
+                    &ctx,
+                    create(vec![domain_grant("manager")], InviteeCreate::LinkOnly)
+                )
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_create_requires_manager_or_admin_on_the_domain() {
+        // A plain member of the domain cannot invite, even at their own role.
+        let state = state_with(
+            vec![assignment("member", "d1", AssignmentType::UserDomain)],
+            1000,
+        )
+        .await;
+        let v = vsc(AuthenticationContext::Password);
+        let ctx = ExecutionContext::from_auth(&state, &v);
+        let err = service()
+            .create_invitation(
+                &ctx,
+                create(vec![domain_grant("member")], InviteeCreate::LinkOnly),
+            )
+            .await;
+        assert!(matches!(err, Err(InvitationProviderError::Forbidden(_))));
+    }
+
+    #[tokio::test]
+    async fn test_create_disabled_and_pending_cap() {
+        let v = vsc(AuthenticationContext::Password);
+        let data = || create(vec![domain_grant("manager")], InviteeCreate::LinkOnly);
+        // Disabled by default.
+        let off = get_mocked_state(None, None).await;
+        let ctx = ExecutionContext::from_auth(&off, &v);
+        let err = service().create_invitation(&ctx, data()).await;
+        assert!(matches!(err, Err(InvitationProviderError::Forbidden(_))));
+        // Cap reached: the backend reports one pending invitation, cap is 1.
+        let state = state_with(
+            vec![assignment("manager", "d1", AssignmentType::UserDomain)],
+            1,
+        )
+        .await;
+        let ctx = ExecutionContext::from_auth(&state, &v);
+        let mut backend = MockInvitationBackend::new();
+        backend
+            .expect_list_invitations()
+            .returning(|_, _| Ok(vec![pending_stub()]));
+        let svc = InvitationService {
+            backend_driver: Arc::new(backend),
+        };
+        let err = svc.create_invitation(&ctx, data()).await;
+        assert!(matches!(err, Err(InvitationProviderError::Validation(_))));
+    }
+
+    #[test]
+    fn test_email_plausibility() {
+        for ok in ["a@b.co", " A@Example.com "] {
+            assert!(is_plausible_email(ok), "{ok}");
+        }
+        for bad in [
+            "", "nope", "@b.co", "a@b", "a@@b.co", "a b@c.de", "a@.co", "a@b.",
+        ] {
+            assert!(!is_plausible_email(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_create_rejects_non_interactive_and_unauthenticated() {
+        let state = state().await;
+        let data = || create(vec![domain_grant("manager")], InviteeCreate::LinkOnly);
+        for auth in [
+            AuthenticationContext::Admin,
+            AuthenticationContext::Ec2Credential,
+        ] {
+            let v = vsc(auth);
+            let ctx = ExecutionContext::from_auth(&state, &v);
+            let err = service().create_invitation(&ctx, data()).await;
+            assert!(matches!(err, Err(InvitationProviderError::Forbidden(_))));
+        }
+        let internal = ExecutionContext::internal(&state);
+        let err = service().create_invitation(&internal, data()).await;
+        assert!(matches!(err, Err(InvitationProviderError::Forbidden(_))));
+    }
+
+    #[tokio::test]
+    async fn test_create_validates_input() {
+        let state = state().await;
+        let v = vsc(AuthenticationContext::Password);
+        let ctx = ExecutionContext::from_auth(&state, &v);
+        let svc = service();
+        let mut data = create(vec![], InviteeCreate::LinkOnly);
+        assert!(svc.create_invitation(&ctx, data.clone()).await.is_err());
+        data.grants = vec![domain_grant("manager")];
+        data.lifetime_secs = Some(MAX_LIFETIME_SECS + 1);
+        assert!(svc.create_invitation(&ctx, data.clone()).await.is_err());
+        data.lifetime_secs = None;
+        data.domain_id = "other".into();
+        assert!(svc.create_invitation(&ctx, data.clone()).await.is_err());
+        data.domain_id = "d1".into();
+        data.invitee = InviteeCreate::Email {
+            email: "not-an-address".into(),
+        };
+        assert!(svc.create_invitation(&ctx, data).await.is_err());
+        let group = create(
+            vec![InvitationGrant::Group {
+                group_id: "g".into(),
+            }],
+            InviteeCreate::LinkOnly,
+        );
+        assert!(svc.create_invitation(&ctx, group).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_revoke_pending() {
+        let state = state().await;
+        let v = vsc(AuthenticationContext::Password);
+        let ctx = ExecutionContext::from_auth(&state, &v);
+        let revoked = service().revoke_invitation(&ctx, "d1", "i1").await;
+        assert_eq!(
+            revoked.map(|i| (i.state, i.version)).ok(),
+            Some((InvitationState::Revoked, 2))
+        );
+    }
+
+    #[test]
+    fn test_token_hash_is_stable_and_tokens_differ() {
+        assert_eq!(token_hash("abc"), token_hash("abc"));
+        assert_ne!(token_hash("abc"), token_hash("and"));
+        assert_ne!(generate_token(), generate_token());
+    }
+}

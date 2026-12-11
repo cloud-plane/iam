@@ -122,6 +122,9 @@ across both.
 - `GET    /v4/domains/{domain_id}/invitations` and `GET .../{id}`: list and
   show. Never returns the token.
 - `DELETE /v4/domains/{domain_id}/invitations/{id}`: revoke.
+- `GET    /v4/invitations` (authenticated): the caller's own invitations, in
+  every state including expired ones still inside the retention window (§3a).
+  Never returns the token.
 - `POST   /v4/invitations/accept` (authenticated): body `{token}`. Accept.
 - `POST   /v4/invitations/decline` (authenticated): body `{token}`. Only a
   principal who matches the invitee constraint (email or user reference, §4
@@ -166,6 +169,33 @@ The inviter supplies a hint, never a lookup result.
 **Anti-enumeration rule:** creating an invitation must not become a user lookup.
 Domain managers get no new right to list or search users of other domains, and
 the create response and timing do not depend on whether the invitee exists.
+
+### 3a. Invitations visible to the invitee
+
+Every invitation stays visible after it ends. Both lists below return pending,
+accepted, declined, revoked and expired invitations, with `state` and the time
+it was reached, until the retention sweep (default 90 days after the end state;
+a domain may lower it, never raise it above the global maximum). The expiring
+ones are reported by `expires_at` and are not removed when they lapse.
+
+- **Domain side:** `GET /v4/domains/{domain_id}/invitations` is the audit view
+  for managers of that domain and accepts a `state` filter.
+- **Invitee side:** `GET /v4/invitations` returns only invitations that match
+  the **authenticated caller**. It is not a lookup by email and takes no
+  `email` or `user_id` parameter. A match is either a user reference naming the
+  caller, or an email hint whose hash equals the hash of the caller's
+  `verified_email` (§4a). A caller without a `verified_email` sees user-reference
+  invitations only. Link-only invitations never appear, since there is no
+  invitee to match.
+- The index behind it is keyed by the invitee user reference and by the email
+  hint hash (§10), so the query touches only the caller's own keys. The list
+  carries no token. To accept, the invitee still needs the token from the
+  delivered link, so seeing an invitation grants nothing. The response shows
+  target domain name, role names, inviter user reference and state, nothing
+  about other invitations or users.
+
+This keeps §3 intact: a manager learns nothing about a user from creating an
+invitation, and a user learns only about invitations addressed to them.
 
 ### 4. Accepting
 
@@ -328,12 +358,12 @@ it:
 ### 7. Federation, the shared domain, and tenant domains
 
 - The mapping engine and invitations must not fight over assignments. Mapping
-  rules own assignments they create at login (ADR 0020 `Authorization`). An
-  invitation-created assignment must survive a mapping re-sync. **Open
-  verification:** whether the engine ever deletes assignments it did not create;
-  if it does, invitation grants need a provenance tag
-  (`source = invitation:<id>`) on the assignment record, and the engine must
-  skip tagged records.
+  rules own assignments they create at login (ADR 0020 `Authorization`). The
+  engine is not assumed to leave assignments it did not create alone. Every
+  invitation-created assignment therefore carries a provenance tag
+  (`source = invitation:<id>`), and the mapping engine's re-sync must skip
+  tagged records and only remove records it created itself. Implementing this
+  ADR includes a test that a login re-sync leaves an invitation grant in place.
 - An invited user from the shared domain `S` scoped to tenant domain `T` works
   with today's token model: the token carries the user's own `domain_id = S` and
   the scope is `T`. No user copy, name collision, or per-tenant credential.
@@ -524,19 +554,26 @@ user's home.
   authenticated principal; the constraints in §3, §4 and §9 are what keep that
   safe.
 
+## Resolved questions
+
+1. **Mapping engine and foreign assignments.** Treated as destructive until
+   proven otherwise: provenance tag and engine skip rule (§7).
+2. **Verified email beyond system admins.** No change in phase 2. Only system
+   admins write `verified_email` and mark an IdP email-trusted. A self-service
+   verify-by-mail flow needs its own ADR together with the registration design.
+3. **Invitee visibility.** Yes. All invitations stay visible in every state
+   until the retention sweep, for the domain and for the matching invitee,
+   without an enumeration path (§3a).
+4. **System admins inviting.** No bypass. A system admin invites into a domain
+   only through a `manager` or `admin` grant on it, like anyone else, so every
+   invitation traces to a live grant that §4 step 4 re-checks.
+5. **Approval step.** Not in phase 1. The conservative limits stand in its
+   place: inviters offer only roles they hold, `manager` invitations are
+   off unless the domain allows them, and authority is re-checked at accept.
+6. **Group memberships for foreign principals in a mesh.** No. Only roles are
+   offered to principals of another authority (§10), until ADR 0045 defines
+   remote group evaluation.
+
 ## Open questions
 
-1. Does the mapping engine delete assignments it did not create (§7)?
-2. Local password users get `verified_email` only from a system admin in phase
-   1. Should phase 2 add a self-service verify-by-mail flow, and who may mark
-   an IdP as email-trusted beyond system admins?
-3. Should declined and accepted invitations also be visible to the invitee ("my
-   invitations" list), which needs an email-to-user index and conflicts with §3
-   anti-enumeration?
-4. Should system admins be able to invite into any domain without being manager
-   there?
-5. Do we need an approval step for tenants that want owner sign-off on
-   invitations created by sub-managers?
-6. Mesh (§10): should target-domain group memberships ever be offered to
-   principals of another authority? That would need the target to evaluate its
-   own group memberships for `(iss, sub)` at check time (ADR 0045).
+None at the moment.

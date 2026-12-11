@@ -34,6 +34,7 @@ pub mod auth;
 pub mod auth_plugin;
 pub mod delegatable_service;
 pub mod group;
+pub mod invitation;
 pub mod mapping;
 pub mod oauth2;
 pub mod project;
@@ -57,6 +58,7 @@ use crate::api::types::*;
       (path = "delegatable-services", api = delegatable_service::ApiDoc),
       (path = "federation", api = federation::ApiDoc),
       (path = "k8s_auth", api = k8s_auth::ApiDoc),
+      (path = "domains/{domain_id}/invitations", api = invitation::ApiDoc),
       (path = "mappings", api = mapping::ApiDoc),
       (path = "oauth2", api = oauth2::ApiDoc),
       (path = "projects", api = project::ApiDoc),
@@ -80,6 +82,10 @@ pub(super) fn openapi_router(oauth2_enabled: bool) -> OpenApiRouter<ServiceState
             delegatable_service::openapi_router(),
         )
         .nest("/groups", group::openapi_router())
+        .nest(
+            "/domains/{domain_id}/invitations",
+            invitation::openapi_router(),
+        )
         .nest("/mappings", mapping::openapi_router())
         .nest("/federation", federation::openapi_router())
         .nest("/k8s_auth", k8s_auth::openapi_router())

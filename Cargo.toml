@@ -23,6 +23,7 @@ members = [
   "crates/identity-driver-ldap",
   "crates/identity-driver-sql",
   "crates/idmapping-driver-sql",
+  "crates/invitation-driver-raft",
   "crates/k8s-auth-driver-raft",
   "crates/k8s-auth-driver-sql",
   "crates/jwt-crypto",
@@ -184,6 +185,7 @@ openstack-keystone-password-hashing = { version = "0.1", path = "crates/password
 openstack-keystone-identity-driver-ldap = { version = "0.1", path = "crates/identity-driver-ldap" }
 openstack-keystone-identity-driver-sql = { version = "0.1", path = "crates/identity-driver-sql" }
 openstack-keystone-idmapping-driver-sql = { version = "0.1", path = "crates/idmapping-driver-sql/" }
+openstack-keystone-invitation-driver-raft = { version = "0.1", path = "crates/invitation-driver-raft/" }
 openstack-keystone-policy-store-driver-sql = { version = "0.1", path = "crates/policy-store-driver-sql/" }
 openstack-keystone-policy-regorus = { version = "0.1", path = "crates/policy-regorus/" }
 openstack-keystone-principal-index-raft = { version = "0.1", path = "crates/principal-index-raft/" }

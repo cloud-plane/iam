@@ -27,6 +27,7 @@ use crate::domain_config::DomainConfigProviderError;
 use crate::federation::FederationProviderError;
 use crate::identity::IdentityProviderError;
 use crate::idmapping::IdMappingProviderError;
+use crate::invitation::InvitationProviderError;
 use crate::k8s_auth::K8sAuthProviderError;
 use crate::limit::LimitProviderError;
 use crate::mapping::MappingProviderError;
@@ -183,6 +184,14 @@ pub enum KeystoneError {
         /// The source of the error.
         #[from]
         source: Oauth2ClientProviderError,
+    },
+
+    /// Invitation provider.
+    #[error(transparent)]
+    InvitationProvider {
+        /// The source of the error.
+        #[from]
+        source: InvitationProviderError,
     },
 
     /// Service grant provider.

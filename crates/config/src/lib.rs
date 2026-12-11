@@ -74,6 +74,7 @@ mod fernet_token;
 mod identity;
 mod idmapping;
 mod interface;
+mod invitations;
 mod k8s_auth;
 mod ldap;
 mod limit;
@@ -117,6 +118,7 @@ pub use fernet_token::*;
 pub use identity::*;
 pub use idmapping::*;
 pub use interface::*;
+pub use invitations::*;
 pub use k8s_auth::*;
 pub use ldap::*;
 pub use limit::*;
@@ -188,6 +190,10 @@ pub struct Config {
     /// Service delegation configuration (ADR 0036).
     #[serde(default)]
     pub delegation: DelegationProvider,
+
+    /// Domain member invitations configuration (ADR 0046).
+    #[serde(default)]
+    pub invitations: InvitationsProvider,
 
     /// Database configuration.
     //#[serde(default)]
@@ -516,6 +522,7 @@ impl oslo_config::CoreSchema for Config {
             "fernet_tokens",
             "identity",
             "idmapping",
+            "invitations",
             "k8s_auth",
             "ldap",
             "local_emergency",

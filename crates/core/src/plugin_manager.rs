@@ -48,6 +48,8 @@ use crate::identity::backend::IdentityBackend;
 use crate::identity::error::IdentityProviderError;
 use crate::idmapping::IdMappingProviderError;
 use crate::idmapping::backend::IdMappingBackend;
+use crate::invitation::InvitationProviderError;
+use crate::invitation::backend::InvitationBackend;
 use crate::k8s_auth::K8sAuthProviderError;
 use crate::k8s_auth::backend::K8sAuthBackend;
 use crate::limit::backend::LimitBackend;
@@ -130,6 +132,7 @@ declare_backend_registry!(
     dyn MappingBackend,
     dyn Oauth2ClientBackend,
     dyn Oauth2KeyBackend,
+    dyn InvitationBackend,
     dyn ServiceGrantBackend,
     dyn Oauth2SessionBackend,
     dyn K8sAuthBackend,
@@ -463,6 +466,19 @@ pub trait PluginManagerApi {
         name: S,
     ) -> Result<&Arc<dyn Oauth2ClientBackend>, Oauth2ClientProviderError>;
 
+    /// Get registered invitation backend.
+    ///
+    /// # Parameters
+    /// - `name`: The name of the backend to retrieve.
+    ///
+    /// # Returns
+    /// - `Ok(&Arc<dyn InvitationBackend>)` if found, otherwise
+    ///   `Err(InvitationProviderError)`.
+    fn get_invitation_backend<S: AsRef<str>>(
+        &self,
+        name: S,
+    ) -> Result<&Arc<dyn InvitationBackend>, InvitationProviderError>;
+
     /// Get registered service grant backend.
     ///
     /// # Parameters
@@ -759,6 +775,17 @@ pub trait PluginManagerApi {
         &mut self,
         name: S,
         plugin: Arc<dyn Oauth2ClientBackend>,
+    );
+
+    /// Register invitation backend.
+    ///
+    /// # Parameters
+    /// - `name`: The name to register the backend under.
+    /// - `plugin`: The backend implementation.
+    fn register_invitation_backend<S: AsRef<str>>(
+        &mut self,
+        name: S,
+        plugin: Arc<dyn InvitationBackend>,
     );
 
     /// Register service grant backend.

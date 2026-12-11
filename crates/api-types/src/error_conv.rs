@@ -35,6 +35,7 @@ use openstack_keystone_core_types::domain_config::DomainConfigProviderError;
 use openstack_keystone_core_types::error::BuilderError;
 use openstack_keystone_core_types::error::KeystoneError;
 use openstack_keystone_core_types::identity::IdentityProviderError;
+use openstack_keystone_core_types::invitation::InvitationProviderError;
 use openstack_keystone_core_types::limit::LimitProviderError;
 use openstack_keystone_core_types::mapping::MappingProviderError;
 use openstack_keystone_core_types::oauth2_client::Oauth2ClientProviderError;
@@ -540,6 +541,29 @@ impl From<Oauth2ClientProviderError> for KeystoneApiError {
                 "OAuth2 client storage requires distributed storage (raft)".to_string(),
             ),
             Oauth2ClientProviderError::RaftStoreError { source }
+                if is_storage_unavailable(source.as_ref()) =>
+            {
+                Self::ServiceUnavailable(format!("storage temporarily unavailable: {source}"))
+            }
+            other => Self::InternalError(other.to_string()),
+        }
+    }
+}
+
+impl From<InvitationProviderError> for KeystoneApiError {
+    fn from(value: InvitationProviderError) -> Self {
+        match value {
+            InvitationProviderError::NotFound(x) => Self::NotFound {
+                resource: "invitation".into(),
+                identifier: x,
+            },
+            InvitationProviderError::Conflict(x) => Self::Conflict(x),
+            InvitationProviderError::Validation(x) => Self::BadRequest(x),
+            err @ InvitationProviderError::Forbidden(_) => Self::forbidden(err),
+            InvitationProviderError::RaftNotAvailable => Self::NotImplemented(
+                "invitation storage requires distributed storage (raft)".to_string(),
+            ),
+            InvitationProviderError::RaftStoreError { source }
                 if is_storage_unavailable(source.as_ref()) =>
             {
                 Self::ServiceUnavailable(format!("storage temporarily unavailable: {source}"))
