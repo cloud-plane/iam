@@ -1,0 +1,531 @@
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+//! # Raft driver for invitations (ADR 0046)
+//!
+//! Primary records live in the `data` keyspace under
+//! `invitation:v1:<domain_id>:<id>`. A payload-free index key resolves an
+//! invitation by the hex SHA-256 of its token:
+//!
+//! - `invitation:token_idx:v1:<token_hash_hex>:<domain_id>:<id>`
+//!
+//! The record and its index key are written and removed in one transaction.
+//! IDs never contain `:` (UUIDs and Keystone ids), so the key segments split
+//! unambiguously.
+
+use async_trait::async_trait;
+use std::sync::Arc;
+
+use openstack_keystone_core::invitation::InvitationProviderError;
+use openstack_keystone_core::invitation::backend::InvitationBackend;
+use openstack_keystone_core::keystone::ServiceState;
+use openstack_keystone_core::plugin_manager::BackendRegistration;
+use openstack_keystone_core_types::invitation::*;
+use openstack_keystone_distributed_storage::{
+    Metadata, StorageApi, StoreDataEnvelope, StoreError, require_no_conflict,
+    store_command::Mutation,
+};
+
+const PRIMARY: &str = "invitation:v1:";
+const TOKEN_IDX: &str = "invitation:token_idx:v1:";
+
+/// Raft invitation backend.
+#[derive(Default)]
+pub struct RaftInvitationBackend {}
+
+fn hex(hash: &[u8; 32]) -> String {
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl RaftInvitationBackend {
+    fn primary_key(domain_id: &str, id: &str) -> String {
+        format!("{PRIMARY}{domain_id}:{id}")
+    }
+
+    fn token_key(invitation: &Invitation) -> String {
+        format!(
+            "{TOKEN_IDX}{}:{}:{}",
+            hex(&invitation.token_hash),
+            invitation.domain_id,
+            invitation.id
+        )
+    }
+
+    async fn get_impl(
+        &self,
+        storage: &dyn StorageApi,
+        domain_id: &str,
+        id: &str,
+    ) -> Result<Option<StoreDataEnvelope<Invitation>>, StoreError> {
+        Ok(storage
+            .get_by_key(Self::primary_key(domain_id, id).as_bytes(), None)
+            .await?
+            .map(|env| env.try_deserialize::<Invitation>())
+            .transpose()?)
+    }
+
+    async fn get_by_token_hash_impl(
+        &self,
+        storage: &dyn StorageApi,
+        token_hash: &[u8; 32],
+    ) -> Result<Option<Invitation>, StoreError> {
+        let prefix = format!("{TOKEN_IDX}{}:", hex(token_hash));
+        for key in storage.prefix_index(prefix.as_bytes()).await? {
+            let Some((domain_id, id)) = key
+                .get(prefix.len()..)
+                .and_then(|rest| rest.split_once(':'))
+            else {
+                continue;
+            };
+            if let Some(env) = self.get_impl(storage, domain_id, id).await? {
+                return Ok(Some(env.data));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn create_impl(
+        &self,
+        storage: &dyn StorageApi,
+        invitation: Invitation,
+    ) -> Result<Invitation, StoreError> {
+        let primary_key = Self::primary_key(&invitation.domain_id, &invitation.id);
+        let mutations = vec![
+            Mutation::create_if_absent(
+                primary_key.clone(),
+                invitation.clone(),
+                Metadata::new(),
+                None::<&str>,
+            )?,
+            Mutation::set_index(Self::token_key(&invitation)),
+        ];
+        let id = invitation.id.clone();
+        require_no_conflict(storage.transaction(mutations).await, move || {
+            StoreError::Conflict {
+                subject: primary_key,
+                description: format!("invitation {id} already exists"),
+            }
+        })?;
+        Ok(invitation)
+    }
+
+    async fn update_impl(
+        &self,
+        storage: &dyn StorageApi,
+        invitation: Invitation,
+    ) -> Result<Invitation, StoreError> {
+        let key = Self::primary_key(&invitation.domain_id, &invitation.id);
+        let curr = self
+            .get_impl(storage, &invitation.domain_id, &invitation.id)
+            .await?
+            .ok_or_else(not_found)?;
+        if curr.data.version + 1 != invitation.version {
+            return Err(StoreError::Conflict {
+                subject: key,
+                description: format!(
+                    "invitation {} is at version {}, not {}",
+                    invitation.id,
+                    curr.data.version,
+                    invitation.version.saturating_sub(1)
+                ),
+            });
+        }
+        // The token hash is the index key; it never changes.
+        if curr.data.token_hash != invitation.token_hash {
+            return Err(StoreError::Conflict {
+                subject: key,
+                description: "the token hash of an invitation is immutable".to_string(),
+            });
+        }
+        storage
+            .set_value(
+                key,
+                StoreDataEnvelope {
+                    data: rmp_serde::to_vec(&invitation)?,
+                    metadata: curr.metadata.new_revision(),
+                },
+                None,
+                Some(curr.metadata.revision),
+            )
+            .await?;
+        Ok(invitation)
+    }
+
+    async fn delete_impl(
+        &self,
+        storage: &dyn StorageApi,
+        domain_id: &str,
+        id: &str,
+    ) -> Result<(), StoreError> {
+        let Some(curr) = self.get_impl(storage, domain_id, id).await? else {
+            return Err(not_found());
+        };
+        let subject = Self::primary_key(domain_id, id);
+        let mutations = vec![
+            Mutation::remove(subject.clone(), None::<&str>, Some(curr.metadata.revision)),
+            Mutation::remove_index(Self::token_key(&curr.data)),
+        ];
+        require_no_conflict(storage.transaction(mutations).await, move || {
+            StoreError::Conflict {
+                subject,
+                description: "invitation changed concurrently".to_string(),
+            }
+        })?;
+        Ok(())
+    }
+
+    async fn list_impl(
+        &self,
+        storage: &dyn StorageApi,
+        params: &InvitationListParameters,
+    ) -> Result<Vec<Invitation>, StoreError> {
+        let prefix = match &params.domain_id {
+            Some(domain_id) => format!("{PRIMARY}{domain_id}:"),
+            None => PRIMARY.to_string(),
+        };
+        let mut found: Vec<Invitation> = Vec::new();
+        for (_, env) in storage.prefix(prefix.as_bytes(), None).await? {
+            found.push(env.try_deserialize::<Invitation>()?.data);
+        }
+        found.retain(|i| {
+            params.domain_id.as_ref().is_none_or(|d| &i.domain_id == d)
+                && params.state.is_none_or(|s| i.state == s)
+        });
+        found.sort_by(|a, b| a.id.cmp(&b.id));
+        found.dedup_by(|a, b| a.id == b.id);
+        if let Some(marker) = &params.pagination.marker {
+            if params.pagination.page_reverse {
+                found.retain(|x| x.id.as_str() < marker.as_str());
+            } else {
+                found.retain(|x| x.id.as_str() > marker.as_str());
+            }
+        }
+        if let Some(limit) = params.pagination.limit {
+            let limit = usize::try_from(limit)
+                .unwrap_or(usize::MAX)
+                .saturating_add(1);
+            if params.pagination.page_reverse {
+                if found.len() > limit {
+                    found = found.split_off(found.len() - limit);
+                }
+            } else {
+                found.truncate(limit);
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// Sentinel for a missing record, mapped by [`map_err`].
+fn not_found() -> StoreError {
+    StoreError::IO {
+        source: std::io::Error::new(std::io::ErrorKind::NotFound, "not found"),
+    }
+}
+
+/// Map a storage error to the provider error.
+fn map_err(e: StoreError, id: &str) -> InvitationProviderError {
+    match e {
+        StoreError::IO { source } if source.kind() == std::io::ErrorKind::NotFound => {
+            InvitationProviderError::NotFound(id.to_string())
+        }
+        StoreError::Conflict { description, .. } => InvitationProviderError::Conflict(description),
+        e => InvitationProviderError::raft(e),
+    }
+}
+
+fn storage(state: &ServiceState) -> Result<&dyn StorageApi, InvitationProviderError> {
+    state
+        .storage
+        .as_deref()
+        .map(|s| s as &dyn StorageApi)
+        .ok_or(InvitationProviderError::RaftNotAvailable)
+}
+
+#[async_trait]
+impl InvitationBackend for RaftInvitationBackend {
+    #[tracing::instrument(name = "driver.raft.invitation.create", level = "debug", skip_all)]
+    async fn create_invitation(
+        &self,
+        state: &ServiceState,
+        invitation: Invitation,
+    ) -> Result<Invitation, InvitationProviderError> {
+        let id = invitation.id.clone();
+        self.create_impl(storage(state)?, invitation)
+            .await
+            .map_err(|e| map_err(e, &id))
+    }
+
+    #[tracing::instrument(name = "driver.raft.invitation.get", level = "debug", skip_all, fields(domain_id = %domain_id, id = %id))]
+    async fn get_invitation<'a>(
+        &self,
+        state: &ServiceState,
+        domain_id: &'a str,
+        id: &'a str,
+    ) -> Result<Option<Invitation>, InvitationProviderError> {
+        Ok(self
+            .get_impl(storage(state)?, domain_id, id)
+            .await
+            .map_err(|e| map_err(e, id))?
+            .map(|env| env.data))
+    }
+
+    #[tracing::instrument(
+        name = "driver.raft.invitation.get_by_token_hash",
+        level = "debug",
+        skip_all
+    )]
+    async fn get_invitation_by_token_hash<'a>(
+        &self,
+        state: &ServiceState,
+        token_hash: &'a [u8; 32],
+    ) -> Result<Option<Invitation>, InvitationProviderError> {
+        self.get_by_token_hash_impl(storage(state)?, token_hash)
+            .await
+            .map_err(|e| map_err(e, "token"))
+    }
+
+    #[tracing::instrument(name = "driver.raft.invitation.list", level = "debug", skip_all, fields(params = ?params))]
+    async fn list_invitations(
+        &self,
+        state: &ServiceState,
+        params: &InvitationListParameters,
+    ) -> Result<Vec<Invitation>, InvitationProviderError> {
+        self.list_impl(storage(state)?, params)
+            .await
+            .map_err(|e| map_err(e, "list"))
+    }
+
+    #[tracing::instrument(name = "driver.raft.invitation.update", level = "debug", skip_all)]
+    async fn update_invitation(
+        &self,
+        state: &ServiceState,
+        invitation: Invitation,
+    ) -> Result<Invitation, InvitationProviderError> {
+        let id = invitation.id.clone();
+        self.update_impl(storage(state)?, invitation)
+            .await
+            .map_err(|e| map_err(e, &id))
+    }
+
+    #[tracing::instrument(name = "driver.raft.invitation.delete", level = "debug", skip_all, fields(domain_id = %domain_id, id = %id))]
+    async fn delete_invitation<'a>(
+        &self,
+        state: &ServiceState,
+        domain_id: &'a str,
+        id: &'a str,
+    ) -> Result<(), InvitationProviderError> {
+        self.delete_impl(storage(state)?, domain_id, id)
+            .await
+            .map_err(|e| map_err(e, id))
+    }
+}
+
+/// Linkage anchor -- see ADR-0018.
+#[allow(dead_code)]
+pub fn anchor() {}
+
+inventory::submit! {
+    BackendRegistration::<dyn InvitationBackend> {
+        name: "raft",
+        selected: |_| true,
+        build: |_cfg| Box::pin(async {
+            Ok(Arc::new(RaftInvitationBackend::default()) as Arc<dyn InvitationBackend>)
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{DateTime, Duration, Utc};
+    use openstack_keystone_distributed_storage::mock::MockStorage;
+
+    use super::*;
+
+    fn invitation(id: &str, domain: &str, hash: u8) -> Invitation {
+        let now = DateTime::<Utc>::from_timestamp(1_700_000_000, 0).unwrap();
+        Invitation {
+            id: id.into(),
+            version: 1,
+            domain_id: domain.into(),
+            invited_by: UserRef {
+                issuer: "local".into(),
+                user_id: "u1".into(),
+            },
+            invitee: InviteeHint::LinkOnly,
+            grants: vec![InvitationGrant::Domain {
+                role_ids: vec!["member".into()],
+            }],
+            state: InvitationState::Pending,
+            created_at: now,
+            expires_at: now + Duration::hours(72),
+            ended_at: None,
+            max_auth_age_secs: DEFAULT_MAX_AUTH_AGE_SECS,
+            accepted_by: None,
+            claimed_at: None,
+            token_hash: [hash; 32],
+            delivery: DeliveryState::None,
+        }
+    }
+
+    async fn seeded() -> (RaftInvitationBackend, MockStorage) {
+        let backend = RaftInvitationBackend::default();
+        let storage = MockStorage::default();
+        for i in [
+            invitation("i1", "d1", 1),
+            invitation("i2", "d1", 2),
+            invitation("i3", "d2", 3),
+        ] {
+            backend.create_impl(&storage, i).await.unwrap();
+        }
+        (backend, storage)
+    }
+
+    #[test]
+    fn test_msgpack_roundtrip() {
+        let mut i = invitation("i1", "d1", 1);
+        i.invitee = InviteeHint::Email {
+            email_hash: "abc".into(),
+        };
+        let bytes = rmp_serde::to_vec(&i).unwrap();
+        let parsed: Invitation = rmp_serde::from_slice(&bytes).unwrap();
+        assert_eq!(parsed, i);
+    }
+
+    #[tokio::test]
+    async fn test_create_get_and_duplicate() {
+        let (backend, storage) = seeded().await;
+        let got = backend.get_impl(&storage, "d1", "i1").await.unwrap();
+        assert_eq!(got.map(|e| e.data), Some(invitation("i1", "d1", 1)));
+        assert!(
+            backend
+                .get_impl(&storage, "d2", "i1")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            backend
+                .create_impl(&storage, invitation("i1", "d1", 9))
+                .await,
+            Err(StoreError::Conflict { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_lookup_by_token_hash() {
+        let (backend, storage) = seeded().await;
+        let found = backend
+            .get_by_token_hash_impl(&storage, &[2; 32])
+            .await
+            .unwrap();
+        assert_eq!(found.map(|i| i.id), Some("i2".to_string()));
+        assert!(
+            backend
+                .get_by_token_hash_impl(&storage, &[7; 32])
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_list_filters_and_pagination() {
+        let (backend, storage) = seeded().await;
+        let all = backend
+            .list_impl(&storage, &InvitationListParameters::default())
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 3);
+        let d1 = backend
+            .list_impl(
+                &storage,
+                &InvitationListParameters {
+                    domain_id: Some("d1".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            d1.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["i1", "i2"]
+        );
+        let revoked = backend
+            .list_impl(
+                &storage,
+                &InvitationListParameters {
+                    state: Some(InvitationState::Revoked),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(revoked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_update_is_compare_and_set() {
+        let (backend, storage) = seeded().await;
+        let current = invitation("i1", "d1", 1);
+        let next = current
+            .clone()
+            .transition(InvitationState::Revoked, Utc::now())
+            .unwrap();
+        let stored = backend.update_impl(&storage, next.clone()).await.unwrap();
+        assert_eq!(stored.state, InvitationState::Revoked);
+        // A second writer holding the old version loses.
+        let stale = current
+            .transition(InvitationState::Declined, Utc::now())
+            .unwrap();
+        assert!(matches!(
+            backend.update_impl(&storage, stale).await,
+            Err(StoreError::Conflict { .. })
+        ));
+        // The token hash cannot change.
+        let mut tampered = next.transition(InvitationState::Revoked, Utc::now());
+        assert!(tampered.is_none());
+        tampered = invitation("i2", "d1", 2).transition(InvitationState::Revoked, Utc::now());
+        if let Some(t) = tampered.as_mut() {
+            t.token_hash = [9; 32];
+        }
+        assert!(matches!(
+            backend.update_impl(&storage, tampered.unwrap()).await,
+            Err(StoreError::Conflict { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_delete_removes_record_and_token_index() {
+        let (backend, storage) = seeded().await;
+        backend.delete_impl(&storage, "d1", "i1").await.unwrap();
+        assert!(
+            backend
+                .get_impl(&storage, "d1", "i1")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            backend
+                .get_by_token_hash_impl(&storage, &[1; 32])
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            backend.delete_impl(&storage, "d1", "i1").await,
+            Err(StoreError::IO { .. })
+        ));
+    }
+}

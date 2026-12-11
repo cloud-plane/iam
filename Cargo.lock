@@ -4878,6 +4878,7 @@ dependencies = [
  "openstack-keystone-identity-driver-ldap",
  "openstack-keystone-identity-driver-sql",
  "openstack-keystone-idmapping-driver-sql",
+ "openstack-keystone-invitation-driver-raft",
  "openstack-keystone-jwt-crypto",
  "openstack-keystone-k8s-auth-driver-raft",
  "openstack-keystone-k8s-auth-driver-sql",
@@ -5505,6 +5506,22 @@ dependencies = [
  "openstack-keystone-core",
  "openstack-keystone-core-types",
  "sea-orm",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "openstack-keystone-invitation-driver-raft"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "inventory",
+ "openstack-keystone-core",
+ "openstack-keystone-core-types",
+ "openstack-keystone-distributed-storage",
+ "rmp-serde",
+ "serde",
  "tokio",
  "tracing",
 ]
@@ -9492,6 +9509,7 @@ dependencies = [
  "openstack-keystone-credential-driver-sql",
  "openstack-keystone-distributed-storage",
  "openstack-keystone-identity-driver-sql",
+ "openstack-keystone-invitation-driver-raft",
  "openstack-keystone-jwt-crypto",
  "openstack-keystone-key-repository",
  "openstack-keystone-oauth2-session-driver-raft",

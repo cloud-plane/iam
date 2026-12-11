@@ -58,3 +58,15 @@ pub enum InvitationProviderError {
     #[error("unsupported driver `{0}` for the invitation provider")]
     UnsupportedDriver(String),
 }
+
+impl InvitationProviderError {
+    /// Wrap a raft storage error.
+    pub fn raft<E>(source: E) -> Self
+    where
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        Self::RaftStoreError {
+            source: Box::new(source),
+        }
+    }
+}
