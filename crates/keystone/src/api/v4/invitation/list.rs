@@ -210,12 +210,24 @@ mod tests {
         let calls = policy.calls();
         assert_eq!(calls[0].policy_name, "identity/invitation/list");
         assert_eq!(calls[0].target["invitation"]["domain_id"], "d1");
+        crate::api::tests::policy_contract::assert_object_keys(&calls[0].target, &["invitation"]);
+        crate::api::tests::policy_contract::assert_no_secrets(&calls[0].target);
+        crate::api::tests::policy_contract::assert_existing_presence(&calls[0].existing, false);
         // Each item is re-checked individually with the show policy.
         let shows = calls
             .iter()
             .filter(|c| c.policy_name == "identity/invitation/show")
             .count();
         assert_eq!(shows, 2);
+        for show in calls
+            .iter()
+            .filter(|c| c.policy_name == "identity/invitation/show")
+        {
+            crate::api::tests::policy_contract::assert_existing_presence(&show.existing, true);
+            if let Some(existing) = &show.existing {
+                crate::api::tests::policy_contract::assert_no_secrets(existing);
+            }
+        }
     }
 
     #[tokio::test]
