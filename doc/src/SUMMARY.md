@@ -9,6 +9,20 @@
 
 ______________________________________________________________________
 
+# Keystone and IAM Co-existence
+
+- [Co-existence and parallel development](coexistence/index.md)
+  - [Identity service roadmap](coexistence/roadmap.md)
+  - [Vision-step specs](coexistence/specs/index.md)
+    - [Spec template](coexistence/specs/template.md)
+    - [Scope-less JWT tokens](coexistence/specs/scopeless-tokens.md)
+    - [Service-side authorization resolution](coexistence/specs/service-authz.md)
+    - [Pluggable delegation](coexistence/specs/delegation.md)
+    - [SPIFFE for the control plane](coexistence/specs/spiffe.md)
+    - [Workload identities](coexistence/specs/workload-identity.md)
+
+______________________________________________________________________
+
 # Installation Guides
 
 - [Installation](install/index.md)
