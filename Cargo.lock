@@ -799,7 +799,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "shlex",
- "syn 3.0.9",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1935,7 +1935,7 @@ dependencies = [
  "p521",
  "pbkdf2",
  "pkcs8",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rsa",
  "sec1",
  "serde",
@@ -4776,7 +4776,7 @@ dependencies = [
  "openraft-rt-tokio",
  "peel-off",
  "quorum-set",
- "rand 0.10.3",
+ "rand 0.10.5",
  "serde",
  "smallvec",
  "thiserror 2.0.21",
@@ -4806,7 +4806,7 @@ dependencies = [
  "futures-util",
  "openraft-macros",
  "pin-project-lite",
- "rand 0.10.3",
+ "rand 0.10.5",
 ]
 
 [[package]]
@@ -4817,7 +4817,7 @@ checksum = "b9b59ac80d81a5cb8c48872e152a12be3e8468884e036f3f3709c91c81925eef"
 dependencies = [
  "futures-util",
  "openraft-rt",
- "rand 0.10.3",
+ "rand 0.10.5",
  "tokio",
 ]
 
@@ -4910,7 +4910,7 @@ dependencies = [
  "openstack-keystone-webauthn",
  "oslo-config",
  "pem",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rcgen",
  "reqwest",
  "rstest",
@@ -5247,7 +5247,7 @@ dependencies = [
  "p256",
  "percent-encoding",
  "proptest",
- "rand 0.10.3",
+ "rand 0.10.5",
  "regex",
  "regex-syntax",
  "rsa",
@@ -5349,7 +5349,7 @@ dependencies = [
  "openstack-keystone-tls-provider",
  "oslo-config",
  "prost",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rcgen",
  "reserve-port",
  "rmp",
@@ -5465,7 +5465,7 @@ dependencies = [
  "openstack-keystone-config",
  "openstack-keystone-core",
  "openstack-keystone-core-types",
- "rand 0.10.3",
+ "rand 0.10.5",
  "secrecy",
  "serde_json",
  "tokio",
@@ -5532,7 +5532,7 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "jsonwebtoken",
- "rand 0.10.3",
+ "rand 0.10.5",
  "ring",
  "rsa",
  "serde",
@@ -5700,7 +5700,7 @@ dependencies = [
  "hmac 0.13.0",
  "openstack-keystone-config",
  "openstack-keystone-telemetry",
- "rand 0.10.3",
+ "rand 0.10.5",
  "scrypt",
  "secrecy",
  "sha2 0.11.1",
@@ -5920,7 +5920,7 @@ dependencies = [
  "aws-lc-rs",
  "nix",
  "openstack-keystone-storage-crypto",
- "rand 0.10.3",
+ "rand 0.10.5",
  "ring",
  "rsa",
  "thiserror 2.0.21",
@@ -5949,7 +5949,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "openstack-keystone-storage-crypto",
- "rand 0.10.3",
+ "rand 0.10.5",
  "subtle",
  "tempfile",
  "tokio",
@@ -5967,7 +5967,7 @@ dependencies = [
  "httpmock",
  "openstack-keystone-storage-crypto",
  "openstack-keystone-tls-provider",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rcgen",
  "reqwest",
  "rsa",
@@ -7363,7 +7363,7 @@ dependencies = [
  "chacha20",
  "core_detect",
  "num-traits",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rand_xorshift",
  "regex-syntax",
  "rusty-fork",
@@ -7544,7 +7544,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.3",
  "lru-slab",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rand_pcg",
  "ring",
  "rustc-hash",
@@ -7625,9 +7625,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.3"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.3",
@@ -7866,7 +7866,7 @@ dependencies = [
  "num-traits",
  "parking_lot 0.13.0",
  "postcard",
- "rand 0.10.3",
+ "rand 0.10.5",
  "serde",
  "serde_json",
  "spin 0.12.3",
@@ -9155,7 +9155,7 @@ dependencies = [
  "log",
  "md-5",
  "memchr",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rust_decimal",
  "serde",
  "serde_json",
@@ -11018,7 +11018,7 @@ dependencies = [
  "bytes",
  "cap-primitives",
  "futures",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rustix",
  "rustix-linux-procfs",
  "thiserror 2.0.21",
@@ -11164,7 +11164,7 @@ dependencies = [
  "der-parser",
  "hex",
  "nom",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rand_chacha 0.10.0",
  "serde",
  "serde_cbor_2",
