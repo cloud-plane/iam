@@ -84,7 +84,7 @@ workflows:
         - 'docker/setup-buildx-action@v4'
         - 'dorny/paths-filter@v4'
         - 'dtolnay/rust-toolchain@master'
-        - 'marocchino/sticky-pull-request-comment@v3'
+        - 'marocchino/sticky-pull-request-comment@v4'
         - 'step-security/harden-runner@v2'
         - 'swatinem/rust-cache@v2'
     '.github/workflows/fuzz.yml':
@@ -298,9 +298,9 @@ dependencies:
         commit: 'sha1-b82b2052fdf822192f2119b7e289a6f63e668bc8'
         owner_id: 1622940
         repo_id: 265029375
-    'marocchino/sticky-pull-request-comment@v3':
-        ref: 'v3'
-        commit: 'sha1-5770ad5eb8f42dd2c4f34da00c94c5381e49af88'
+    'marocchino/sticky-pull-request-comment@v4':
+        ref: 'v4'
+        commit: 'sha1-ce9fea08e4be7d9049893dc16adce10d344b6b2c'
         owner_id: 128431
         repo_id: 223043916
     'open-policy-agent/setup-opa@v2':
