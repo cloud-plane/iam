@@ -75,7 +75,12 @@ pub struct DelegationPolicy {
     #[serde(default)]
     pub max_role_ids: Vec<String>,
 
-    /// Upper bound, in seconds, on a service grant's lifetime.
+    /// Upper bound, in seconds, on a service grant's lifetime (positive and
+    /// at most [`MAX_GRANT_LIFETIME_SECS`]).
+    /// Also the expiry of a grant created without `expires_at`. Redemption
+    /// applies the current value to `created_at`, so lowering it also bounds
+    /// existing grants. When unset, grants have no automatic expiry and last
+    /// until revoked.
     #[serde(default)]
     pub max_grant_lifetime: Option<u64>,
 
@@ -87,6 +92,34 @@ pub struct DelegationPolicy {
     /// Upper bound on live grants per (project, client).
     #[serde(default)]
     pub max_grants_per_project: Option<u32>,
+}
+
+/// Upper bound for `DelegationPolicy::max_grant_lifetime`: 1000 years in
+/// seconds. A fixed value, far inside the range of `DateTime<Utc>` and of
+/// the storage timestamp types, so deadline arithmetic cannot overflow and
+/// validation does not depend on the current time.
+pub const MAX_GRANT_LIFETIME_SECS: u64 = 1000 * 365 * 24 * 3600;
+
+impl DelegationPolicy {
+    /// Reject limits that would make later grant creation fail: zero values,
+    /// and a `max_grant_lifetime` above [`MAX_GRANT_LIFETIME_SECS`].
+    pub fn validate(&self) -> Result<(), String> {
+        if self.max_operation_lifetime == Some(0) {
+            return Err("delegation.max_operation_lifetime must be positive".into());
+        }
+        if self.max_grants_per_project == Some(0) {
+            return Err("delegation.max_grants_per_project must be positive".into());
+        }
+        if self
+            .max_grant_lifetime
+            .is_some_and(|s| !(1..=MAX_GRANT_LIFETIME_SECS).contains(&s))
+        {
+            return Err(
+                "delegation.max_grant_lifetime must be positive and at most 1000 years".into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 impl OAuth2ClientResource {
@@ -711,5 +744,32 @@ mod tests {
         );
         let record: OAuth2ClientResource = serde_json::from_value(value).unwrap();
         assert!(!record.dpop_bound_access_tokens);
+    }
+
+    #[test]
+    fn test_delegation_policy_validate() {
+        let with =
+            |grant: Option<u64>, op: Option<u64>, per_project: Option<u32>| DelegationPolicy {
+                service_grants: true,
+                max_grant_lifetime: grant,
+                max_operation_lifetime: op,
+                max_grants_per_project: per_project,
+                ..Default::default()
+            };
+        // Valid.
+        assert!(with(None, None, None).validate().is_ok());
+        assert!(with(Some(1), None, None).validate().is_ok());
+        assert!(
+            with(Some(MAX_GRANT_LIFETIME_SECS), Some(600), Some(5))
+                .validate()
+                .is_ok()
+        );
+        // Invalid grant lifetime.
+        for bad in [0, MAX_GRANT_LIFETIME_SECS + 1, u64::MAX] {
+            assert!(with(Some(bad), None, None).validate().is_err(), "{bad}");
+        }
+        // Other zero limits.
+        assert!(with(None, Some(0), None).validate().is_err());
+        assert!(with(None, None, Some(0)).validate().is_err());
     }
 }

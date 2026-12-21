@@ -273,6 +273,9 @@ pub async fn redeem_loaded_service_grant_as(
     if let Some(max) = policy.max_grant_lifetime {
         let max =
             Duration::try_seconds(i64::try_from(max).unwrap_or(i64::MAX)).unwrap_or(Duration::MAX);
+        // An overflowing end means the maximum is effectively unbounded, so
+        // no cap applies. Only stored values predating write-time validation
+        // can overflow.
         if let Some(end) = grant.created_at.checked_add_signed(max) {
             if now > end {
                 return Err(ServiceGrantRedeemError::Disabled(grant.id.clone()));

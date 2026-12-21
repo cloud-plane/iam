@@ -366,14 +366,9 @@ fn validate_delegation(
                 "delegation.on_behalf_of requires delegation.max_operation_lifetime".to_string(),
             ));
         }
-        if delegation.max_grant_lifetime == Some(0)
-            || delegation.max_operation_lifetime == Some(0)
-            || delegation.max_grants_per_project == Some(0)
-        {
-            return Err(validation(
-                "delegation lifetimes and limits must be positive".to_string(),
-            ));
-        }
+
+        delegation.validate().map_err(validation)?;
+
         if delegation.max_role_ids.len() > MAX_DELEGATION_ROLE_IDS {
             return Err(validation(format!(
                 "delegation.max_role_ids must not have more than {MAX_DELEGATION_ROLE_IDS} entries"
@@ -1335,6 +1330,21 @@ mod tests {
                     ..Default::default()
                 })
             }),
+            // Above the maximum grant lifetime.
+            (|r| {
+                r.delegation = Some(DelegationPolicy {
+                    service_grants: true,
+                    max_grant_lifetime: Some(MAX_GRANT_LIFETIME_SECS + 1),
+                    ..Default::default()
+                })
+            }),
+            (|r| {
+                r.delegation = Some(DelegationPolicy {
+                    service_grants: true,
+                    max_grant_lifetime: Some(u64::MAX),
+                    ..Default::default()
+                })
+            }),
         ];
         for (idx, mutate) in cases.iter().enumerate() {
             let mut req = sample_service_create();
@@ -1767,6 +1777,35 @@ mod tests {
             service.update(&ctx, "domain-1", "provider-1", update).await,
             Err(Oauth2ClientProviderError::Validation(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn test_update_rejects_invalid_max_grant_lifetime() {
+        let mut mock = MockOauth2ClientBackend::new();
+        mock.expect_get()
+            .returning(|_, _, _| Ok(Some(sample_resource_from(sample_service_create()))));
+        // No `expect_update`: the backend must not be reached.
+        let service = service_with(mock);
+        let state = get_mocked_state(None, None).await;
+        let ctx = ExecutionContext::internal(&state);
+
+        for secs in [0, MAX_GRANT_LIFETIME_SECS + 1, u64::MAX] {
+            let update = OAuth2ClientResourceUpdate {
+                delegation: Some(DelegationPolicy {
+                    service_grants: true,
+                    max_grant_lifetime: Some(secs),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert!(
+                matches!(
+                    service.update(&ctx, "domain-1", "provider-1", update).await,
+                    Err(Oauth2ClientProviderError::Validation(_))
+                ),
+                "{secs}"
+            );
+        }
     }
 
     #[test]
