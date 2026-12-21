@@ -128,8 +128,9 @@ pub struct ServiceGrant {
     /// Delegated role ids; never more than the grantor held at creation,
     /// and intersected with the grantor's live roles at every redemption.
     pub role_ids: Vec<String>,
-    /// Optional expiry. At creation, an explicit value is bounded by the
-    /// client's `max_grant_lifetime` if set. `None` means no automatic expiry.
+    /// Optional expiry, bounded at creation by the client's
+    /// `max_grant_lifetime` if set (which is also the default). `None` means
+    /// no automatic expiry.
     pub expires_at: Option<DateTime<Utc>>,
     /// Free-form description.
     pub description: Option<String>,
@@ -162,8 +163,9 @@ pub struct ServiceGrantCreate {
     /// Free-form description.
     pub description: Option<String>,
     /// Optional expiry. An explicit future value is allowed with or without
-    /// the client's `max_grant_lifetime`; when set, that value is a ceiling.
-    /// When omitted, the grant has no automatic expiry.
+    /// the client's `max_grant_lifetime`; when set, that value is a ceiling
+    /// and the default. When omitted without a maximum, the grant has no
+    /// automatic expiry.
     pub expires_at: Option<DateTime<Utc>>,
     /// `client_id` of the delegatable service.
     pub grantee_client_id: String,

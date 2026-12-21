@@ -75,9 +75,12 @@ pub struct DelegationPolicy {
     #[serde(default)]
     pub max_role_ids: Vec<String>,
 
-    /// Upper bound, in seconds, on a service grant's lifetime (1 to
-    /// [`MAX_GRANT_LIFETIME_SECS`]). When unset, grants have no automatic
-    /// expiry and last until revoked.
+    /// Upper bound, in seconds, on a service grant's lifetime (positive and
+    /// at most [`MAX_GRANT_LIFETIME_SECS`]).
+    /// Also the expiry of a grant created without `expires_at`. Redemption
+    /// applies the current value to `created_at`, so lowering it also bounds
+    /// existing grants. When unset, grants have no automatic expiry and last
+    /// until revoked.
     #[serde(default)]
     pub max_grant_lifetime: Option<u64>,
 
@@ -91,26 +94,29 @@ pub struct DelegationPolicy {
     pub max_grants_per_project: Option<u32>,
 }
 
-/// Upper bound for `DelegationPolicy::max_grant_lifetime`: 10 years in
-/// seconds. Far inside chrono's range, so deadline arithmetic cannot
-/// overflow on a validated policy.
-pub const MAX_GRANT_LIFETIME_SECS: u64 = 10 * 365 * 24 * 3600;
+/// Upper bound for `DelegationPolicy::max_grant_lifetime`: 1000 years in
+/// seconds. A fixed value, far inside the range of `DateTime<Utc>` and of
+/// the storage timestamp types, so deadline arithmetic cannot overflow and
+/// validation does not depend on the current time.
+pub const MAX_GRANT_LIFETIME_SECS: u64 = 1000 * 365 * 24 * 3600;
 
 impl DelegationPolicy {
     /// Reject limits that would make later grant creation fail: zero values,
     /// and a `max_grant_lifetime` above [`MAX_GRANT_LIFETIME_SECS`].
     pub fn validate(&self) -> Result<(), String> {
-        if self.max_operation_lifetime == Some(0) || self.max_grants_per_project == Some(0) {
-            return Err("delegation lifetimes and limits must be positive".to_string());
+        if self.max_operation_lifetime == Some(0) {
+            return Err("delegation.max_operation_lifetime must be positive".into());
+        }
+        if self.max_grants_per_project == Some(0) {
+            return Err("delegation.max_grants_per_project must be positive".into());
         }
         if self
             .max_grant_lifetime
-            .is_some_and(|secs| !(1..=MAX_GRANT_LIFETIME_SECS).contains(&secs))
+            .is_some_and(|s| !(1..=MAX_GRANT_LIFETIME_SECS).contains(&s))
         {
-            return Err(format!(
-                "delegation.max_grant_lifetime must be between 1 and \
-                 {MAX_GRANT_LIFETIME_SECS} seconds"
-            ));
+            return Err(
+                "delegation.max_grant_lifetime must be positive and at most 1000 years".into(),
+            );
         }
         Ok(())
     }

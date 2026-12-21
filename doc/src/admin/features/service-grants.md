@@ -82,10 +82,13 @@ requires an administrator.
   id added to the ceiling must be an existing role; ids already stored are not
   re-checked, so a role deleted later simply never matches and does not block
   edits.
-- `max_grant_lifetime` (seconds) is an optional ceiling on an explicit
-  `expires_at` at grant creation. An explicit future expiry is allowed even
-  when no maximum is configured. If `expires_at` is omitted, the grant has no
-  automatic expiry and remains valid until revoked or otherwise disabled; the
+- `max_grant_lifetime` (seconds) is an optional ceiling on a grant's lifetime.
+  An explicit `expires_at` beyond it is rejected at creation. If `expires_at`
+  is omitted, the grant expires after `max_grant_lifetime`. With no maximum
+  configured, an explicit future `expires_at` is accepted as is, and a grant
+  without one remains valid until revoked or otherwise disabled. Redemption
+  also stops honouring a grant once `created_at + max_grant_lifetime` has
+  passed, so tightening the maximum applies to existing grants. The
   `[oauth2] access_token_lifetime_minutes` setting controls token lifetime,
   not grant lifetime.
 - `max_grants_per_project` caps live grants per (project, client). The

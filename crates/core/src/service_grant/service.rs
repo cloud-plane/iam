@@ -23,6 +23,7 @@ use openstack_keystone_config::Config;
 use openstack_keystone_core_types::assignment::RoleAssignmentListParametersBuilder;
 use openstack_keystone_core_types::auth::{AuthenticationContext, IdentityInfo, SecurityContext};
 use openstack_keystone_core_types::events::{Event, EventPayload, Operation};
+use openstack_keystone_core_types::oauth2_client::MAX_GRANT_LIFETIME_SECS;
 use openstack_keystone_core_types::service_grant::*;
 
 use crate::auth::ExecutionContext;
@@ -168,25 +169,14 @@ fn resolve_role_ids(
     Ok(roles.into_iter().collect())
 }
 
-/// `now + secs`. `secs` comes from validated client policy
-/// (`DelegationPolicy::validate`), so a failure here means stored state
-/// violates that invariant. That is a server-side fault, hence a provider
-/// error and not a validation error.
-fn deadline_after(
-    now: DateTime<Utc>,
-    secs: u64,
-    what: &str,
-) -> Result<DateTime<Utc>, ServiceGrantProviderError> {
-    (secs > 0)
-        .then_some(secs)
-        .and_then(|s| i64::try_from(s).ok())
-        .and_then(Duration::try_seconds)
-        .and_then(|lifetime| now.checked_add_signed(lifetime))
-        .ok_or_else(|| {
-            ServiceGrantProviderError::provider(format!(
-                "{what} must be positive and within the supported range"
-            ))
-        })
+/// `now + secs`, with `secs` clamped to [`MAX_GRANT_LIFETIME_SECS`]. A stored
+/// lifetime above that predates write-time validation; it is effectively
+/// unbounded, but the result stays a finite, storable timestamp.
+fn deadline_after_saturating(now: DateTime<Utc>, secs: u64) -> DateTime<Utc> {
+    let secs = i64::try_from(secs.min(MAX_GRANT_LIFETIME_SECS)).unwrap_or(i64::MAX);
+    Duration::try_seconds(secs)
+        .and_then(|d| now.checked_add_signed(d))
+        .unwrap_or(now)
 }
 
 /// Attempts at disabling a grant that is concurrently being updated.
@@ -332,10 +322,17 @@ impl ServiceGrantApi for ServiceGrantService {
         let role_ids = resolve_role_ids(data.role_ids, &effective, &policy.max_role_ids)?;
 
         let now = Utc::now();
-        let client_max_expires_at = policy
-            .max_grant_lifetime
-            .map(|secs| deadline_after(now, secs, "max_grant_lifetime"))
-            .transpose()?;
+        let client_max_expires_at = match policy.max_grant_lifetime {
+            None => None,
+            Some(0) => {
+                return Err(ServiceGrantProviderError::Validation(
+                    "the service's max_grant_lifetime is misconfigured (zero); an \
+                     administrator must update the client"
+                        .to_string(),
+                ));
+            }
+            Some(secs) => Some(deadline_after_saturating(now, secs)),
+        };
         let expires_at = match (data.expires_at, client_max_expires_at) {
             (Some(exp), _) if exp <= now => {
                 return Err(ServiceGrantProviderError::Validation(
@@ -347,8 +344,9 @@ impl ServiceGrantApi for ServiceGrantService {
                     "expires_at is beyond the service's max_grant_lifetime".to_string(),
                 ));
             }
-            // Only an explicitly requested expiry is capped; omitted expiry
-            // leaves the grant open until revoked.
+            // No requested expiry: the client's maximum applies, if any.
+            // Without one the grant stays open until revoked.
+            (None, max) => max,
             (exp, _) => exp,
         };
 
@@ -673,7 +671,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_create_defaults_to_effective_roles_without_default_expiry() {
+    async fn test_create_defaults_to_effective_roles() {
         let policy = DelegationPolicy {
             max_role_ids: vec!["member".into(), "reader".into()],
             max_grant_lifetime: Some(3600),
@@ -692,7 +690,7 @@ mod tests {
         assert_eq!(grant.grantee.client_id(), "c1");
         assert_eq!(grant.target.project_id(), "p1");
         assert!(grant.enabled);
-        assert_eq!(grant.expires_at, None);
+        assert!(grant.expires_at.is_some());
     }
 
     /// A grant on a project of another domain lives in the project's
@@ -909,6 +907,28 @@ mod tests {
         ));
     }
 
+    /// An omitted expiry takes the client's `max_grant_lifetime`, so the
+    /// ceiling cannot be skipped by leaving the field out.
+    #[tokio::test]
+    async fn test_create_omitted_expiry_takes_client_max() {
+        let policy = DelegationPolicy {
+            max_grant_lifetime: Some(3600),
+            ..grants_policy()
+        };
+        let state = state(Some(client("d1", policy)), &["member"]).await;
+        let auth = vsc(AuthenticationContext::Password);
+        let ctx = ExecutionContext::from_auth(&state, &auth);
+        let before = Utc::now();
+        let grant = service(0)
+            .create_service_grant(&ctx, create(None))
+            .await
+            .unwrap();
+        let exp = grant.expires_at.unwrap();
+        assert!(
+            exp >= before + Duration::seconds(3600) && exp <= Utc::now() + Duration::seconds(3600)
+        );
+    }
+
     #[tokio::test]
     async fn test_create_enforces_deployment_backstop() {
         let state = state(Some(client("d1", grants_policy())), &["member"]).await;
@@ -971,25 +991,44 @@ mod tests {
         assert_eq!(grant.expires_at, Some(requested));
     }
 
-    /// Unreachable once `DelegationPolicy::validate` runs on write; covers rows
-    /// stored before that. A server-side fault (500), never a 400 or a panic.
+    /// Rows stored before `DelegationPolicy::validate` ran on write. A
+    /// lifetime beyond the date range is effectively unbounded.
     #[tokio::test]
-    async fn test_create_invalid_client_lifetime_is_a_provider_error() {
+    async fn test_create_out_of_range_client_lifetime_is_uncapped() {
+        let policy = DelegationPolicy {
+            max_grant_lifetime: Some(u64::MAX),
+            ..grants_policy()
+        };
+        let state = state(Some(client("d1", policy)), &["member"]).await;
         let auth = vsc(AuthenticationContext::Password);
-        for secs in [0, u64::MAX] {
-            let policy = DelegationPolicy {
-                max_grant_lifetime: Some(secs),
-                ..grants_policy()
-            };
-            let state = state(Some(client("d1", policy)), &["member"]).await;
-            let ctx = ExecutionContext::from_auth(&state, &auth);
-            assert!(
-                matches!(
-                    service(0).create_service_grant(&ctx, create(None)).await,
-                    Err(ServiceGrantProviderError::Provider(_))
-                ),
-                "{secs}"
-            );
-        }
+        let ctx = ExecutionContext::from_auth(&state, &auth);
+        let requested = Utc::now() + Duration::days(365);
+        let grant = service(0)
+            .create_service_grant(
+                &ctx,
+                ServiceGrantCreate {
+                    expires_at: Some(requested),
+                    ..create(None)
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(grant.expires_at, Some(requested));
+    }
+
+    /// A zero lifetime was never valid; fail closed with a client error.
+    #[tokio::test]
+    async fn test_create_zero_client_lifetime_is_a_validation_error() {
+        let policy = DelegationPolicy {
+            max_grant_lifetime: Some(0),
+            ..grants_policy()
+        };
+        let state = state(Some(client("d1", policy)), &["member"]).await;
+        let auth = vsc(AuthenticationContext::Password);
+        let ctx = ExecutionContext::from_auth(&state, &auth);
+        assert!(matches!(
+            service(0).create_service_grant(&ctx, create(None)).await,
+            Err(ServiceGrantProviderError::Validation(_))
+        ));
     }
 }

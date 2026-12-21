@@ -88,7 +88,7 @@ pub struct ServiceGrant {
     /// Whether the grant may be redeemed.
     pub enabled: bool,
 
-    /// Expiry.
+    /// Optional expiry. No value means the grant lasts until revoked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<DateTime<Utc>>,
 
@@ -123,8 +123,9 @@ pub struct ServiceGrantCreate {
     pub description: Option<String>,
 
     /// Optional expiry. An explicit future value is allowed with or without
-    /// the grantee's `max_grant_lifetime`; when set, that value is a ceiling.
-    /// When omitted, the grant has no automatic expiry.
+    /// the grantee's `max_grant_lifetime`; when set, that value is a ceiling
+    /// and the default. When omitted without a maximum, the grant has no
+    /// automatic expiry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<DateTime<Utc>>,
 

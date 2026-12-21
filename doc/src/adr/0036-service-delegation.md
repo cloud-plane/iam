@@ -365,13 +365,14 @@ Rules applied at creation:
   for the caller's own scope — further capped by
   `DelegationPolicy.max_role_ids`. Omitting `roles` freezes the caller's current
   effective roles, as application credentials do.
-- `expires_at` is optional. When supplied, it must be in the future; the
-  client's `max_grant_lifetime`, if configured, is an optional ceiling applied
-  at grant creation. Without an explicit expiry, the grant has no automatic
-  expiry and remains valid until revoked or otherwise disabled. The configured
+- `expires_at` is optional. When supplied, it must be in the future and not
+  beyond the client's `max_grant_lifetime`, if configured. When omitted, the
+  grant expires after `max_grant_lifetime`; with no maximum configured it has
+  no automatic expiry and remains valid until revoked or otherwise disabled.
+  Redemption also applies the client's current `max_grant_lifetime` to
+  `created_at`, so a tightened maximum bounds existing grants. The configured
   `[oauth2] access_token_lifetime_minutes` controls minted token lifetime, not
-  grant lifetime. A later change to `max_grant_lifetime` does not cap existing
-  grants during redemption.
+  grant lifetime.
 - The grantee client must exist, be enabled, and have
   `DelegationPolicy.service_grants == true`. For a grantee in another domain,
   `cross_domain` must be true. A grant naming anything else is rejected at
