@@ -54,7 +54,8 @@ writeShellApplication {
     Environment:
       IAM_DEV_STATE_DIR     state directory (default: $XDG_RUNTIME_DIR/iam-dev
                             or /tmp/iam-dev-$UID)
-      IAM_DEV_PORT          public API port (default: 8080)
+      IAM_DEV_PORT          public API port (default: 8080). osc registers
+                            passkeys only against port 8080.
       IAM_DEV_METRICS_PORT  health and metrics port (default: 8099)
       IAM_DEV_RAFT_PORT     Raft port (default: 50051)
       IAM_DEV_SPIRE_PORT    SPIRE server port (default: 13081)
@@ -309,6 +310,18 @@ writeShellApplication {
       iam-dev:
         auth_type: v3password
         identity_api_version: "3"
+        auth:
+          auth_url: $url
+          username: admin
+          password: "$password"
+          user_domain_id: default
+          project_name: admin
+          project_domain_id: default
+      # Passkey registration is only served under /v4.
+      iam-dev-v4:
+        auth_type: v3password
+        identity_api_version: "3"
+        identity_endpoint_override: $url/v4/
         auth:
           auth_url: $url
           username: admin

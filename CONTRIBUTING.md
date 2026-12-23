@@ -66,7 +66,9 @@ nix run .#iam-dev -- --help   # ports, state directory, overrides
 
 It bootstraps `admin` / `password` on `http://localhost:8080` with password,
 TOTP, application credential, EC2 and passkey (FIDO2) authentication, and
-writes a `clouds.yaml` for the client. Every start is a fresh deployment.
+writes a `clouds.yaml` with the clouds `iam-dev` (password), `iam-dev-v4`
+(password, `/v4` API, used to register passkeys) and `iam-dev-passkey`. Every
+start is a fresh deployment.
 
 The `test_api` suite runs hermetically in a NixOS VM (SPIRE, keystone
 with the in-process regorus policy engine, no OPA daemon; Linux with KVM
