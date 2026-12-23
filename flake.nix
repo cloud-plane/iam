@@ -160,6 +160,13 @@
           features = "openstack-keystone/wasm_plugins,openstack-keystone/sqlite,openstack-keystone/regorus";
         };
 
+        # `iam-dev`: single-node server for client development, reusing the
+        # sqlite + regorus build of the VM test.
+        iam-dev = pkgs.callPackage ./nix/dev-server.nix {
+          inherit src;
+          keystone = keystone-vm;
+        };
+
         # ADR 0025 reference auth plugin (standalone wasm32 crate).
         wasmToolchain = pkgs.rust-bin.stable.${rustVersion}.minimal.override {
           targets = [ "wasm32-unknown-unknown" ];
@@ -236,7 +243,12 @@
       {
         packages = {
           default = keystone;
-          inherit keystone keystone-release keystone-vm;
+          inherit
+            keystone
+            keystone-release
+            keystone-vm
+            iam-dev
+            ;
           reference-plugin = referencePlugin;
           api-tests = apiArchive;
         }
@@ -257,6 +269,9 @@
         apps.default = flake-utils.lib.mkApp {
           drv = keystone;
           name = "keystone";
+        };
+        apps.iam-dev = flake-utils.lib.mkApp {
+          drv = iam-dev;
         };
         apps.keystone-manage = flake-utils.lib.mkApp {
           drv = keystone;

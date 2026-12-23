@@ -55,6 +55,19 @@ addition to the release dependencies of the packages, so a cold run is
 slow. Tests needing live services (`test_api`, `test_integration`,
 `test_federation`) are linted by clippy but not run by it.
 
+A throwaway single-node server to develop clients against (one `keystone`
+process with in-memory SQLite, in-process policies and embedded Raft, plus a
+private SPIRE for the admin socket):
+
+```console
+nix run .#iam-dev             # foreground, Ctrl-C to stop
+nix run .#iam-dev -- --help   # ports, state directory, overrides
+```
+
+It bootstraps `admin` / `password` on `http://localhost:8080` with password,
+TOTP, application credential, EC2 and passkey (FIDO2) authentication, and
+writes a `clouds.yaml` for the client. Every start is a fresh deployment.
+
 The `test_api` suite runs hermetically in a NixOS VM (SPIRE, keystone
 with the in-process regorus policy engine, no OPA daemon; Linux with KVM
 only). It is heavy, so it is not part of `nix flake check`:
