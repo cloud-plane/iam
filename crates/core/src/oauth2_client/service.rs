@@ -112,9 +112,40 @@ fn validate_claims_template(
     Ok(())
 }
 
+/// Parse `uri` if it is a plain-HTTP loopback URI (RFC 8252 §7.3).
+fn loopback_uri(uri: &str) -> Option<url::Url> {
+    let url = url::Url::parse(uri).ok()?;
+    let loopback = match url.host()? {
+        url::Host::Domain(domain) => domain == "localhost",
+        url::Host::Ipv4(ip) => ip == std::net::Ipv4Addr::LOCALHOST,
+        url::Host::Ipv6(ip) => ip == std::net::Ipv6Addr::LOCALHOST,
+    };
+    (url.scheme() == "http" && loopback && url.username().is_empty() && url.password().is_none())
+        .then_some(url)
+}
+
+/// Whether the `redirect_uri` of an authorization request matches the
+/// registered one. The match is exact, except that a public client may use any
+/// port on a loopback URI (RFC 8252 §7.3).
+#[must_use]
+pub fn redirect_uri_matches(registered: &str, presented: &str, public_client: bool) -> bool {
+    if registered == presented {
+        return true;
+    }
+    if !public_client {
+        return false;
+    }
+    let (Some(mut registered), Some(mut presented)) =
+        (loopback_uri(registered), loopback_uri(presented))
+    else {
+        return false;
+    };
+    registered.set_port(None).is_ok() && presented.set_port(None).is_ok() && registered == presented
+}
+
 /// Validate redirect URI scheme rules (ADR 0026 §5): confidential clients
-/// must use `https://` only; public clients may additionally use
-/// `http://localhost:*` (logged once, not rejected).
+/// must use `https://` only; public clients may additionally use `http://` on
+/// a loopback host (logged once, not rejected).
 fn validate_redirect_uris(
     redirect_uris: &[String],
     confidential: bool,
@@ -123,15 +154,15 @@ fn validate_redirect_uris(
         if uri.starts_with("https://") {
             continue;
         }
-        if !confidential && uri.starts_with("http://localhost") {
+        if !confidential && loopback_uri(uri).is_some() {
             tracing::warn!(
                 redirect_uri = %uri,
-                "public OAuth2 client registered with an http://localhost redirect URI"
+                "public OAuth2 client registered with an http loopback redirect URI"
             );
             continue;
         }
         return Err(Oauth2ClientProviderError::Validation(format!(
-            "redirect_uri `{uri}` must use https:// ({}; public clients may additionally use http://localhost:*)",
+            "redirect_uri `{uri}` must use https:// ({}; public clients may additionally use http:// on a loopback host)",
             if confidential {
                 "confidential client"
             } else {
@@ -2375,5 +2406,74 @@ mod tests {
 
         assert!(matches!(err, Oauth2ClientProviderError::AuditUnavailable));
         assert!(hook.seen().is_empty());
+    }
+
+    #[test]
+    fn test_redirect_uri_loopback_port_is_free_for_public_clients() {
+        for (registered, presented) in [
+            ("http://127.0.0.1/cb", "http://127.0.0.1:49152/cb"),
+            ("http://[::1]:80/cb", "http://[::1]:49152/cb"),
+            ("http://localhost:8000/cb", "http://localhost:9000/cb"),
+        ] {
+            assert!(
+                redirect_uri_matches(registered, presented, true),
+                "{presented}"
+            );
+            assert!(
+                !redirect_uri_matches(registered, presented, false),
+                "{presented}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_redirect_uri_matching_is_otherwise_exact() {
+        let registered = "http://127.0.0.1/cb";
+        for presented in [
+            "http://127.0.0.1:49152/other",
+            "http://127.0.0.1:49152/cb?x=1",
+            "https://127.0.0.1:49152/cb",
+            "http://localhost:49152/cb",
+            "http://127.0.0.1@evil.example/cb",
+            "http://user@127.0.0.1:49152/cb",
+            "http://127.0.0.1.evil.example/cb",
+        ] {
+            assert!(
+                !redirect_uri_matches(registered, presented, true),
+                "{presented}"
+            );
+        }
+        assert!(!redirect_uri_matches(
+            "https://rp.example/cb",
+            "https://rp.example:444/cb",
+            true
+        ));
+    }
+
+    #[test]
+    fn test_redirect_uri_registration_checks_the_loopback_host() {
+        for uri in [
+            "http://localhost:8000/cb",
+            "http://127.0.0.1/cb",
+            "http://[::1]/cb",
+        ] {
+            assert!(
+                validate_redirect_uris(&[uri.into()], false).is_ok(),
+                "{uri}"
+            );
+            assert!(
+                validate_redirect_uris(&[uri.into()], true).is_err(),
+                "{uri}"
+            );
+        }
+        for uri in [
+            "http://localhost.evil.example/cb",
+            "http://localhost@evil.example/cb",
+        ] {
+            assert!(
+                validate_redirect_uris(&[uri.into()], false).is_err(),
+                "{uri}"
+            );
+        }
     }
 }
