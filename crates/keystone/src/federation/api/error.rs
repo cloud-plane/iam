@@ -27,15 +27,6 @@ pub enum OidcError {
     #[error("token has no `iss` claim")]
     MissingIssuer,
 
-    /// The token issuer is not a trusted issuer. The issuer is not carried here
-    /// on purpose: it is attacker-controlled and must not end up in the logs.
-    #[error("token issuer is not trusted")]
-    UntrustedIssuer,
-
-    /// No audience was given to verify an external JWT against.
-    #[error("at least one audience is required to verify an external JWT")]
-    AudienceRequired,
-
     /// OIDC Discovery error.
     #[error("discovery error for {url}: {msg}")]
     Discovery {
@@ -237,12 +228,6 @@ impl From<OidcError> for KeystoneApiError {
             }
             OidcError::MissingIssuer => {
                 KeystoneApiError::BadRequest("Token has no `iss` claim.".to_string())
-            }
-            OidcError::UntrustedIssuer => {
-                KeystoneApiError::unauthorized(value, Some("untrusted issuer"))
-            }
-            e @ OidcError::AudienceRequired => {
-                KeystoneApiError::InternalError(format!("Error in OIDC logic: {e}"))
             }
         }
     }
