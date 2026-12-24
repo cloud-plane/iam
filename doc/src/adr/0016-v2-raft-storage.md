@@ -225,8 +225,8 @@ tags must be 16 bytes.
   of this crate. The default backend is `ring`; both providers go through one
   ring-API implementation (`backend/ringlike.rs`), and `backend.rs` documents
   how to add another. The service's `fips` feature also selects `aws-lc-rs` with
-  rustls' `fips` for TLS (`openstack-keystone-tls-provider`), except SPIFFE
-  mTLS, which `spiffe-rustls` pins to `ring`.
+  rustls' `fips` for TLS (`openstack-keystone-tls-provider`), SPIFFE mTLS
+  included.
 
   The module only reports AES-GCM encryption as an approved service when it
   generates the IV itself, so in a `fips` build the deterministic nonce schemes

@@ -51,8 +51,10 @@ async fn verify_spiffe_svid_over_rest(trust_domains: &[String]) -> Result<()> {
         .await
         .map_err(|e| eyre!("SPIFFE X509Source init failed: {e}"))?;
 
-    let client_config = mtls_client(source)
-        .authorize(authorizer::trust_domains(trust_domains.to_vec())?)
+    let client_config = mtls_client(source, authorizer::trust_domains(trust_domains.to_vec())?)
+        .crypto_provider(std::sync::Arc::new(
+            openstack_keystone_tls_provider::provider(),
+        ))
         .build()
         .map_err(|e| eyre!("failed to build SPIFFE mTLS client config: {e}"))?;
     let connector = TlsConnector::new(Arc::new(client_config));

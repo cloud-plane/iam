@@ -55,6 +55,7 @@ openstack-keystone-local-emergency-store.workspace = true
 openstack-keystone-storage-api.workspace = true
 openstack-keystone-storage-crypto.workspace = true
 openstack-keystone-telemetry.workspace = true
+openstack-keystone-tls-provider.workspace = true
 openstack-keystone-storage-crypto-pkcs11 = { workspace = true, optional = true }
 openstack-keystone-storage-crypto-tpm = { workspace = true, optional = true }
 openstack-keystone-storage-crypto-transit = { workspace = true, optional = true }
@@ -86,7 +87,6 @@ zeroize.workspace = true
 [dev-dependencies]
 openstack-keystone-distributed-storage = { path = ".", features = ["software-site-key"] }
 openstack-keystone-telemetry = { workspace = true, features = ["golden"] }
-openstack-keystone-tls-provider.workspace = true
 config = { workspace = true, features = ["ini"] }
 criterion = { workspace = true, features = ["async_tokio"] }
 cryptoki.workspace = true

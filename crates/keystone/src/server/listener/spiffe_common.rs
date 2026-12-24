@@ -77,8 +77,8 @@ pub async fn build_spiffe_config(
     };
 
     let config = Arc::new(
-        mtls_server(source)
-            .authorize(authorizer::trust_domains(trust_domains)?)
+        mtls_server(source, authorizer::trust_domains(trust_domains)?)
+            .crypto_provider(Arc::new(openstack_keystone_tls_provider::provider()))
             .build()?,
     );
 
