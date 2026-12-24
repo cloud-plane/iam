@@ -529,6 +529,11 @@ DELETE /v4/oauth2/{domain_id}/clients/{provider_id}
   }
 }
 ```
+- `token_endpoint_auth_method` is `client_secret_basic` or
+  `client_secret_post` for a confidential client and `none` for a public one
+  (`tls_client_auth` and `private_key_jwt` for SVID clients). The token endpoint
+  accepts the secret only the registered way and answers `invalid_client`
+  otherwise, so check what your relying party sends before registering it.
 - Setting `pre_authorized: true` (skips user consent for trusted first-party
   device-code clients) requires `SystemAdmin` regardless of the Tier 2
   self-service path otherwise available on this endpoint, and is rejected

@@ -94,7 +94,7 @@ async fn test_client_credentials_success_and_no_store() -> Result<()> {
 
 #[tokio::test]
 #[traced_test]
-async fn test_client_credentials_accepts_body_credentials() -> Result<()> {
+async fn test_client_credentials_rejects_unregistered_auth_method() -> Result<()> {
     let cc = fixture(true).await?;
     let (status, body) = post_token_form(
         &cc.domain_id,
@@ -105,7 +105,9 @@ async fn test_client_credentials_accepts_body_credentials() -> Result<()> {
         ],
     )
     .await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    // The client is registered for `client_secret_basic`.
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["error"], "invalid_client");
     cc.domain_id_guard.delete().await?;
     Ok(())
 }

@@ -63,7 +63,7 @@ pub(in crate::api::v4::oauth2) async fn confidential_client() -> provider_types:
         domain_id: "domain-1".into(),
         client_secret_hash: Some(hash),
         redirect_uris: vec![],
-        token_endpoint_auth_method: "client_secret_basic".into(),
+        token_endpoint_auth_method: "client_secret_post".into(),
         grant_types: vec![provider_types::GrantType::ClientCredentials],
         require_pkce: false,
         allowed_scopes: vec!["openstack:api".into()],

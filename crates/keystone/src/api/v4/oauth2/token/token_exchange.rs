@@ -83,6 +83,7 @@ pub(super) async fn handle_token_exchange_grant(
         client_secret.as_deref(),
     )
     .await?;
+    check_token_endpoint_auth_method(&client, headers, form)?;
     if !client.grant_types.contains(&GrantType::TokenExchange) {
         return Err(Oauth2TokenError::unauthorized_client(
             "client is not authorized to use the token-exchange grant",
