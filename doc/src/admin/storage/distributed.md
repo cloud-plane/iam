@@ -423,6 +423,14 @@ auto-joins through `retry_join_nodes`.
 ```toml
 [distributed_storage]
 trust_domains = "example.org"
+
+[[distributed_storage.peers]]
+svid = "spiffe://example.org/keystone/storage/node"
+roles = ["node"]
+
+[[distributed_storage.identities]]
+svid = "spiffe://example.org/keystone/storage/node"
+roles = ["node"]
 ```
 
 - SVIDs issued by SPIRE are rotated automatically. TTL must not exceed 1 hour.
@@ -432,13 +440,13 @@ trust_domains = "example.org"
 - Incoming SVIDs are mapped to a role (see [Peer Roles](#peer-roles)); anything
   that maps to no role is rejected with `PERMISSION_DENIED` at the gRPC
   interceptor.
-- Each node pins the SVID it presents: the first `allowed_peer_svids` entry's
-  path when that list is set (the cluster's shared storage identity), else
-  `spiffe://<trust-domain><spiffe_path_prefix>node`. Register that identity in
-  SPIRE for every storage workload; if it is missing, storage initialization
-  stalls in the SVID source retry loop and the node never becomes ready.
-- When `dev_mode = false` every trust domain needs an `allowed_peer_svids` or
-  `peers` entry; the configuration is rejected otherwise.
+- Each node pins the SVID it presents: the `identities` entry for the `node`
+  role, matched on the full SPIFFE ID. Register that identity in SPIRE for the
+  storage workload; a node without the entry does not start, and one whose SVID
+  is not issued stalls in the SVID source retry loop and never becomes ready.
+- A node accepts as server only an SVID that `peers` binds to `node`.
+- `peers` must bind at least one SVID to `node`, also when `dev_mode = true`;
+  the configuration is rejected otherwise.
 
 ### TLS Fallback Mode
 
@@ -475,68 +483,54 @@ tls_client_ca_file = "/etc/keystone/storage/ca.pem"
 ### Peer Roles
 
 Every inter-node and operator RPC is authorised by the role of the calling
-certificate. In SPIFFE mode (`spiffe_path_prefix` defaults to
-`/keystone/storage/`, `operator_role` to `storage-operator`):
+certificate. In SPIFFE mode the role comes only from the `peers` entry for the
+peer's full SPIFFE ID. Nothing is derived from the path, and there are no
+wildcard or prefix patterns
+([ADR 0016-v2 addendum](../../adr/0016-v2-addendum-full-svid-binding.md)). A SVID
+that is not listed is rejected, the operator's included.
 
-| Peer SVID                                          | Role     |
-| -------------------------------------------------- | -------- |
-| `spiffe://<td><spiffe_path_prefix>node`            | Node     |
-| `spiffe://<td><spiffe_path_prefix><operator_role>` | Operator |
-| exact entry of `allowed_peer_svids`                | Node     |
-| anything else (including the former `/ns/` form)   | rejected |
-
-The role names `voter`, `learner`, `eval-replica`, `feed-consumer`, `proxy` and
-`reservation-voter` (ADR 0045) cannot be claimed by a path: only an explicit
-binding of a full SPIFFE ID grants them. Only the change feed authorises one of
-them (`feed-consumer`) so far; a peer holding any other is denied everywhere.
-Bind roles to the SVIDs of remote peers with `peers` entries (`site.toml`). One
-SVID may hold several roles, and two workloads of one trust domain may hold
-different roles:
+The roles are `node`, the operator role (`operator_role`, default
+`storage-operator`), and `voter`, `learner`, `eval-replica`, `feed-consumer`,
+`proxy` and `reservation-voter` (ADR 0045). Of the latter only `feed-consumer`
+(the change feed) is authorised on an RPC so far. `peers` is usually the same on
+all nodes and lists every node, including the local one:
 
 ```toml
 [[distributed_storage.peers]]
-svid = "spiffe://core.example.org/ns/keystone/sa/node-1"
-roles = ["node", "voter"]
+svid = "spiffe://region1.example.org/iam/node1"
+roles = ["node"]
 
 [[distributed_storage.peers]]
-svid = "spiffe://eval.example.org/ns/keystone/sa/replica"
-roles = ["learner"]
+svid = "spiffe://region2.example.org/iam/node1"
+roles = ["node"]
+
+[[distributed_storage.peers]]
+svid = "spiffe://region1.example.org/iam/operator"
+roles = ["storage-operator"]
 ```
 
-A listed SVID holds exactly its listed roles, whatever its path says. The trust
-domain of every entry must be in `trust_domains`; an unknown role, a repeated
-SVID or a repeated role fails the configuration load. In a trust domain without
-`peers` entries, SVIDs resolve as in the table above. A trust domain with at
-least one entry is managed by its entries: there the path convention is off, and
-only listed SVIDs and exact `allowed_peer_svids` entries are accepted. An
-`allowed_peer_svids` entry under `spiffe_path_prefix` is rejected there; list it
-in `peers`. Only the `node` identity is used for outbound connections so far;
-other `identities` log a warning at startup.
+A listed SVID holds exactly its listed roles. The trust domain of every entry
+must be in `trust_domains`; an unknown role, a repeated SVID or a repeated role
+fails the configuration load. `peers` is read at startup: adding an SVID needs a
+restart of the existing nodes.
 
-A node that holds several SVIDs says which one it presents for which role with
-`identities` entries:
+`identities` says which SVID this node presents, so it differs per node unless
+the nodes share one SVID:
 
 ```toml
 [[distributed_storage.identities]]
-svid = "spiffe://core.example.org/ns/keystone/sa/node-1"
-roles = ["node", "voter"]
-
-[[distributed_storage.identities]]
-svid = "spiffe://core.example.org/ns/keystone/sa/reservation"
-roles = ["reservation-voter"]
+svid = "spiffe://region1.example.org/iam/node1"
+roles = ["node"]
 ```
 
-A connection made for a role presents the SVID listed for that role, matched on
-the full SPIFFE ID (trust domain included). A role is listed on one SVID only,
-and the list must serve `node`: that SVID is also the one the Raft listener
-presents. Without `identities` the node presents the single SVID picked by
-`allowed_peer_svids` (first entry) or `<spiffe_path_prefix>node`, for every
-role.
+A role is listed on one SVID only, and the list must serve `node`: that SVID is
+also the one the Raft listener presents. Only the `node` identity is used for
+outbound connections so far; other identities log a warning at startup. Both
+lists are arrays of tables, so they go in the TOML site file
+(`KEYSTONE_SITE_VARS_FILE`), not in the INI configuration.
 
-The `/ns/...` SVID fallback has been removed. An `allowed_peer_svids` entry that
-lies under `spiffe_path_prefix` is resolved by the role convention, not by the
-allow-list, so it cannot be used to grant the operator role to an arbitrary
-name.
+With federated SPIRE, each storage registration also needs `federatesWith` for
+the other trust domains, and every node lists all of them in `trust_domains`.
 
 | RPC                                                                                                                      | Node | Operator |
 | ------------------------------------------------------------------------------------------------------------------------ | ---- | -------- |
@@ -549,16 +543,15 @@ name.
 **Which identity each command uses.** In SPIFFE mode `keystone-manage` takes its
 SVID from the Workload API of the workload it runs in:
 
-- `join` presents the node's own SVID (`allowed_peer_svids[0]`, else
-  `<spiffe_path_prefix>node`) and therefore needs the `Node` role. Run it on the
-  joining node, whose `node_id` and `node_cluster_addr` it announces.
+- `join` presents the node's own SVID (the `node` entry of `identities`) and
+  therefore needs the `Node` role. Run it on the joining node, whose `node_id` and `node_cluster_addr` it announces.
 - Every other subcommand presents the workload's **only** SVID. `peer list` and
   `metrics` accept `Node` or `Operator`; `init`, `promote`, `peer demote`,
   `peer remove` and all other operator RPCs need `Operator`. Run these from an
-  operator workload registered as `<spiffe_path_prefix><operator_role>` (and
-  nothing else), not from a storage node: a node holds the `Node` role only, and
+  operator workload whose only SVID is bound to the operator role in `peers`, not from a storage node: a node holds the `Node` role only, and
   a workload holding several SVIDs presents an arbitrary one. The workload needs
-  a `distributed_storage` section so the CLI knows `trust_domains` and the
+  a `distributed_storage` section so the CLI knows `trust_domains`, `peers`
+  (it accepts as server only an SVID bound to `node`) and the
   cluster address (`node_cluster_addr`; subcommands with a `--cluster-addr`
   option can override it). The skaffold test cluster does this with the
   `keystone-storage-operator` Deployment
@@ -572,18 +565,10 @@ The data-plane `StorageService.Command` RPC accepts only a `Transaction` made of
 Restore, DEK install, quarantine and rotation commands are rejected with
 `PERMISSION_DENIED` there; they are proposed in-process only.
 
-> **Upgrade note (breaking change).** Role resolution is stricter than in
-> earlier builds. The role path convention is resolved first: any SVID under
-> `spiffe_path_prefix` must be exactly `<spiffe_path_prefix>node` or
-> `<spiffe_path_prefix><operator_role>`. An SVID such as
-> `spiffe://<td>/keystone/storage/node-1` is under the prefix with an unknown
-> role name and is denied even when listed in `allowed_peer_svids`; re-register
-> it as `<spiffe_path_prefix>node`. `allowed_peer_svids` is only for SVIDs
-> outside the prefix (for example `spiffe://<td>/ns/<namespace>/sa/<sa>`), which
-> must be listed verbatim. Before upgrading, register every storage workload
-> under `<spiffe_path_prefix>node`, and the operator under
-> `<spiffe_path_prefix><operator_role>`. In TLS mode, add the role SAN and set
-> `tls_role_san_prefix`.
+> **Upgrade note (breaking change).** `allowed_peer_svids` and
+> `spiffe_path_prefix` were removed without a deprecation period. Before
+> upgrading a SPIFFE deployment, bind every storage SVID, including the
+> operator's, in `peers`, and give each node its own SVID in `identities`.
 
 #### Rate limits
 
@@ -897,14 +882,10 @@ write_rate_threshold = 1073741824
 
 # --- Transport: SPIFFE (default) ---
 trust_domains = "example.org"
-# SVIDs outside spiffe_path_prefix that are accepted with the node role.
-# Required when dev_mode = false. The first entry is also the SVID this node
-# itself presents.
-# allowed_peer_svids = "spiffe://example.org/keystone/storage/node"
-# Role of the operator workload (default: storage-operator) and the path prefix
-# of all storage SVIDs (default: /keystone/storage/).
+# Role of the operator workload (default: storage-operator).
 # operator_role = "storage-operator"
-# spiffe_path_prefix = "/keystone/storage/"
+# SVID role bindings: add [[distributed_storage.peers]] and
+# [[distributed_storage.identities]] in the TOML site file, see "Peer Roles".
 
 # --- Transport: TLS fallback ---
 # tls_cert_file    = "/etc/keystone/storage/node.pem"
@@ -1308,19 +1289,19 @@ What it sets up, and why:
   them over zones.
 - **Identities.** The StatefulSet runs under its own `keystone-rs` service
   account. The `ClusterSPIFFEID` entries in `spire/` bind the
-  `<spiffe_path_prefix>node` identity to that namespace, label **and** service
+  `.../keystone/storage/node` identity to that namespace, label **and** service
   account, so no other workload can become a Raft peer. Operator commands run
   from the `keystone-storage-operator` Deployment, the only workload holding
-  `<spiffe_path_prefix>storage-operator`. It ships with `replicas: 0`; scale it
+  `.../keystone/storage/storage-operator`. It ships with `replicas: 0`; scale it
   up for a maintenance window only.
 - **Trust domain.** The SPIRE registrations in `spire/` use `{{ .TrustDomain }}`
   and adapt to your cluster, but the keystone-side config hardcodes the
   `example.org` placeholder. Before applying, replace every `example.org` with
   your SPIRE trust domain in: the init-container heredoc in
-  `statefulset-patch.yaml` (`trust_domains`, `allowed_peer_svids`),
+  `statefulset-patch.yaml` (`trust_domains`, `peers`, `identities`),
   `conf/keystone.conf` (`interface_internal.trust_domains`,
   `interface_admin.trust_domains`, `interface_admin.admin_svid`), and
-  `storage-operator.yaml` (`trust_domains`, `allowed_peer_svids`). A mismatch
+  `storage-operator.yaml` (`trust_domains`, `peers`). A mismatch
   silently breaks intra-cluster mTLS and admin auth, because SVIDs that do not
   match the pinned values are rejected.
 - **KEK.** `kek_provider = "pkcs11"` with the token PIN mounted from the

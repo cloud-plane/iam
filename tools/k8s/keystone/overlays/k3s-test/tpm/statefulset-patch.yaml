@@ -19,9 +19,17 @@ spec:
               node_listener_addr = "0.0.0.0:8300"
               path = "/storage"
               trust_domains = "example.org"
-              allowed_peer_svids = ["spiffe://example.org/keystone/storage/node"]
               retry_join_nodes = "0=https://keystone-rs-0.${SVC}:8300"
               kek_provider = "tpm"
+              [[distributed_storage.peers]]
+              svid = "spiffe://example.org/keystone/storage/node"
+              roles = ["node"]
+              [[distributed_storage.peers]]
+              svid = "spiffe://example.org/keystone/storage/storage-operator"
+              roles = ["storage-operator"]
+              [[distributed_storage.identities]]
+              svid = "spiffe://example.org/keystone/storage/node"
+              roles = ["node"]
               [distributed_storage.tpm]
               tpm_tcti = "swtpm:host=127.0.0.1,port=2361"
               tpm_key_context_file = "/etc/keystone-tpm/kek.ctx"

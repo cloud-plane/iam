@@ -125,12 +125,11 @@ async fn get_grpc_client(
 
     let channel = match &ds.tls_configuration {
         RaftTlsConfiguration::Spiffe(spiffe_cfg) => {
-            get_spiffe_grpc_channel(
-                target_addr,
-                &spiffe_cfg.trust_domains,
-                as_node.then(|| spiffe_cfg.node_selector()),
-            )
-            .await?
+            let svid = as_node
+                .then(|| spiffe_cfg.node_selector())
+                .transpose()
+                .map_err(|e| eyre!(e))?;
+            get_spiffe_grpc_channel(target_addr, spiffe_cfg, svid).await?
         }
         RaftTlsConfiguration::Tls(_) => {
             let tls_config = get_client_tls_config(ds)?;

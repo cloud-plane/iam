@@ -794,6 +794,7 @@ jobs:
           }))
           PY
 
+          KEYSTONE_SITE_VARS_FILE=/opt/stack/data/keystone-rs/site.toml \
           /usr/local/bin/keystone-manage -c /etc/keystone/keystone-rs.conf \
             mapping ruleset create --file /tmp/spiffe-control-plane-ruleset.json
 

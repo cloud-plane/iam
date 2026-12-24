@@ -32,11 +32,16 @@ data:
     # Placeholder trust domain; replace example.org with your SPIRE trust
     # domain (must match the SPIRE registrations in spire/).
     trust_domains = "example.org"
-    allowed_peer_svids = ["spiffe://example.org/keystone/storage/node"]
     # The configuration must name a production KEK provider to validate, but
     # the CLI never opens the KEK: an empty PIN keeps the token PIN out of
     # this workload.
     kek_provider = "pkcs11"
+    [[distributed_storage.peers]]
+    svid = "spiffe://example.org/keystone/storage/node"
+    roles = ["node"]
+    [[distributed_storage.peers]]
+    svid = "spiffe://example.org/keystone/storage/storage-operator"
+    roles = ["storage-operator"]
     [distributed_storage.pkcs11]
     pkcs11_module_path = "/nonexistent"
     pkcs11_slot_label = "unused"

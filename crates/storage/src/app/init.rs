@@ -299,9 +299,11 @@ async fn connect_transit(
         let source = crate::spiffe_wait::wait_for_spiffe_source(
             "Transit certificate login",
             spiffe::X509SourceBuilder::new()
-                .picker(crate::spiffe_wait::PathSvidPicker::new(
-                    spiffe_cfg.own_svid_path(),
-                ))
+                .picker(
+                    spiffe_cfg
+                        .node_selector()
+                        .map_err(|e| StoreError::Other(eyre!(e)))?,
+                )
                 .build(),
         )
         .await
@@ -957,11 +959,6 @@ async fn init_storage_group(
     let peer_authz = Arc::new(match &ds_config.tls_configuration {
         RaftTlsConfiguration::Spiffe(s) => PeerAuthz::spiffe(
             s.trust_domains.clone(),
-            s.spiffe_path_prefix.clone(),
-            s.operator_role.clone(),
-            s.allowed_peer_svids.clone(),
-        )
-        .with_peer_roles(
             resolve_svid_roles(&s.peers, &s.trust_domains, &s.operator_role)
                 .map_err(|e| StoreError::Other(eyre!("invalid peers: {e}")))?,
         ),

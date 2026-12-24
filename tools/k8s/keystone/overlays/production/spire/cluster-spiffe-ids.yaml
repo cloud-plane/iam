@@ -8,9 +8,7 @@
 # can create with that label. When SPIRE is installed by its helm chart the
 # controller-manager ignores entries without `spec.className`.
 #
-# Storage nodes: the shared `node` role identity
-# (<spiffe_path_prefix>node). Must match `allowed_peer_svids` in the
-# StatefulSet patch.
+# Storage nodes: the shared `node` role identity. Must match `peers` and `identities` in the StatefulSet patch.
 apiVersion: spire.spiffe.io/v1alpha1
 kind: ClusterSPIFFEID
 metadata:

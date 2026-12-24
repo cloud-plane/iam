@@ -484,9 +484,10 @@ fn validate_kek_selection(
     Ok(())
 }
 
-/// Production peer-authorization requirements (issue #1303): SPIFFE mode
-/// needs an explicit `allowed_peer_svids`; static-TLS mode needs
-/// `tls_role_san_prefix` so roles can be derived from the peer certificate.
+/// Peer-authorization requirements (issue #1303): SPIFFE mode needs a `node`
+/// binding in `peers`, since without one no peer is accepted. Outside dev_mode,
+/// static-TLS mode needs `tls_role_san_prefix` so roles can be derived from the
+/// peer certificate.
 fn validate_peer_authz(
     cfg: &DistributedStorageConfiguration,
 ) -> Result<(), validator::ValidationError> {
@@ -505,13 +506,11 @@ fn validate_peer_authz(
                 ),
             );
         }
-        if !(s.spiffe_path_prefix.starts_with('/') && s.spiffe_path_prefix.ends_with('/')) {
-            return Err(
-                validator::ValidationError::new("spiffe_path_prefix_invalid")
-                    .with_message("spiffe_path_prefix must start and end with '/'".into()),
-            );
-        }
         validate_svid_bindings(s)?;
+        if s.node_peer_svids().is_empty() {
+            return Err(validator::ValidationError::new("node_peers_required")
+                .with_message("`peers` must bind at least one SVID to the `node` role".into()));
+        }
     }
     if let Some(prefix) = &cfg.tls_role_san_prefix
         && (prefix.is_empty() || !prefix.ends_with('/'))
@@ -525,28 +524,6 @@ fn validate_peer_authz(
         return Ok(());
     }
     match &cfg.tls_configuration {
-        RaftTlsConfiguration::Spiffe(s) => {
-            // Every trust domain needs an explicit entry, or the path
-            // convention would accept `<prefix>node` from any registrar there.
-            for td in &s.trust_domains {
-                let prefix = format!("spiffe://{td}/");
-                let listed = s.peers.iter().any(|p| p.svid.starts_with(&prefix))
-                    || s.allowed_peer_svids.iter().any(|a| a.starts_with(&prefix));
-                if !listed {
-                    return Err(
-                        validator::ValidationError::new("allowed_peer_svids_required")
-                            .with_message(
-                                format!(
-                                    "trust domain '{td}' has no `peers` or \
-                                     `allowed_peer_svids` entry (required when dev_mode = false)"
-                                )
-                                .into(),
-                            ),
-                    );
-                }
-            }
-            Ok(())
-        }
         RaftTlsConfiguration::Tls(_) if cfg.tls_role_san_prefix.is_none() => Err(
             validator::ValidationError::new("tls_role_san_prefix_required").with_message(
                 "tls_role_san_prefix must be set in TLS mode when dev_mode = false".into(),
@@ -556,36 +533,16 @@ fn validate_peer_authz(
     }
 }
 
-/// Check `peers`, `identities` and `allowed_peer_svids` at load time, so a typo
-/// fails the config instead of the node start.
+/// Check `peers` and `identities` at load time, so a typo fails the config
+/// instead of the node start.
 fn validate_svid_bindings(s: &SpiffeTls) -> Result<(), validator::ValidationError> {
     let bad = |msg: String| {
         validator::ValidationError::new("svid_bindings_invalid").with_message(msg.into())
     };
-    let peers =
-        crate::grpc::authz::resolve_svid_roles(&s.peers, &s.trust_domains, &s.operator_role)
-            .map_err(|e| bad(format!("invalid peers: {e}")))?;
+    crate::grpc::authz::resolve_svid_roles(&s.peers, &s.trust_domains, &s.operator_role)
+        .map_err(|e| bad(format!("invalid peers: {e}")))?;
     crate::grpc::authz::resolve_identities(&s.identities, &s.trust_domains, &s.operator_role)
         .map_err(|e| bad(format!("invalid identities: {e}")))?;
-    // An exact allow-list entry under the role prefix of a managed domain
-    // would change role silently (the convention is off there).
-    for a in &s.allowed_peer_svids {
-        let Some((domain, path)) = a.strip_prefix("spiffe://").and_then(|r| r.split_once('/'))
-        else {
-            continue;
-        };
-        let managed = peers.keys().any(|k| {
-            k.strip_prefix("spiffe://")
-                .and_then(|r| r.split_once('/'))
-                .is_some_and(|(d, _)| d == domain)
-        });
-        if managed && format!("/{path}").starts_with(&s.spiffe_path_prefix) {
-            return Err(bad(format!(
-                "allowed_peer_svids entry '{a}' is under spiffe_path_prefix in a trust \
-                 domain managed by `peers`; list it in `peers` instead"
-            )));
-        }
-    }
     Ok(())
 }
 
@@ -1093,42 +1050,21 @@ impl Default for DistributedStorageConfiguration {
 /// Spiffe backed mTLS for the Raft.
 #[derive(Debug, Deserialize, Clone)]
 pub struct SpiffeTls {
-    /// Exact SVIDs outside `spiffe_path_prefix` that are accepted with the
-    /// `node` role. Entries under the prefix resolve by the role convention
-    /// instead. When `dev_mode = false` every trust domain needs an entry
-    /// here or in `peers`; when empty in `dev_mode` only
-    /// `<spiffe_path_prefix>node` and `<spiffe_path_prefix><operator_role>`
-    /// are accepted. An entry under the prefix is rejected in a trust domain
-    /// managed by `peers`.
-    ///
-    /// Example:
-    /// ```yaml
-    /// allowed_peer_svids:
-    ///   - spiffe://example.org/keystone/storage/node
-    /// ```
-    #[serde(default)]
-    pub allowed_peer_svids: Vec<String>,
-
     /// SPIFFE role that authorises sensitive management operations (backup,
     /// restore, rotate DEK, clear quarantine, etc.).  Defaults to
     /// `"storage-operator"`.
     #[serde(default = "default_operator_role")]
     pub operator_role: String,
 
-    /// SPIFFE path prefix required on all storage SVIDs (e.g.
-    /// `/keystone/storage/`). The role segment follows this prefix:
-    /// `spiffe://<td><spiffe_path_prefix><role>`.
-    #[serde(default = "default_spiffe_path_prefix")]
-    pub spiffe_path_prefix: String,
-
     /// Trusted domains for SPIFFE verification.
     #[serde(deserialize_with = "csv")]
     pub trust_domains: Vec<String>,
 
-    /// Explicit role bindings for the SVIDs of *remote* peers (ADR 0045
-    /// §11.1): the receiver grants a peer exactly the roles listed for its
-    /// full SPIFFE ID, never a role it names for itself in its path. One SVID
-    /// may hold several roles.
+    /// Role bindings of the storage peers, by full SPIFFE ID (ADR 0016-v2
+    /// addendum, full SPIFFE ID bindings). A peer holds exactly the roles
+    /// listed for its SVID; an unlisted SVID has none. Outbound connections
+    /// accept as server only an SVID bound to `node`. One SVID may hold
+    /// several roles. The list may be the same on all nodes.
     ///
     /// ```toml
     /// [[distributed_storage.peers]]
@@ -1138,11 +1074,7 @@ pub struct SpiffeTls {
     ///
     /// Roles: `node`, the operator role, `voter`, `learner`, `eval-replica`,
     /// `feed-consumer`, `proxy`, `reservation-voter`. The SVID must be in a
-    /// trust domain of `trust_domains`. A listed SVID gets exactly these
-    /// roles. In a trust domain with no entry, an SVID resolves `node` and the
-    /// operator role by the `spiffe_path_prefix` convention (or `node` through
-    /// `allowed_peer_svids`), never any other role. A trust domain with an
-    /// entry is managed by its entries: the convention is off there.
+    /// trust domain of `trust_domains`.
     #[serde(default)]
     pub peers: Vec<SvidRoles>,
 
@@ -1150,8 +1082,8 @@ pub struct SpiffeTls {
     /// used for (ADR 0045 §11.1). A connection made on behalf of a role
     /// presents the SVID listed for that role; a role may be listed on one
     /// SVID only. The SVID of the `node` role is also the one the Raft
-    /// listener presents. When empty, the node presents the single SVID
-    /// chosen by [`SpiffeTls::own_svid_path`] for every role.
+    /// listener presents. A node does not start without an identity for the
+    /// `node` role.
     ///
     /// ```toml
     /// [[distributed_storage.identities]]
@@ -1175,53 +1107,31 @@ pub struct SvidRoles {
     pub roles: Vec<String>,
 }
 
-fn default_spiffe_path_prefix() -> String {
-    "/keystone/storage/".to_string()
-}
-
 fn default_operator_role() -> String {
     "storage-operator".to_string()
 }
 
-/// Extract the SPIFFE ID path (e.g. `/ns/default/sa/keystone`) from a full
-/// SPIFFE ID (`spiffe://example.org/ns/default/sa/keystone`).
-fn spiffe_id_path(svid: &str) -> Option<String> {
-    let rest = svid.strip_prefix("spiffe://")?;
-    let path = rest.split_once('/')?.1;
-    Some(format!("/{path}"))
-}
-
 impl SpiffeTls {
-    /// The SPIFFE ID path this node presents for Raft peer mTLS.
-    ///
-    /// A node's process typically matches more than one SPIRE registration
-    /// entry, and Raft peers accept only role paths under
-    /// `spiffe_path_prefix`, exact `allowed_peer_svids` entries or `peers`
-    /// bindings on the SVID each peer presents. With `identities` set, the
-    /// SVID of the `node` role is used instead ([`Self::node_selector`]). In a
-    /// homogeneous cluster every node therefore presents one of the SVIDs its
-    /// peers allow, so when `allowed_peer_svids` is set the first entry's path
-    /// is this node's own identity. When it is empty the registration
-    /// convention `<spiffe_path_prefix>node` applies.
-    pub fn own_svid_path(&self) -> String {
-        self.allowed_peer_svids
-            .first()
-            .and_then(|svid| spiffe_id_path(svid))
-            .unwrap_or_else(|| format!("{}node", self.spiffe_path_prefix))
-    }
-}
-
-impl SpiffeTls {
-    /// The SVID the node presents as a server and for plain `node`
-    /// connections: the `identities` entry holding the `node` role, else the
-    /// legacy path-only pin of [`Self::own_svid_path`].
-    pub fn node_selector(&self) -> crate::spiffe_wait::SvidSelector {
-        use crate::spiffe_wait::SvidSelector;
+    /// The SVID the node presents as a server and for `node` connections: the
+    /// `identities` entry holding the `node` role.
+    pub fn node_selector(&self) -> Result<crate::spiffe_wait::SvidSelector, String> {
         self.identities
             .iter()
             .find(|i| i.roles.iter().any(|r| r == "node"))
-            .map(|i| SvidSelector::Id(i.svid.clone()))
-            .unwrap_or_else(|| SvidSelector::Path(self.own_svid_path()))
+            .map(|i| crate::spiffe_wait::SvidSelector::Id(i.svid.clone()))
+            .ok_or_else(|| {
+                "distributed_storage.identities has no entry for the `node` role".to_string()
+            })
+    }
+
+    /// The SVIDs `peers` binds to the `node` role: the only servers an
+    /// outbound connection accepts.
+    pub fn node_peer_svids(&self) -> Vec<String> {
+        self.peers
+            .iter()
+            .filter(|p| p.roles.iter().any(|r| r == "node"))
+            .map(|p| p.svid.clone())
+            .collect()
     }
 }
 
@@ -1592,39 +1502,10 @@ path = /opt/stack/data/keystone-rs/raft
         );
         if let RaftTlsConfiguration::Spiffe(spiffe) = cfg.tls_configuration {
             assert_eq!(spiffe.trust_domains, vec!["cloud.trust.domain".to_string()]);
-            assert!(spiffe.allowed_peer_svids.is_empty());
+            assert!(spiffe.peers.is_empty());
             assert_eq!(spiffe.operator_role, "storage-operator");
-            assert_eq!(spiffe.spiffe_path_prefix, "/keystone/storage/");
         } else {
             panic!("trust_domains must resolve to the Spiffe variant");
-        }
-    }
-
-    #[test]
-    fn test_spiffe_peer_svids_toml() {
-        let c = Config::builder()
-            .add_source(File::from_str(
-                r#"
-node_cluster_addr = "https://localhost:8310"
-node_id = 1
-path = "/keystone/storage"
-trust_domains = "example.org"
-allowed_peer_svids = ["spiffe://example.org/ns/default/sa/keystone"]
-"#,
-                FileFormat::Toml,
-            ))
-            .build()
-            .unwrap();
-        let cfg: DistributedStorageConfiguration = c.try_deserialize().unwrap();
-        assert_eq!(1, cfg.node_id);
-        if let RaftTlsConfiguration::Spiffe(spiffe) = &cfg.tls_configuration {
-            assert!(spiffe.trust_domains.contains(&"example.org".to_string()));
-            assert_eq!(
-                spiffe.allowed_peer_svids,
-                vec!["spiffe://example.org/ns/default/sa/keystone".to_string()]
-            );
-        } else {
-            panic!("should be spiffe");
         }
     }
 
@@ -1668,7 +1549,7 @@ roles = ["reservation-voter"]
         assert_eq!(spiffe.identities.len(), 2);
         assert_eq!(
             spiffe.node_selector(),
-            SvidSelector::Id("spiffe://core.org/ns/ks/sa/node-1".into())
+            Ok(SvidSelector::Id("spiffe://core.org/ns/ks/sa/node-1".into()))
         );
     }
 
@@ -1699,72 +1580,36 @@ roles = ["reservation-voter"]
         let dup = "[[identities]]\nsvid = \"spiffe://core.org/a\"\nroles = [\"node\"]\n\
                    [[identities]]\nsvid = \"spiffe://core.org/b\"\nroles = [\"node\"]\n";
         assert!(validate_peer_authz(&toml_cfg(dup, true)).is_err());
-        // Production: eval.org has no entry.
-        let one = "[[peers]]\nsvid = \"spiffe://core.org/a\"\nroles = [\"node\"]\n";
-        assert!(validate_peer_authz(&toml_cfg(one, false)).is_err());
-        assert!(validate_peer_authz(&toml_cfg(one, true)).is_ok());
-        // Allow-list entry under the prefix of a managed domain.
-        let clash = "allowed_peer_svids = [\"spiffe://core.org/keystone/storage/storage-operator\"]\n\
-                     [[peers]]\nsvid = \"spiffe://core.org/a\"\nroles = [\"node\"]\n";
-        assert!(validate_peer_authz(&toml_cfg(clash, true)).is_err());
+        // A `node` binding is needed, dev_mode or not.
+        let no_node = "[[peers]]\nsvid = \"spiffe://core.org/a\"\nroles = [\"learner\"]\n";
+        for dev_mode in [false, true] {
+            assert!(validate_peer_authz(&toml_cfg(no_node, dev_mode)).is_err());
+            assert!(validate_peer_authz(&toml_cfg("", dev_mode)).is_err());
+        }
         // operator_role must not shadow another role name.
         assert!(validate_peer_authz(&toml_cfg("operator_role = \"proxy\"\n", true)).is_err());
     }
 
     #[test]
-    fn test_spiffe_own_svid_path_from_allowed_peer_svids() {
-        use crate::spiffe_wait::SvidSelector;
-        // The k8s/skaffold shape: a single shared storage SVID pinned in
-        // allowed_peer_svids -- every node presents that identity to its
-        // peers, so it is also each node's own presented path.
-        let spiffe = SpiffeTls {
-            allowed_peer_svids: vec!["spiffe://example.org/ns/default/sa/keystone".to_string()],
-            operator_role: "storage-operator".to_string(),
-            spiffe_path_prefix: "/keystone/storage/".to_string(),
-            trust_domains: vec!["example.org".to_string()],
-            peers: vec![],
-            identities: vec![],
+    fn test_node_selector_needs_a_node_identity() {
+        let cfg = toml_cfg("", true);
+        let RaftTlsConfiguration::Spiffe(spiffe) = &cfg.tls_configuration else {
+            panic!("should be spiffe");
         };
-        assert_eq!(spiffe.own_svid_path(), "/ns/default/sa/keystone");
-        // No identities: the node SVID stays pinned by path.
-        assert_eq!(
-            spiffe.node_selector(),
-            SvidSelector::Path("/ns/default/sa/keystone".to_string())
-        );
+        assert!(spiffe.node_selector().is_err());
     }
 
     #[test]
-    fn test_spiffe_own_svid_path_registration_convention() {
-        use crate::spiffe_wait::SvidSelector;
-        // The devstack shape: no allowed_peer_svids -- the node presents the
-        // registration-convention identity <spiffe_path_prefix>node.
-        let spiffe = SpiffeTls {
-            allowed_peer_svids: vec![],
-            operator_role: "storage-operator".to_string(),
-            spiffe_path_prefix: "/keystone/storage/".to_string(),
-            trust_domains: vec!["cloud.trust.domain".to_string()],
-            peers: vec![],
-            identities: vec![],
-        };
-        assert_eq!(spiffe.own_svid_path(), "/keystone/storage/node");
-        assert_eq!(
-            spiffe.node_selector(),
-            SvidSelector::Path("/keystone/storage/node".to_string())
+    fn test_node_peer_svids_are_node_bindings_only() {
+        let cfg = toml_cfg(
+            "[[peers]]\nsvid = \"spiffe://core.org/iam/node1\"\nroles = [\"node\"]\n\
+             [[peers]]\nsvid = \"spiffe://eval.org/iam/node1\"\nroles = [\"learner\"]\n",
+            true,
         );
-
-        let custom = SpiffeTls {
-            allowed_peer_svids: vec![],
-            operator_role: "storage-operator".to_string(),
-            spiffe_path_prefix: "/custom/raft/".to_string(),
-            trust_domains: vec!["example.org".to_string()],
-            peers: vec![],
-            identities: vec![],
+        let RaftTlsConfiguration::Spiffe(spiffe) = &cfg.tls_configuration else {
+            panic!("should be spiffe");
         };
-        assert_eq!(custom.own_svid_path(), "/custom/raft/node");
-        assert_eq!(
-            custom.node_selector(),
-            SvidSelector::Path("/custom/raft/node".to_string())
-        );
+        assert_eq!(spiffe.node_peer_svids(), ["spiffe://core.org/iam/node1"]);
     }
 
     #[test]
@@ -1961,6 +1806,7 @@ roles = ["reservation-voter"]
             "path": "/tmp",
             "dev_mode": true,
             "trust_domains": "example.org",
+            "peers": [{"svid": "spiffe://example.org/node", "roles": ["node"]}],
             "kek_provider": "transit",
             "transit": base,
         }))
@@ -2099,23 +1945,20 @@ roles = ["reservation-voter"]
             "trust_domains": "example.org",
         });
         if !allowed.is_empty() {
-            v["allowed_peer_svids"] = json!([allowed]);
+            v["peers"] = json!([{ "svid": allowed, "roles": ["node"] }]);
         }
         serde_json::from_value(v).unwrap()
     }
 
     #[test]
-    fn test_prod_spiffe_requires_allowed_peer_svids() {
+    fn test_prod_spiffe_requires_node_peer() {
         let cfg = prod_spiffe_cfg("");
         let err = validator::Validate::validate(&cfg).unwrap_err();
-        assert!(
-            format!("{err:?}").contains("allowed_peer_svids_required"),
-            "{err}"
-        );
+        assert!(format!("{err:?}").contains("node_peers_required"), "{err}");
     }
 
     #[test]
-    fn test_prod_spiffe_with_allowed_peer_svids_ok() {
+    fn test_prod_spiffe_with_node_peer_ok() {
         let cfg = prod_spiffe_cfg("spiffe://example.org/keystone/storage/node");
         assert!(validator::Validate::validate(&cfg).is_ok());
     }
@@ -2153,19 +1996,16 @@ roles = ["reservation-voter"]
         assert!(validator::Validate::validate(&cfg).is_ok());
     }
 
-    fn spiffe_cfg(
-        dev_mode: bool,
-        operator_role: &str,
-        prefix: &str,
-    ) -> DistributedStorageConfiguration {
+    fn spiffe_cfg(dev_mode: bool, operator_role: &str) -> DistributedStorageConfiguration {
         DistributedStorageConfiguration {
             dev_mode,
             tls_configuration: RaftTlsConfiguration::Spiffe(SpiffeTls {
-                allowed_peer_svids: vec!["spiffe://example.org/a".into()],
                 operator_role: operator_role.into(),
-                spiffe_path_prefix: prefix.into(),
                 trust_domains: vec!["example.org".into()],
-                peers: vec![],
+                peers: vec![SvidRoles {
+                    svid: "spiffe://example.org/a".into(),
+                    roles: vec!["node".into()],
+                }],
                 identities: vec![],
             }),
             ..Default::default()
@@ -2179,29 +2019,18 @@ roles = ["reservation-voter"]
 
     #[test]
     fn test_peer_authz_defaults_valid() {
-        let cfg = spiffe_cfg(false, "storage-operator", "/keystone/storage/");
+        let cfg = spiffe_cfg(false, "storage-operator");
         assert!(!has_code(&cfg, "operator_role_invalid"));
-        assert!(!has_code(&cfg, "spiffe_path_prefix_invalid"));
     }
 
     #[test]
     fn test_operator_role_node_or_empty_rejected() {
         for dev in [false, true] {
             for role in ["node", ""] {
-                let cfg = spiffe_cfg(dev, role, "/keystone/storage/");
+                let cfg = spiffe_cfg(dev, role);
                 assert!(has_code(&cfg, "operator_role_invalid"), "{dev} {role:?}");
             }
         }
-    }
-
-    #[test]
-    fn test_spiffe_path_prefix_shape_rejected() {
-        for prefix in ["keystone/storage/", "/keystone/storage", "", "/x"] {
-            let cfg = spiffe_cfg(true, "storage-operator", prefix);
-            assert!(has_code(&cfg, "spiffe_path_prefix_invalid"), "{prefix:?}");
-        }
-        let cfg = spiffe_cfg(true, "storage-operator", "/");
-        assert!(!has_code(&cfg, "spiffe_path_prefix_invalid"));
     }
 
     #[test]

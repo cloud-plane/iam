@@ -360,7 +360,7 @@ is untouched):**
 | File                            | Purpose                                                                                                    |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `devstack/lib/keystone-rs`       | `KEYSTONE_RS_SPIFFE_INTERNAL`/`KEYSTONE_RS_INTERNAL_PORT` tunables (default off); gated `pip_install spiffe protobuf` in `install_keystone_rs` (the WIP patch's `spiffe` extra — LIBS_FROM_GIT's editable install doesn't select extras, current devstack master no longer reads `PYTHON_PACKAGES`, and the only constraint-resolvable spiffe release, 0.1.4, omits `protobuf` from its install_requires); gated `[interface_internal]` iniset in `configure_keystone_rs`; gated `SPIFFE_ENDPOINT_SOCKET=unix://...` export in `start_keystone_rs`'s wrapper; gated `[mapping] cluster_salt` iniset, randomly generated per CI run; gated single-node `[distributed_storage]` iniset (node_id 0 self-bootstrap, loopback raft gRPC, dev_mode + env KEK, SPIFFE mTLS via `trust_domains` — raft gRPC has no plaintext mode) — the mapping provider is raft-only, so without it every `/v4/mappings` call 501s (done) |
-| `tools/devstack-plugin-spire/lib/spire` | `keystone/storage/node` entry (unix:uid selector) — the SVID the raft gRPC interceptor expects for storage peers (path prefix `/keystone/storage/`) (done) |
+| `tools/devstack-plugin-spire/lib/spire` | `keystone/storage/node` entry (unix:uid selector) — the SVID the raft gRPC interceptor expects for storage peers (bound in `peers` and `identities`) (done) |
 | `.github/workflows/devstack.yml` | `devstack-full`: `KEYSTONE_RS_SPIFFE_INTERNAL=True`, `LIBS_FROM_GIT+=keystonemiddleware` pinned to the Gerrit patchset ref, `GLANCE_ENABLE_QUOTAS=False` (key-rs lacks the unified limits API — see "Known gaps"), `[[post-config\|$NOVA_CONF]]` block, n-api restart, mTLS verification steps, global `is_system` SPIFFE ruleset mapping nova-api's own SVID to the `service` role, positive (200) + negative (401) mapped-identity checks (done) |
 | `crates/api-types/src/error_conv.rs` | `MappingProviderError::NoMatchingRule`/`DisabledRuleset` now convert to `KeystoneApiError::UnauthorizedNoContext` (401) instead of falling into the non-exhaustive catch-all 500 — an SVID (or any mapping-authenticated caller) absent from a ruleset is an auth failure, not a server error (done) |
 
@@ -411,11 +411,10 @@ cluster_salt = <openssl rand -hex 32, generated fresh per CI run>
 # loopback-only gRPC listener, dev_mode + env KEK. Raft gRPC has no
 # plaintext mode, so the section selects the SPIFFE mTLS variant
 # (SPIRE is running in this job, and the process already talks to the
-# agent for the internal listener): the raft interceptor accepts peer
-# SVIDs from the trust domain whose path starts with /keystone/storage/
-# or /ns/, and the spire plugin registers keystone/storage/node for
-# that. In a one-member cluster no gRPC traffic actually flows (commits
-# are local), but this is the shape a real cluster would use.
+# agent for the internal listener): the raft interceptor accepts only the
+# SVIDs bound in `peers` (below), and the spire plugin registers
+# keystone/storage/node. In a one-member cluster no gRPC traffic actually
+# flows (commits are local), but this is the shape a real cluster would use.
 [distributed_storage]
 dev_mode = true
 kek_provider = env
@@ -424,15 +423,20 @@ node_cluster_addr = "http://127.0.0.1:8300"
 node_listener_addr = "127.0.0.1:8300"
 trust_domains = "cloud.trust.domain"
 path = "$DATA_DIR/keystone-rs/raft"
+
+# TOML site file (KEYSTONE_SITE_VARS_FILE): INI cannot express these lists.
+[[distributed_storage.peers]]
+svid = "spiffe://cloud.trust.domain/keystone/storage/node"
+roles = ["node"]
+
+[[distributed_storage.identities]]
+svid = "spiffe://cloud.trust.domain/keystone/storage/node"
+roles = ["node"]
 ```
 
-The node pins the SVID it presents for raft mTLS (`PathSvidPicker`): the
-first `allowed_peer_svids` entry's path when that list is set — a
-homogeneous cluster's nodes must each present an identity their peers
-allow, which is the cluster's shared storage identity (the k8s/skaffold
-deployment pins the shared `ns/default/sa/keystone` SVID this way) — or,
-when the list is empty, the registration convention
-`<spiffe_path_prefix>node` (what the devstack SPIRE entry above provides).
+The node pins the SVID it presents for raft mTLS: the `identities` entry for
+the `node` role, matched on the full SPIFFE ID (ADR 0016-v2 addendum, full
+SPIFFE ID bindings).
 Without the pin, a process matching several SPIRE entries would present
 whichever SVID the Workload API returned first, and a wrong pick fails
 peer validation; worse, the spiffe-rs crate retries a picker rejection

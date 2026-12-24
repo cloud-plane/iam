@@ -256,11 +256,9 @@ function _spire_register_static_entries {
     _spire_entry_create_idempotent "spiffe://$SPIRE_TRUST_DOMAIN/service/cinder" "unix:uid:$cinder_uid" "spiffe://$SPIRE_TRUST_DOMAIN/service/cinder"
     _spire_entry_create_idempotent "spiffe://$SPIRE_TRUST_DOMAIN/service/glance" "unix:uid:$glance_uid" "spiffe://$SPIRE_TRUST_DOMAIN/service/glance"
     # Storage-node identity for keystone-rs's raft gRPC when
-    # [distributed_storage] selects SPIFFE mTLS: with no explicit
-    # allowed_peer_svids the raft interceptor only accepts peer SVID paths
-    # <spiffe_path_prefix>node or <spiffe_path_prefix>storage-operator, so
-    # the keystone process needs the storage-node SVID alongside its
-    # /service/... ones.
+    # [distributed_storage] selects SPIFFE mTLS: devstack/lib/keystone-rs
+    # binds this exact SVID in `peers` and `identities`, so the keystone
+    # process needs it alongside its /service/... ones.
     _spire_entry_create_idempotent "spiffe://$SPIRE_TRUST_DOMAIN/keystone/storage/node" "unix:uid:$uid" "spiffe://$SPIRE_TRUST_DOMAIN/keystone/storage/node"
 }
 

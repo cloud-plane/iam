@@ -41,6 +41,9 @@ KEYSTONE_RS_INTERNAL_PORT=${KEYSTONE_RS_INTERNAL_PORT:-8081}
 # with the service (8080), internal (8081), metrics (8099) or OPA (8181)
 # ports.
 KEYSTONE_RS_RAFT_PORT=${KEYSTONE_RS_RAFT_PORT:-8300}
+# TOML site file with the storage SVID bindings. Written only when
+# KEYSTONE_RS_SPIFFE_INTERNAL=True; keystone and keystone-manage both need it.
+KEYSTONE_RS_SITE_FILE=${KEYSTONE_RS_SITE_FILE:-$DATA_DIR/keystone-rs/site.toml}
 
 function install_keystone_rs {
     if [[ -n "$KEYSTONE_RS_BIN_DIR" ]]; then
@@ -154,7 +157,7 @@ function configure_keystone_rs {
         # (spiffe://$SPIRE_TRUST_DOMAIN/keystone/storage/node); pin the API
         # listener to the service identity so it never presents the storage
         # one (or vice versa in the raft gRPC listener, which pins
-        # <spiffe_path_prefix>node itself).
+        # its `identities` SVID itself).
         iniset "$KEYSTONE_RS_CONF" interface_internal svid_path "/service/keystone"
 
         # Admin Unix socket for keystone-manage (mapping rulesets etc.).
@@ -195,12 +198,10 @@ function configure_keystone_rs {
         # (crates/storage/src/network.rs). SPIRE is running in this job, so
         # use its mTLS instead of static certs: the same SPIFFE_ENDPOINT_
         # SOCKET the internal listener uses is already exported by
-        # start_keystone_rs, and the raft interceptor accepts peer SVIDs
-        # from $SPIRE_TRUST_DOMAIN whose path starts with
-        # /keystone/storage/ or /ns/ (the spire plugin registers
-        # keystone/storage/node for that). In a one-member cluster no gRPC
-        # traffic actually flows (commits are local), but this is the shape
-        # a real multi-node cluster would use.
+        # start_keystone_rs; the SVID bindings are written below (the spire
+        # plugin registers keystone/storage/node). In a one-member cluster no
+        # gRPC traffic actually flows (commits are local), but this is the
+        # shape a real multi-node cluster would use.
         # The SQL drivers (identity, catalog, ...) are untouched - the raft
         # store only backs the raft-only domains (mapping, api keys, ...).
         local raft_dir="$DATA_DIR/keystone-rs/raft"
@@ -212,6 +213,18 @@ function configure_keystone_rs {
         iniset "$KEYSTONE_RS_CONF" distributed_storage node_listener_addr "${KEYSTONE_RS_BIND_HOST}:${KEYSTONE_RS_RAFT_PORT}"
         iniset "$KEYSTONE_RS_CONF" distributed_storage trust_domains "$SPIRE_TRUST_DOMAIN"
         iniset "$KEYSTONE_RS_CONF" distributed_storage path "$raft_dir"
+
+        # Storage SVID bindings are lists of tables, which INI cannot express.
+        local node_svid="spiffe://$SPIRE_TRUST_DOMAIN/keystone/storage/node"
+        cat > "$KEYSTONE_RS_SITE_FILE" <<EOF
+[[distributed_storage.peers]]
+svid = "$node_svid"
+roles = ["node"]
+
+[[distributed_storage.identities]]
+svid = "$node_svid"
+roles = ["node"]
+EOF
     fi
 
     _keystone_rs_reroute_apache
@@ -262,6 +275,10 @@ function init_keystone_rs {
         die $LINENO "OPA did not become ready for rust Keystone"
     fi
 
+    if [[ "$KEYSTONE_RS_SPIFFE_INTERNAL" == "True" ]]; then
+        export KEYSTONE_SITE_VARS_FILE=$KEYSTONE_RS_SITE_FILE
+    fi
+
     KEYSTONE_DEV_KEK="$KEYSTONE_RS_DEV_KEK" KEYSTONE_ALLOW_ENV_KEK=1 \
         /usr/local/bin/keystone-manage -c "$KEYSTONE_RS_CONF" db up
 }
@@ -273,17 +290,20 @@ function start_keystone_rs {
     # trying to pass environment through run_process directly.
     local wrapper=/usr/local/bin/keystone-rs-run
     local spiffe_env=""
+    local site_env=""
     if [[ "$KEYSTONE_RS_SPIFFE_INTERNAL" == "True" ]]; then
         # Must be unix:///... - crates/keystone/src/server/listener/
         # spiffe_common.rs rejects any other scheme. $SPIRE_AGENT_SOCKET is
         # already an absolute path, hence the triple slash.
         spiffe_env="export SPIFFE_ENDPOINT_SOCKET=unix://$SPIRE_AGENT_SOCKET"
+        site_env="export KEYSTONE_SITE_VARS_FILE=$KEYSTONE_RS_SITE_FILE"
     fi
     sudo bash -c "cat > $wrapper" <<EOF
 #!/bin/bash
 export KEYSTONE_DEV_KEK=$KEYSTONE_RS_DEV_KEK
 export KEYSTONE_ALLOW_ENV_KEK=1
 $spiffe_env
+$site_env
 exec /usr/local/bin/keystone -c $KEYSTONE_RS_CONF
 EOF
     sudo chmod 0755 "$wrapper"

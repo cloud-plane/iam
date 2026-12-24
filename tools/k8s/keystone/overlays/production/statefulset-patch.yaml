@@ -80,9 +80,17 @@ spec:
               # trust domain (the SPIRE registrations in spire/ use
               # {{ .TrustDomain }} and must match these keystone-side values).
               trust_domains = "example.org"
-              allowed_peer_svids = ["spiffe://example.org/keystone/storage/node"]
               retry_join_nodes = "0=https://keystone-rs-0.${SVC}:8300,1=https://keystone-rs-1.${SVC}:8300,2=https://keystone-rs-2.${SVC}:8300"
               kek_provider = "pkcs11"
+              [[distributed_storage.peers]]
+              svid = "spiffe://example.org/keystone/storage/node"
+              roles = ["node"]
+              [[distributed_storage.peers]]
+              svid = "spiffe://example.org/keystone/storage/storage-operator"
+              roles = ["storage-operator"]
+              [[distributed_storage.identities]]
+              svid = "spiffe://example.org/keystone/storage/node"
+              roles = ["node"]
               [distributed_storage.pkcs11]
               # Vendor PKCS#11 module shipped in (or mounted into) the image.
               pkcs11_module_path = "/usr/lib/pkcs11/libvendor-pkcs11.so"
