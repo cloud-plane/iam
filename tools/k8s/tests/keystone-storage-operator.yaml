@@ -24,8 +24,13 @@ data:
     node_listener_addr = "0.0.0.0:8300"
     path = "/tmp/storage"
     trust_domains = "example.org"
-    allowed_peer_svids = ["spiffe://example.org/keystone/storage/node"]
     dev_mode = true
+    [[distributed_storage.peers]]
+    svid = "spiffe://example.org/keystone/storage/node"
+    roles = ["node"]
+    [[distributed_storage.peers]]
+    svid = "spiffe://example.org/keystone/storage/storage-operator"
+    roles = ["storage-operator"]
 ---
 apiVersion: apps/v1
 kind: Deployment

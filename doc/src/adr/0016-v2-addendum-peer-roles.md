@@ -9,6 +9,10 @@ Accepted
 **Amends:** [ADR 0016-v2](0016-v2-raft-storage.md) §4.1 (SPIFFE mode) and the
 gRPC authorization model.
 
+**Amended by:**
+[Full SPIFFE ID bindings](0016-v2-addendum-full-svid-binding.md), which replaces
+the SPIFFE mode role resolution below.
+
 ## Context
 
 Issue #1303: any peer holding a valid certificate from the trusted CA or trust

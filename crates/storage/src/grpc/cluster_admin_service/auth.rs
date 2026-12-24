@@ -104,9 +104,16 @@ mod tests {
     fn authz() -> PeerAuthz {
         PeerAuthz::spiffe(
             vec!["example.org".into()],
-            "/keystone/storage/".into(),
-            "storage-operator".into(),
-            vec![],
+            std::collections::HashMap::from([
+                (
+                    "spiffe://example.org/keystone/storage/node".to_owned(),
+                    vec![PeerRole::Node],
+                ),
+                (
+                    "spiffe://example.org/keystone/storage/storage-operator".to_owned(),
+                    vec![PeerRole::Operator],
+                ),
+            ]),
         )
     }
 

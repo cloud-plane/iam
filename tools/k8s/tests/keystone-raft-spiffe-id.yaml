@@ -4,8 +4,8 @@
 # ignored (no entry, no status).
 #
 # Keystone StatefulSet pods: every storage node presents the shared `node`
-# role identity (<spiffe_path_prefix>node). Must match
-# distributed_storage.allowed_peer_svids in the skaffold StatefulSet patch.
+# role identity. Must match
+# distributed_storage `peers` and `identities` in the skaffold StatefulSet patch.
 apiVersion: spire.spiffe.io/v1alpha1
 kind: ClusterSPIFFEID
 metadata:

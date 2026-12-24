@@ -14,7 +14,7 @@
 
 //! Peer role authorization for the Raft/Storage gRPC surface (issue #1303).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use tonic::{Request, Status};
 
@@ -96,6 +96,8 @@ pub fn resolve_svid_roles(
             .filter(|(d, p)| !d.is_empty() && !p.is_empty())
             .map(|(d, _)| d)
             .ok_or_else(|| format!("'{}' has no trust domain or no path", b.svid))?;
+        spiffe::SpiffeId::new(&b.svid)
+            .map_err(|e| format!("'{}' is not a valid SPIFFE ID: {e}", b.svid))?;
         if !trust_domains.iter().any(|d| d == domain) {
             return Err(format!(
                 "'{}' is in trust domain '{domain}', which is not in trust_domains",
@@ -154,14 +156,8 @@ pub fn resolve_identities(
 enum Mode {
     Spiffe {
         trust_domains: Vec<String>,
-        path_prefix: String,
-        operator_role: String,
-        allowed_peer_svids: Vec<String>,
-        /// Explicit roles of remote SVIDs (ADR 0045 §11.1), by full SPIFFE ID.
-        /// A listed SVID holds exactly these roles.
+        /// Roles of remote SVIDs, by full SPIFFE ID. An unlisted SVID has none.
         peer_roles: HashMap<String, Vec<PeerRole>>,
-        /// Trust domains with at least one `peer_roles` entry (precomputed).
-        managed_domains: HashSet<String>,
     },
     /// dev_mode-only: no role derivation, every CA-signed peer accepted.
     TlsLegacy,
@@ -293,11 +289,8 @@ impl PeerAuthz {
 
     /// Map a peer identity string (URI SAN) to its roles. Pure; no I/O.
     ///
-    /// In SPIFFE mode an SVID listed in `peers` holds exactly the roles bound
-    /// to it. Otherwise the role-convention path (`<path_prefix><role>`)
-    /// resolves `node` and the operator role only (any other role needs an
-    /// explicit binding, so a path alone can never claim it), and an
-    /// `allowed_peer_svids` entry outside the prefix resolves to `node`.
+    /// In SPIFFE mode an SVID holds exactly the roles `peers` binds to its full
+    /// SPIFFE ID; nothing is derived from the path.
     pub fn roles_of_identity(&self, identity: &str) -> Result<Vec<PeerRole>, Status> {
         match &self.mode {
             Mode::TlsLegacy => Ok(vec![PeerRole::Node]),
@@ -323,51 +316,25 @@ impl PeerAuthz {
             }
             Mode::Spiffe {
                 trust_domains,
-                path_prefix,
-                operator_role,
-                allowed_peer_svids,
                 peer_roles,
-                managed_domains,
             } => {
-                let rest = identity.strip_prefix("spiffe://").ok_or_else(|| {
-                    Status::permission_denied("peer identity is not a SPIFFE URI")
-                })?;
-                let split = rest.find('/').ok_or_else(|| {
-                    Status::permission_denied("SPIFFE ID is missing a path component")
-                })?;
-                let (domain, path) = rest.split_at(split);
+                let (domain, _) = identity
+                    .strip_prefix("spiffe://")
+                    .ok_or_else(|| Status::permission_denied("peer identity is not a SPIFFE URI"))?
+                    .split_once('/')
+                    .ok_or_else(|| {
+                        Status::permission_denied("SPIFFE ID is missing a path component")
+                    })?;
                 if !trust_domains.iter().any(|d| d == domain) {
                     return Err(Status::permission_denied(format!(
                         "SPIFFE trust domain '{domain}' is not allowed"
                     )));
                 }
-                if let Some(roles) = peer_roles.get(identity) {
-                    return Ok(roles.clone());
-                }
-                // A trust domain with explicit bindings is managed by them
-                // alone: a path must not claim `node` or the operator role
-                // there, or a compromised registrar of that domain could mint
-                // one. The exact allow-list below still applies.
-                let managed = managed_domains.contains(domain);
-                // Role-convention path first, then the exact allow-list.
-                if let Some(role) = path
-                    .strip_prefix(path_prefix.as_str())
-                    .filter(|r| !managed && !r.is_empty() && !r.contains('/'))
-                {
-                    let role = role_from_name(role, operator_role)?;
-                    if !matches!(role, PeerRole::Node | PeerRole::Operator) {
-                        return Err(Status::permission_denied(format!(
-                            "role {role:?} cannot be claimed by SPIFFE path; bind it to the SVID in `peers`"
-                        )));
-                    }
-                    return Ok(vec![role]);
-                }
-                if allowed_peer_svids.iter().any(|s| s == identity) {
-                    return Ok(vec![PeerRole::Node]);
-                }
-                Err(Status::permission_denied(format!(
-                    "SPIFFE ID '{identity}' has no authorised storage role"
-                )))
+                peer_roles.get(identity).cloned().ok_or_else(|| {
+                    Status::permission_denied(format!(
+                        "SPIFFE ID '{identity}' has no authorised storage role"
+                    ))
+                })
             }
         }
     }
@@ -382,42 +349,15 @@ impl PeerAuthz {
         }
     }
 
-    /// SPIFFE mode: roles derive from the SPIFFE ID path.
-    pub fn spiffe(
-        trust_domains: Vec<String>,
-        path_prefix: String,
-        operator_role: String,
-        allowed_peer_svids: Vec<String>,
-    ) -> Self {
+    /// SPIFFE mode: roles come from explicit bindings of full SPIFFE IDs (see
+    /// [`resolve_svid_roles`]).
+    pub fn spiffe(trust_domains: Vec<String>, peer_roles: HashMap<String, Vec<PeerRole>>) -> Self {
         Self {
             mode: Mode::Spiffe {
                 trust_domains,
-                path_prefix,
-                operator_role,
-                allowed_peer_svids,
-                peer_roles: HashMap::new(),
-                managed_domains: HashSet::new(),
+                peer_roles,
             },
         }
-    }
-
-    /// Bind explicit roles to remote SVIDs (see [`resolve_svid_roles`]).
-    /// No-op outside SPIFFE mode.
-    pub fn with_peer_roles(mut self, roles: HashMap<String, Vec<PeerRole>>) -> Self {
-        if let Mode::Spiffe {
-            peer_roles,
-            managed_domains,
-            ..
-        } = &mut self.mode
-        {
-            *managed_domains = roles
-                .keys()
-                .filter_map(|k| k.strip_prefix("spiffe://")?.split_once('/'))
-                .map(|(d, _)| d.to_owned())
-                .collect();
-            *peer_roles = roles;
-        }
-        self
     }
 
     /// Legacy permissive TLS mode (dev_mode only): no role checks.
@@ -552,66 +492,45 @@ mod tests {
         assert_eq!(uri_san_from_der(&[0xff, 0x00]), None);
     }
 
-    fn spiffe(allowed: &[&str]) -> PeerAuthz {
+    /// The test node and operator, each bound by full SPIFFE ID.
+    fn spiffe() -> PeerAuthz {
         PeerAuthz::spiffe(
             vec!["example.org".into()],
-            "/keystone/storage/".into(),
-            "storage-operator".into(),
-            allowed.iter().map(|s| s.to_string()).collect(),
+            HashMap::from([
+                (NODE_SAN.to_owned(), vec![PeerRole::Node]),
+                (OP_SAN.to_owned(), vec![PeerRole::Operator]),
+            ]),
         )
     }
 
     #[test]
-    fn node_role_by_path() {
-        let a = spiffe(&[]);
-        assert_eq!(
-            a.role_of_identity("spiffe://example.org/keystone/storage/node")
-                .unwrap(),
-            PeerRole::Node
-        );
+    fn path_alone_grants_no_role() {
+        let a = PeerAuthz::spiffe(vec!["example.org".into()], HashMap::new());
+        for id in [NODE_SAN, OP_SAN] {
+            assert!(a.roles_of_identity(id).is_err(), "{id}");
+        }
     }
 
     #[test]
-    fn operator_role_by_path() {
-        let a = spiffe(&[]);
+    fn role_comes_from_the_binding_whatever_the_path() {
+        let a = mesh(&[
+            ("spiffe://core.org/iam/node1", &["node"]),
+            ("spiffe://eval.org/iam/node1", &["storage-operator"]),
+        ]);
         assert_eq!(
-            a.role_of_identity("spiffe://example.org/keystone/storage/storage-operator")
-                .unwrap(),
+            a.role_of_identity("spiffe://core.org/iam/node1").unwrap(),
+            PeerRole::Node
+        );
+        assert_eq!(
+            a.role_of_identity("spiffe://eval.org/iam/node1").unwrap(),
             PeerRole::Operator
         );
-    }
-
-    #[test]
-    fn allowed_peer_svid_is_node() {
-        let a = spiffe(&["spiffe://example.org/ns/default/sa/keystone"]);
-        assert_eq!(
-            a.role_of_identity("spiffe://example.org/ns/default/sa/keystone")
-                .unwrap(),
-            PeerRole::Node
-        );
-    }
-
-    #[test]
-    fn ns_svid_not_in_allow_list_rejected() {
-        let a = spiffe(&[]);
-        let e = a
-            .role_of_identity("spiffe://example.org/ns/default/sa/other")
-            .unwrap_err();
-        assert_eq!(e.code(), tonic::Code::PermissionDenied);
-    }
-
-    #[test]
-    fn unknown_storage_role_rejected() {
-        let a = spiffe(&[]);
-        assert!(
-            a.role_of_identity("spiffe://example.org/keystone/storage/backup")
-                .is_err()
-        );
+        assert!(a.role_of_identity("spiffe://core.org/iam/node2").is_err());
     }
 
     #[test]
     fn foreign_trust_domain_rejected() {
-        let a = spiffe(&[]);
+        let a = spiffe();
         assert!(
             a.role_of_identity("spiffe://evil.org/keystone/storage/node")
                 .is_err()
@@ -649,7 +568,7 @@ mod tests {
 
     #[test]
     fn is_spiffe_only_in_spiffe_mode() {
-        assert!(spiffe(&[]).is_spiffe());
+        assert!(spiffe().is_spiffe());
         assert!(!PeerAuthz::tls_roles("spiffe://keystone/storage/".into()).is_spiffe());
         assert!(!PeerAuthz::tls_legacy().is_spiffe());
     }
@@ -657,7 +576,7 @@ mod tests {
     #[test]
     fn require_without_identity_denied() {
         // Request carries no peer certs: identity "unknown".
-        let a = spiffe(&[]);
+        let a = spiffe();
         let req = tonic::Request::new(());
         let e = a.require(&req, &[PeerRole::Node]).unwrap_err();
         assert_eq!(e.code(), tonic::Code::PermissionDenied);
@@ -679,21 +598,21 @@ mod tests {
 
     #[test]
     fn authorize_node_vs_operator_only_denied() {
-        let a = spiffe(&[]);
+        let a = spiffe();
         let r = a.authorize(Some(NODE_SAN), NODE_SAN, &[PeerRole::Operator]);
         assert_eq!(code(r), tonic::Code::PermissionDenied);
     }
 
     #[test]
     fn authorize_operator_vs_node_only_denied() {
-        let a = spiffe(&[]);
+        let a = spiffe();
         let r = a.authorize(Some(OP_SAN), OP_SAN, &[PeerRole::Node]);
         assert_eq!(code(r), tonic::Code::PermissionDenied);
     }
 
     #[test]
     fn authorize_operator_vs_node_or_operator_ok() {
-        let a = spiffe(&[]);
+        let a = spiffe();
         let (id, role) = a
             .authorize(Some(OP_SAN), OP_SAN, &[PeerRole::Node, PeerRole::Operator])
             .unwrap();
@@ -705,7 +624,7 @@ mod tests {
     fn authorize_ignores_cn_shaped_identity_without_san() {
         // A cert without URI SAN whose CN looks like an operator SPIFFE ID
         // must never resolve to a role.
-        let a = spiffe(&[]);
+        let a = spiffe();
         let r = a.authorize(None, OP_SAN, &[PeerRole::Operator, PeerRole::Node]);
         assert_eq!(code(r), tonic::Code::PermissionDenied);
 
@@ -728,7 +647,7 @@ mod tests {
 
     #[test]
     fn authorize_empty_allowed_denied_in_all_modes() {
-        let s = spiffe(&[]);
+        let s = spiffe();
         assert_eq!(
             code(s.authorize(Some(NODE_SAN), NODE_SAN, &[])),
             tonic::Code::PermissionDenied
@@ -755,8 +674,8 @@ mod tests {
     }
 
     #[test]
-    fn spiffe_trailing_slash_nested_and_empty_role_rejected() {
-        let a = spiffe(&[]);
+    fn spiffe_near_miss_of_bound_svid_rejected() {
+        let a = spiffe();
         for id in [
             "spiffe://example.org/keystone/storage/node/",
             "spiffe://example.org/keystone/storage/x/node",
@@ -768,7 +687,7 @@ mod tests {
 
     #[test]
     fn spiffe_mode_rejects_non_spiffe_identity() {
-        let a = spiffe(&[]);
+        let a = spiffe();
         assert!(a.role_of_identity("CN=node").is_err());
         assert!(
             a.role_of_identity("https://example.org/keystone/storage/node")
@@ -784,19 +703,6 @@ mod tests {
                 .is_err()
         );
         assert!(a.role_of_identity("spiffe://keystone/storage/").is_err());
-    }
-
-    #[test]
-    fn allow_list_entry_under_prefix_with_unknown_role_denied() {
-        let id = "spiffe://example.org/keystone/storage/backup";
-        let a = spiffe(&[id]);
-        assert!(a.role_of_identity(id).is_err());
-    }
-
-    #[test]
-    fn allow_list_entry_equal_to_operator_path_is_operator() {
-        let a = spiffe(&[OP_SAN]);
-        assert_eq!(a.role_of_identity(OP_SAN).unwrap(), PeerRole::Operator);
     }
 
     #[test]
@@ -954,25 +860,7 @@ mod tests {
     }
 
     fn mesh(entries: &[(&str, &[&str])]) -> PeerAuthz {
-        PeerAuthz::spiffe(
-            vec!["core.org".into(), "eval.org".into()],
-            "/keystone/storage/".into(),
-            "storage-operator".into(),
-            vec![],
-        )
-        .with_peer_roles(peers(entries))
-    }
-
-    #[test]
-    fn extra_roles_cannot_be_claimed_by_path() {
-        let a = spiffe(&[]);
-        for role in EXTRA_ROLES {
-            let Some(name) = role.name() else {
-                continue;
-            };
-            let id = format!("spiffe://example.org/keystone/storage/{name}");
-            assert!(a.roles_of_identity(&id).is_err(), "{name}");
-        }
+        PeerAuthz::spiffe(vec!["core.org".into(), "eval.org".into()], peers(entries))
     }
 
     #[test]
@@ -1009,40 +897,10 @@ mod tests {
                 .unwrap(),
             vec![PeerRole::Node]
         );
-        // Not listed, outside the convention and the allow-list.
+        // Not listed.
         assert!(
             a.roles_of_identity("spiffe://core.org/ns/ks/sa/node-3")
                 .is_err()
-        );
-    }
-
-    #[test]
-    fn binding_overrides_the_path_convention() {
-        // The path says `node`, the binding says `learner`: the binding wins.
-        let svid = "spiffe://eval.org/keystone/storage/node";
-        let a = mesh(&[(svid, &["learner"])]);
-        assert_eq!(a.roles_of_identity(svid).unwrap(), vec![PeerRole::Learner]);
-        // A domain without bindings keeps the convention.
-        assert_eq!(
-            a.roles_of_identity("spiffe://core.org/keystone/storage/node")
-                .unwrap(),
-            vec![PeerRole::Node]
-        );
-    }
-
-    #[test]
-    fn bound_domain_rejects_path_claimed_roles() {
-        let a = mesh(&[("spiffe://eval.org/ns/ks/sa/replica", &["learner"])]);
-        // eval.org has a binding: a path can claim neither node nor operator.
-        for role in ["node", "storage-operator"] {
-            let id = format!("spiffe://eval.org/keystone/storage/{role}");
-            assert!(a.roles_of_identity(&id).is_err(), "{role}");
-        }
-        // core.org has none: the convention still applies there.
-        assert_eq!(
-            a.roles_of_identity("spiffe://core.org/keystone/storage/node")
-                .unwrap(),
-            vec![PeerRole::Node]
         );
     }
 
@@ -1061,6 +919,8 @@ mod tests {
         assert!(bad("core.org/x", &["node"]).is_err());
         assert!(bad("spiffe://core.org", &["node"]).is_err());
         assert!(bad("spiffe://core.org/", &["node"]).is_err());
+        assert!(bad("spiffe://core.org/x/", &["node"]).is_err());
+        assert!(bad("spiffe://core.org/a//b", &["node"]).is_err());
         assert!(bad("spiffe://other.org/x", &["node"]).is_err());
         assert!(bad("spiffe://core.org/x", &[]).is_err());
         assert!(bad("spiffe://core.org/x", &["bogus"]).is_err());

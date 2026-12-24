@@ -27,6 +27,7 @@
 use eyre::{Result, eyre};
 use spiffe::X509Source;
 
+use openstack_keystone_distributed_storage::config::{SpiffeTls, SvidRoles};
 use openstack_keystone_distributed_storage::network::get_spiffe_grpc_channel;
 
 const RAFT_GRPC_ENDPOINT: &str =
@@ -48,16 +49,16 @@ async fn verify_spiffe_svid() -> Result<()> {
 }
 
 /// Build a SPIFFE gRPC channel and call the `Metrics` RPC on the Raft port.
-async fn verify_raft_grpc(trust_domains: &[String]) -> Result<()> {
+async fn verify_raft_grpc(spiffe: &SpiffeTls) -> Result<()> {
     tracing::info!(
         "Connecting to Raft gRPC via SPIFFE mTLS (trust domains: {:?})...",
-        trust_domains
+        spiffe.trust_domains
     );
 
     let grpc_url = RAFT_GRPC_ENDPOINT
         .parse()
         .map_err(|e| eyre!("invalid URI: {e}"))?;
-    let channel = get_spiffe_grpc_channel(grpc_url, trust_domains, None)
+    let channel = get_spiffe_grpc_channel(grpc_url, spiffe, None)
         .await
         .map_err(|e| {
             tracing::error!("SPIFFE gRPC channel creation failed: {e}");
@@ -159,7 +160,21 @@ async fn main() -> Result<()> {
     verify_spiffe_svid().await?;
     tracing::info!("✓ SVID fetched successfully");
 
-    verify_raft_grpc(&trust_domains).await?;
+    // The storage nodes of the test cluster (keystone-raft-spiffe-id.yaml).
+    let spiffe = SpiffeTls {
+        operator_role: "storage-operator".to_string(),
+        peers: trust_domains
+            .iter()
+            .map(|domain| SvidRoles {
+                svid: format!("spiffe://{domain}/keystone/storage/node"),
+                roles: vec!["node".to_string()],
+            })
+            .collect(),
+        identities: Vec::new(),
+        trust_domains,
+    };
+
+    verify_raft_grpc(&spiffe).await?;
     tracing::info!("✓ Raft Metrics via SPIFFE gRPC succeeded");
 
     verify_plain_tls_rejected().await?;

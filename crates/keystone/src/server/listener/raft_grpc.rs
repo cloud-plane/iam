@@ -41,8 +41,7 @@ const PEER_KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(5);
 /// Validate the SPIFFE ID of the peer certificate and resolve its storage role.
 ///
 /// The identity is resolved through [`PeerAuthz::roles_of_identity`]: only
-/// `<spiffe_path_prefix><role>` paths (`node` and the operator role), exact
-/// `allowed_peer_svids` entries and SVIDs bound in `peers` are accepted.
+/// SVIDs bound in `peers` are accepted.
 /// Per-RPC role enforcement stays in the service handlers; this is a coarse
 /// gate rejecting unknown identities early.
 ///
@@ -132,17 +131,9 @@ pub async fn start_raft_app(
     match &ds.tls_configuration {
         RaftTlsConfiguration::Spiffe(spiffe_cfg) => {
             let trust_domains = spiffe_cfg.trust_domains.clone();
-            let allowed_peer_svids = spiffe_cfg.allowed_peer_svids.clone();
-            let spiffe_path_prefix = spiffe_cfg.spiffe_path_prefix.clone();
-
-            // This node's own storage identity: the `identities` entry that
-            // serves the `node` role (pinned by full SPIFFE ID), else the
-            // first `allowed_peer_svids` entry (the identity every peer
-            // requires of this node in a homogeneous cluster) or the
-            // `<spiffe_path_prefix>node` registration convention (legacy,
-            // path-pinned). Pinning it keeps the listener from presenting some
-            // other SVID the process also holds.
-            let node_svid = spiffe_cfg.node_selector();
+            // This node's own storage identity, pinned by full SPIFFE ID so
+            // the listener never presents another SVID the process holds.
+            let node_svid = spiffe_cfg.node_selector().map_err(|e| eyre!(e))?;
 
             let server_config = match spiffe_common::build_spiffe_config(
                 cancel_token.clone(),
@@ -159,22 +150,15 @@ pub async fn start_raft_app(
             let listener = TcpListener::bind(grpc_addr).await?;
 
             let interceptor = SpiffeIdInterceptor {
-                authz: Arc::new(
-                    PeerAuthz::spiffe(
-                        trust_domains,
-                        spiffe_path_prefix,
-                        spiffe_cfg.operator_role.clone(),
-                        allowed_peer_svids,
+                authz: Arc::new(PeerAuthz::spiffe(
+                    trust_domains,
+                    resolve_svid_roles(
+                        &spiffe_cfg.peers,
+                        &spiffe_cfg.trust_domains,
+                        &spiffe_cfg.operator_role,
                     )
-                    .with_peer_roles(
-                        resolve_svid_roles(
-                            &spiffe_cfg.peers,
-                            &spiffe_cfg.trust_domains,
-                            &spiffe_cfg.operator_role,
-                        )
-                        .map_err(|e| eyre!("invalid peers: {e}"))?,
-                    ),
-                ),
+                    .map_err(|e| eyre!("invalid peers: {e}"))?,
+                )),
             };
 
             let mut server = tonic::transport::Server::builder()
@@ -282,14 +266,17 @@ mod tests {
     use openstack_keystone_distributed_storage::grpc::authz::PeerRole;
     use rcgen::{CertificateParams, DistinguishedName, SanType};
 
-    fn authz(trust_domains: &[&str], prefix: &str, allowed: &[&str]) -> PeerAuthz {
+    fn authz(trust_domains: &[&str], bindings: &[(&str, PeerRole)]) -> PeerAuthz {
         PeerAuthz::spiffe(
             trust_domains.iter().map(|s| s.to_string()).collect(),
-            prefix.to_string(),
-            "storage-operator".into(),
-            allowed.iter().map(|s| s.to_string()).collect(),
+            bindings
+                .iter()
+                .map(|(svid, role)| (svid.to_string(), vec![*role]))
+                .collect(),
         )
     }
+
+    const NODE: &str = "spiffe://example.org/iam/node1";
 
     fn generate_spiffe_cert(
         trust_domain: &str,
@@ -307,17 +294,17 @@ mod tests {
     }
 
     #[test]
-    fn test_spiffe_id_valid() {
-        let a = authz(&["example.org"], "/keystone/storage/", &[]);
-        let cert = generate_spiffe_cert("example.org", "/keystone/storage/node");
+    fn test_spiffe_id_bound_svid_accepted() {
+        let a = authz(&["example.org"], &[(NODE, PeerRole::Node)]);
+        let cert = generate_spiffe_cert("example.org", "/iam/node1");
         let certs = Some(Arc::new(vec![cert]));
         assert_eq!(validate_spiffe_id(certs, &a).unwrap(), vec![PeerRole::Node]);
     }
 
     #[test]
     fn test_spiffe_id_unauthorized_trust_domain() {
-        let a = authz(&["example.org"], "/keystone/storage/", &[]);
-        let cert = generate_spiffe_cert("evil.org", "/keystone/storage/node");
+        let a = authz(&["example.org"], &[(NODE, PeerRole::Node)]);
+        let cert = generate_spiffe_cert("evil.org", "/iam/node1");
         let certs = Some(Arc::new(vec![cert]));
         let err = validate_spiffe_id(certs, &a).unwrap_err();
         assert_eq!(err.code(), tonic::Code::PermissionDenied);
@@ -325,72 +312,20 @@ mod tests {
     }
 
     #[test]
-    fn test_spiffe_id_custom_prefix_configured() {
-        // A cluster that sets a non-default `spiffe_path_prefix` must have it
-        // enforced here, not the `/keystone/storage/` literal.
-        let a = authz(&["example.org"], "/custom/raft/", &[]);
-        let cert = generate_spiffe_cert("example.org", "/custom/raft/node");
-        let certs = Some(Arc::new(vec![cert]));
-        assert!(validate_spiffe_id(certs, &a).is_ok());
-    }
-
-    #[test]
-    fn test_spiffe_id_default_prefix_rejected_when_custom_configured() {
-        let a = authz(&["example.org"], "/custom/raft/", &[]);
-        let cert = generate_spiffe_cert("example.org", "/keystone/storage/node");
-        let certs = Some(Arc::new(vec![cert]));
-        let err = validate_spiffe_id(certs, &a).unwrap_err();
-        assert_eq!(err.code(), tonic::Code::PermissionDenied);
-        assert!(err.message().contains("has no authorised storage role"));
-    }
-
-    #[test]
-    fn test_spiffe_id_invalid_path() {
-        let a = authz(&["example.org"], "/keystone/storage/", &[]);
-        let cert = generate_spiffe_cert("example.org", "/admin/delete");
-        let certs = Some(Arc::new(vec![cert]));
-        let err = validate_spiffe_id(certs, &a).unwrap_err();
-        assert_eq!(err.code(), tonic::Code::PermissionDenied);
-        assert!(err.message().contains("has no authorised storage role"));
-    }
-
-    #[test]
-    fn test_spiffe_id_standard_spire_path_rejected_without_allow_list() {
-        // The `/ns/<ns>/sa/<sa>` fallback no longer exists.
-        let a = authz(&["example.org"], "/keystone/storage/", &[]);
-        let cert = generate_spiffe_cert("example.org", "/ns/default/sa/keystone");
-        let certs = Some(Arc::new(vec![cert]));
-        let err = validate_spiffe_id(certs, &a).unwrap_err();
-        assert_eq!(err.code(), tonic::Code::PermissionDenied);
-        assert!(err.message().contains("has no authorised storage role"));
-    }
-
-    #[test]
-    fn test_spiffe_id_standard_spire_path_accepted_when_listed() {
-        let a = authz(
-            &["example.org"],
-            "/keystone/storage/",
-            &["spiffe://example.org/ns/default/sa/keystone"],
-        );
-        let cert = generate_spiffe_cert("example.org", "/ns/default/sa/keystone");
-        let certs = Some(Arc::new(vec![cert]));
-        assert_eq!(validate_spiffe_id(certs, &a).unwrap(), vec![PeerRole::Node]);
-    }
-
-    #[test]
-    fn test_spiffe_id_operator_accepted_and_resolves_operator() {
-        let a = authz(&["example.org"], "/keystone/storage/", &[]);
-        let cert = generate_spiffe_cert("example.org", "/keystone/storage/storage-operator");
-        let certs = Some(Arc::new(vec![cert]));
-        assert_eq!(
-            validate_spiffe_id(certs, &a).unwrap(),
-            vec![PeerRole::Operator]
-        );
+    fn test_spiffe_id_unbound_svid_rejected() {
+        let a = authz(&["example.org"], &[(NODE, PeerRole::Node)]);
+        for path in ["/iam/node2", "/keystone/storage/node"] {
+            let cert = generate_spiffe_cert("example.org", path);
+            let certs = Some(Arc::new(vec![cert]));
+            let err = validate_spiffe_id(certs, &a).unwrap_err();
+            assert_eq!(err.code(), tonic::Code::PermissionDenied);
+            assert!(err.message().contains("has no authorised storage role"));
+        }
     }
 
     #[test]
     fn test_spiffe_id_no_certs() {
-        let a = authz(&["example.org"], "/keystone/storage/", &[]);
+        let a = authz(&["example.org"], &[]);
         let err = validate_spiffe_id(None, &a).unwrap_err();
         assert_eq!(err.code(), tonic::Code::PermissionDenied);
         assert!(err.message().contains("no peer certificate"));
@@ -398,7 +333,7 @@ mod tests {
 
     #[test]
     fn test_spiffe_id_empty_chain() {
-        let a = authz(&["example.org"], "/keystone/storage/", &[]);
+        let a = authz(&["example.org"], &[]);
         let certs = Some(Arc::new(vec![]));
         let err = validate_spiffe_id(certs, &a).unwrap_err();
         assert_eq!(err.code(), tonic::Code::PermissionDenied);
@@ -407,7 +342,7 @@ mod tests {
 
     #[test]
     fn test_spiffe_id_invalid_cert() {
-        let a = authz(&["example.org"], "/keystone/storage/", &[]);
+        let a = authz(&["example.org"], &[]);
         let certs = Some(Arc::new(vec![rustls::pki_types::CertificateDer::from(
             vec![0x00, 0x01],
         )]));
@@ -434,7 +369,10 @@ mod tests {
         let key = KeyPair::generate().unwrap();
         let cert = params.self_signed(&key).unwrap().der().clone();
         let certs = Some(Arc::new(vec![cert]));
-        let a = authz(&["example.org"], "/keystone/storage/", &[]);
+        let a = authz(
+            &["example.org"],
+            &[("spiffe://example.org/keystone/storage/node", PeerRole::Node)],
+        );
         let err = validate_spiffe_id(certs, &a).unwrap_err();
         assert_eq!(err.code(), tonic::Code::PermissionDenied);
         assert!(
@@ -442,15 +380,5 @@ mod tests {
             "unexpected error: {}",
             err.message()
         );
-    }
-
-    #[test]
-    fn test_spiffe_id_multiple_trust_domains() {
-        let a = authz(&["example.org", "example.net"], "/keystone/storage/", &[]);
-        let cert_1 = generate_spiffe_cert("example.org", "/keystone/storage/node");
-        let cert_2 = generate_spiffe_cert("example.net", "/keystone/storage/node");
-
-        assert!(validate_spiffe_id(Some(Arc::new(vec![cert_1])), &a).is_ok());
-        assert!(validate_spiffe_id(Some(Arc::new(vec![cert_2])), &a).is_ok());
     }
 }

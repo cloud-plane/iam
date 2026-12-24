@@ -317,18 +317,10 @@ async fn serve_feed(node: &Arc<InstanceHolder>, port: u16, svid: &str) -> Result
     use openstack_keystone_distributed_storage::grpc::authz::{PeerAuthz, PeerRole};
     use openstack_keystone_distributed_storage::protobuf::raft::feed_service_server::FeedServiceServer;
 
-    let authz = Arc::new(
-        PeerAuthz::spiffe(
-            vec!["keystone".into()],
-            "/storage/".into(),
-            "storage-operator".into(),
-            vec![],
-        )
-        .with_peer_roles(std::collections::HashMap::from([(
-            svid.to_owned(),
-            vec![PeerRole::FeedConsumer],
-        )])),
-    );
+    let authz = Arc::new(PeerAuthz::spiffe(
+        vec!["keystone".into()],
+        std::collections::HashMap::from([(svid.to_owned(), vec![PeerRole::FeedConsumer])]),
+    ));
     let svc = FeedServiceServer::new(node.storage.feed_service_with_authz(authz));
     let addr = get_addr_with_port(1, port);
     let tls = openstack_keystone_distributed_storage::network::get_server_tls_config(&node.config)?;

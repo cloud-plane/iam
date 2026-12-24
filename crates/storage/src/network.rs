@@ -84,25 +84,19 @@ pub enum RaftTlsClient {
 /// (ADR 0045 §11.1).
 ///
 /// A connection is made on behalf of a [`PeerRole`] and presents the SVID
-/// configured for that role. A node that configures no `identities` has one
-/// fallback configuration that serves every role.
+/// configured for that role.
 pub struct SpiffeClients {
     by_role: std::collections::HashMap<PeerRole, Arc<rustls::ClientConfig>>,
-    fallback: Option<Arc<rustls::ClientConfig>>,
 }
 
 impl SpiffeClients {
     /// Configuration presenting the SVID used for `role`.
     fn for_role(&self, role: PeerRole) -> Result<Arc<rustls::ClientConfig>, StoreError> {
-        self.by_role
-            .get(&role)
-            .or(self.fallback.as_ref())
-            .cloned()
-            .ok_or_else(|| {
-                StoreError::Other(eyre::eyre!(
-                    "no SPIFFE identity is configured for role {role:?}"
-                ))
-            })
+        self.by_role.get(&role).cloned().ok_or_else(|| {
+            StoreError::Other(eyre::eyre!(
+                "no SPIFFE identity is configured for role {role:?}"
+            ))
+        })
     }
 }
 
@@ -947,13 +941,19 @@ pub fn get_server_tls_config(
 // SPIFFE mTLS helpers (Spiffe variant of RaftTlsConfiguration — ADR 0016-v2)
 // ---------------------------------------------------------------------------
 
+/// Accept as server only the SVIDs `peers` binds to the `node` role.
+fn server_authorizer(spiffe: &crate::config::SpiffeTls) -> Result<authorizer::Exact, StoreError> {
+    authorizer::exact(spiffe.node_peer_svids())
+        .map_err(|e| StoreError::Other(eyre::eyre!("invalid peers: {e}")))
+}
+
 /// Build a `rustls::ClientConfig` presenting the SVID chosen by `selector`.
 ///
 /// SVID rotation is managed internally by `spiffe-rustls`'s `MaterialWatcher`;
 /// no separate watcher task is needed.
 async fn spiffe_client_config(
     purpose: &str,
-    trust_domains: &[String],
+    spiffe: &crate::config::SpiffeTls,
     selector: SvidSelector,
 ) -> Result<Arc<rustls::ClientConfig>, StoreError> {
     let source = crate::spiffe_wait::wait_for_spiffe_source(
@@ -964,10 +964,7 @@ async fn spiffe_client_config(
     .map_err(StoreError::Other)?;
 
     let mut rustls_config = mtls_client(source)
-        .authorize(
-            authorizer::trust_domains(trust_domains.to_vec())
-                .map_err(|e| StoreError::Other(eyre::eyre!("Invalid SPIFFE trust domain: {e}")))?,
-        )
+        .authorize(server_authorizer(spiffe)?)
         .build()
         .map_err(|e| StoreError::Other(eyre::eyre!("Failed to build SPIFFE rustls config: {e}")))?;
 
@@ -980,32 +977,20 @@ async fn spiffe_client_config(
 
 /// Initialize a SPIFFE-backed [`RaftTlsClient`] for Raft peer connections.
 ///
-/// With `identities` configured, one client configuration is built per
-/// identity, pinned by its full SPIFFE ID, and each role is served by the
-/// identity listing it. Without them, a single configuration pinned by the
-/// legacy `own_svid_path` serves every role.
+/// One client configuration is built per `identities` entry, pinned by its
+/// full SPIFFE ID, and each role is served by the identity listing it.
 async fn init_spiffe_raft_tls(
     spiffe: &crate::config::SpiffeTls,
 ) -> Result<RaftTlsClient, StoreError> {
+    spiffe
+        .node_selector()
+        .map_err(|e| StoreError::Other(eyre::eyre!(e)))?;
     let by_svid_role = resolve_identities(
         &spiffe.identities,
         &spiffe.trust_domains,
         &spiffe.operator_role,
     )
     .map_err(|e| StoreError::Other(eyre::eyre!("invalid identities: {e}")))?;
-
-    if by_svid_role.is_empty() {
-        let cfg = spiffe_client_config(
-            "Raft peer mTLS client",
-            &spiffe.trust_domains,
-            SvidSelector::Path(spiffe.own_svid_path()),
-        )
-        .await?;
-        return Ok(RaftTlsClient::Spiffe(Arc::new(SpiffeClients {
-            by_role: Default::default(),
-            fallback: Some(cfg),
-        })));
-    }
 
     // Only the `node` identity is used for outbound traffic so far: no caller
     // dials with another role yet (`channel_as`/`connect_as`).
@@ -1024,7 +1009,7 @@ async fn init_spiffe_raft_tls(
             None => {
                 let cfg = spiffe_client_config(
                     "Raft peer mTLS client",
-                    &spiffe.trust_domains,
+                    spiffe,
                     SvidSelector::Id(svid.clone()),
                 )
                 .await?;
@@ -1034,10 +1019,7 @@ async fn init_spiffe_raft_tls(
         };
         by_role.insert(role, cfg);
     }
-    Ok(RaftTlsClient::Spiffe(Arc::new(SpiffeClients {
-        by_role,
-        fallback: None,
-    })))
+    Ok(RaftTlsClient::Spiffe(Arc::new(SpiffeClients { by_role })))
 }
 
 /// Build a gRPC [`Channel`] to `target_addr` using SPIFFE mTLS.
@@ -1051,12 +1033,12 @@ async fn init_spiffe_raft_tls(
 /// workload holding a single SVID.
 pub async fn get_spiffe_grpc_channel(
     target_addr: http::Uri,
-    trust_domains: &[String],
+    spiffe: &crate::config::SpiffeTls,
     svid: Option<SvidSelector>,
 ) -> Result<Channel, StoreError> {
     let tls = match svid {
         Some(selector) => {
-            spiffe_client_config("Raft gRPC client channel", trust_domains, selector).await?
+            spiffe_client_config("Raft gRPC client channel", spiffe, selector).await?
         }
         None => {
             let source = crate::spiffe_wait::wait_for_spiffe_source(
@@ -1066,11 +1048,7 @@ pub async fn get_spiffe_grpc_channel(
             .await
             .map_err(StoreError::Other)?;
             let mut cfg = mtls_client(source)
-                .authorize(
-                    authorizer::trust_domains(trust_domains.to_vec()).map_err(|e| {
-                        StoreError::Other(eyre::eyre!("Invalid SPIFFE trust domain: {e}"))
-                    })?,
-                )
+                .authorize(server_authorizer(spiffe)?)
                 .build()
                 .map_err(|e| {
                     StoreError::Other(eyre::eyre!("Failed to build SPIFFE rustls config: {e}"))
@@ -1133,9 +1111,7 @@ pub async fn init_tls_watcher_with(
     };
 
     if let RaftTlsConfiguration::Spiffe(spiffe_cfg) = &ds.tls_configuration {
-        // Present the configured identity per role (or the node's own legacy
-        // identity: first allowed peer SVID, else the
-        // `<spiffe_path_prefix>node` convention), never some other SVID the
+        // Present the configured identity per role, never some other SVID the
         // process happens to also hold.
         return init_spiffe_raft_tls(spiffe_cfg).await;
     }
@@ -1391,29 +1367,40 @@ mod spiffe_clients_tests {
     }
 
     #[test]
-    fn for_role_prefers_the_role_binding() {
-        let node_cfg = client_config();
+    fn for_role_returns_the_role_binding() {
         let voter_cfg = client_config();
         let clients = SpiffeClients {
             by_role: std::collections::HashMap::from([(PeerRole::Voter, voter_cfg.clone())]),
-            fallback: Some(node_cfg.clone()),
         };
         assert!(Arc::ptr_eq(
             &clients.for_role(PeerRole::Voter).unwrap(),
             &voter_cfg
         ));
-        assert!(Arc::ptr_eq(
-            &clients.for_role(PeerRole::Node).unwrap(),
-            &node_cfg
-        ));
+        assert!(clients.for_role(PeerRole::Node).is_err());
     }
 
     #[test]
-    fn for_role_errors_when_nothing_serves_the_role() {
-        let clients = SpiffeClients {
-            by_role: Default::default(),
-            fallback: None,
+    fn server_authorizer_accepts_node_peers_only() {
+        use crate::config::{SpiffeTls, SvidRoles};
+        use spiffe_rustls::authorizer::Authorizer;
+
+        let bind = |svid: &str, role: &str| SvidRoles {
+            svid: svid.into(),
+            roles: vec![role.into()],
         };
-        assert!(clients.for_role(PeerRole::Node).is_err());
+        let spiffe = SpiffeTls {
+            operator_role: "storage-operator".into(),
+            trust_domains: vec!["core.org".into()],
+            peers: vec![
+                bind("spiffe://core.org/iam/node1", "node"),
+                bind("spiffe://core.org/iam/learner", "learner"),
+            ],
+            identities: vec![],
+        };
+        let authorizer = server_authorizer(&spiffe).unwrap();
+        let accepts = |id: &str| authorizer.authorize(&spiffe::SpiffeId::new(id).unwrap());
+        assert!(accepts("spiffe://core.org/iam/node1"));
+        assert!(!accepts("spiffe://core.org/iam/learner"));
+        assert!(!accepts("spiffe://core.org/iam/other"));
     }
 }
