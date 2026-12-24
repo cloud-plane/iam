@@ -337,6 +337,37 @@ pub const TLS_CLIENT_AUTH: &str = "tls_client_auth";
 /// matched against the client's `spiffe_ids`.
 pub const PRIVATE_KEY_JWT: &str = "private_key_jwt";
 
+/// The client secret is sent in an HTTP Basic header (RFC 6749 §2.3.1).
+pub const CLIENT_SECRET_BASIC: &str = "client_secret_basic";
+/// The client secret is sent in the request body.
+pub const CLIENT_SECRET_POST: &str = "client_secret_post";
+/// Public client, which has no secret.
+pub const NO_CLIENT_AUTH: &str = "none";
+
+/// A client with a secret registers one of the two secret methods, and a
+/// public client registers `none`.
+fn validate_token_endpoint_auth_method(
+    method: &str,
+    confidential: bool,
+) -> Result<(), Oauth2ClientProviderError> {
+    let valid = if confidential {
+        method == CLIENT_SECRET_BASIC || method == CLIENT_SECRET_POST
+    } else {
+        method == NO_CLIENT_AUTH
+    };
+    if valid {
+        return Ok(());
+    }
+    Err(Oauth2ClientProviderError::Validation(format!(
+        "token_endpoint_auth_method must be {}",
+        if confidential {
+            "`client_secret_basic` or `client_secret_post` for a confidential client"
+        } else {
+            "`none` for a public client"
+        }
+    )))
+}
+
 /// Whether `method` authenticates by a SPIFFE identity (no client secret).
 pub fn is_spiffe_auth_method(method: &str) -> bool {
     method == TLS_CLIENT_AUTH || method == PRIVATE_KEY_JWT
@@ -612,6 +643,7 @@ impl Oauth2ClientApi for Oauth2ClientService {
             validate_mtls_client(&data.grant_types, &data.redirect_uris)?;
         } else {
             validate_require_pkce(data.require_pkce, confidential)?;
+            validate_token_endpoint_auth_method(&data.token_endpoint_auth_method, confidential)?;
         }
         validate_post_logout_redirect_uris(&data.post_logout_redirect_uris, confidential)?;
         validate_logout_endpoint(
@@ -1880,7 +1912,11 @@ mod tests {
         let state = get_mocked_state(None, None).await;
         let ctx = ExecutionContext::internal(&state);
 
-        let (created, secret) = service.create(&ctx, sample_create(), false).await.unwrap();
+        let data = OAuth2ClientResourceCreate {
+            token_endpoint_auth_method: NO_CLIENT_AUTH.into(),
+            ..sample_create()
+        };
+        let (created, secret) = service.create(&ctx, data, false).await.unwrap();
         assert!(created.client_secret_hash.is_none());
         assert!(secret.is_none());
     }
@@ -2473,6 +2509,24 @@ mod tests {
             assert!(
                 validate_redirect_uris(&[uri.into()], false).is_err(),
                 "{uri}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_token_endpoint_auth_method_must_fit_the_client() {
+        for (method, confidential, ok) in [
+            (CLIENT_SECRET_BASIC, true, true),
+            (CLIENT_SECRET_POST, true, true),
+            (NO_CLIENT_AUTH, false, true),
+            (NO_CLIENT_AUTH, true, false),
+            (CLIENT_SECRET_BASIC, false, false),
+            ("private_key_pem", true, false),
+        ] {
+            assert_eq!(
+                validate_token_endpoint_auth_method(method, confidential).is_ok(),
+                ok,
+                "{method} confidential={confidential}"
             );
         }
     }

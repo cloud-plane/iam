@@ -97,7 +97,11 @@ creates additional delegation rights from request parameters.
 | `resource` | Not implemented. Any occurrence, including empty or repeated values, returns `invalid_target`. |
 | `actor_token`, `actor_token_type` | Not implemented as request parameters. Supplying either, even empty, returns `invalid_request`. SVID-based actor authentication remains part of the on-behalf-of flow. |
 
-For example, a secret-authenticated exchange uses this form body (values must
+Send the client secret the way the client is registered: in an HTTP Basic
+header for `client_secret_basic`, or in the body for `client_secret_post`. The
+token endpoint refuses the other way with `invalid_client`.
+
+For example, a `client_secret_post` exchange uses this form body (values must
 be form-encoded by the client):
 
 ```text
