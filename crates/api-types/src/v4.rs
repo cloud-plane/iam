@@ -22,6 +22,7 @@ pub mod oauth2_consent;
 pub mod oauth2_key;
 pub mod oauth2_revocation;
 pub mod oauth2_settings;
+pub mod operator_approval;
 pub mod scim_realm;
 pub mod service_grant;
 pub mod token_restriction;

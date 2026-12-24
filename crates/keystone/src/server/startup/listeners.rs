@@ -33,6 +33,7 @@ use crate::api;
 use crate::config::{Interface, ListenerConfig};
 use crate::server::http_metrics::{HttpMetrics, record_http_metrics};
 use crate::server::listener::{spiffe_tls, spiffe_tls_uds};
+use crate::server::operator_approval::AdminApp;
 use openstack_keystone_telemetry::metrics::MetricsPipeline;
 
 /// Start the public HTTP REST API listener.
@@ -180,7 +181,7 @@ pub async fn spawn_metrics(
 
 /// Start the SPIFFE mTLS listener on the admin Unix-domain-socket interface,
 /// when configured.
-pub fn spawn_admin(startup: &Startup, app: Router, handles: &mut JoinSet<()>) {
+pub fn spawn_admin(startup: &Startup, app: AdminApp, handles: &mut JoinSet<()>) {
     let Some(admin_if) = &startup.cfg.interface_admin else {
         return;
     };
@@ -192,6 +193,9 @@ pub fn spawn_admin(startup: &Startup, app: Router, handles: &mut JoinSet<()>) {
         uid: admin_if.listener.peer_uid,
         gid: admin_if.listener.peer_gid,
     };
+
+    // ADR 0050: the type guarantees that the application is gated.
+    let app = app.into_router();
 
     handles.spawn(async move {
         let cancel_token = rest_cancel_token.clone();

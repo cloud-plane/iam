@@ -19,10 +19,11 @@ use eyre::Result;
 use reqwest::{Client, StatusCode, Url};
 
 use openstack_keystone_api_types::v3::service::*;
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client, print_single};
 
 /// Create a new catalog service.
 ///
@@ -119,7 +120,7 @@ impl CreateCommand {
 #[async_trait]
 impl PerformAction for CreateCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Catalog)).await?;
         let created = self.create_with_client(&client, ADMIN_BASE_URL).await?;
 
         print_single(&created);
@@ -133,6 +134,7 @@ mod tests {
     use httpmock::{Method, MockServer};
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     fn command(r#type: &str, name: Option<&str>) -> CreateCommand {
         CreateCommand {
@@ -156,7 +158,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_service() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         mock_empty_lookup(&server, "identity-rs");
         server.mock(|when, then| {
@@ -180,7 +182,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_service_without_name() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         mock_empty_lookup(&server, "identity-rs");
         server.mock(|when, then| {
@@ -202,7 +204,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_service_error() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         mock_empty_lookup(&server, "identity-rs");
         server.mock(|when, then| {
@@ -219,7 +221,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_service_already_exists() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -244,7 +246,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_service_conflict_refetches() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         // Lookup stays empty both times (no concurrent creator actually won
         // the race in this test double), so the post-conflict refetch is

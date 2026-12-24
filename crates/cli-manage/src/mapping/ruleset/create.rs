@@ -23,10 +23,11 @@ use reqwest::{Client, StatusCode};
 use openstack_keystone_api_types::v4::mapping::{
     MappingRuleSet, MappingRuleSetCreate, MappingRuleSetCreateRequest, MappingRuleSetResponse,
 };
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single, read_json_file};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client, print_single, read_json_file};
 
 /// Create a new mapping ruleset.
 ///
@@ -80,7 +81,7 @@ impl CreateCommand {
 #[async_trait]
 impl PerformAction for CreateCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Mapping)).await?;
         let created = self.create_with_client(&client, ADMIN_BASE_URL).await?;
         print_single(&created);
         Ok(())
@@ -93,6 +94,7 @@ mod tests {
     use tempfile::NamedTempFile;
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     fn write_payload(json: &serde_json::Value) -> NamedTempFile {
         let file = NamedTempFile::new().expect("create temp file");
@@ -121,7 +123,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_ruleset() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Mapping).await;
 
         server.mock(|when, then| {
             when.method(Method::POST).path("/v4/mappings/rulesets");
@@ -153,7 +155,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_ruleset_mapping_id_override() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Mapping).await;
 
         server.mock(|when, then| {
             when.method(Method::POST)
@@ -197,7 +199,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_ruleset_error() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Mapping).await;
 
         server.mock(|when, then| {
             when.method(Method::POST).path("/v4/mappings/rulesets");

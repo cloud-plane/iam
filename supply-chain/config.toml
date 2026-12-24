@@ -511,6 +511,14 @@ criteria = "safe-to-deploy"
 version = "0.4.6"
 criteria = "safe-to-deploy"
 
+[[exemptions.curve25519-dalek]]
+version = "5.1.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.curve25519-dalek-derive]]
+version = "0.1.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.darling]]
 version = "0.20.11"
 criteria = "safe-to-deploy"
@@ -599,6 +607,10 @@ criteria = "safe-to-deploy"
 version = "0.20.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.des]]
+version = "0.9.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.digest]]
 version = "0.10.7"
 criteria = "safe-to-deploy"
@@ -637,6 +649,14 @@ criteria = "safe-to-deploy"
 
 [[exemptions.ecdsa]]
 version = "0.17.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.ed25519]]
+version = "3.0.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.ed25519-dalek]]
+version = "3.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.either]]
@@ -915,6 +935,10 @@ criteria = "safe-to-deploy"
 version = "0.1.0-rc.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.keccak]]
+version = "0.2.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.kqueue]]
 version = "1.2.1"
 criteria = "safe-to-deploy"
@@ -1067,12 +1091,20 @@ criteria = "safe-to-deploy"
 version = "0.9.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.ml-dsa]]
+version = "0.1.3"
+criteria = "safe-to-deploy"
+
 [[exemptions.mockall]]
 version = "0.15.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.mockall_derive]]
 version = "0.15.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.module-lattice]]
+version = "0.2.7"
 criteria = "safe-to-deploy"
 
 [[exemptions.msvc_spectre_libs]]
@@ -1321,6 +1353,10 @@ criteria = "safe-to-run"
 
 [[exemptions.pluralizer]]
 version = "0.5.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.poly1305]]
+version = "0.9.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.polyval]]
@@ -1671,6 +1707,10 @@ criteria = "safe-to-deploy"
 version = "0.11.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.shake]]
+version = "0.1.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.signal-hook-registry]]
 version = "1.4.8"
 criteria = "safe-to-deploy"
@@ -1731,6 +1771,10 @@ criteria = "safe-to-deploy"
 version = "0.8.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.sponge-cursor]]
+version = "0.1.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.sqlx]]
 version = "0.9.0"
 criteria = "safe-to-deploy"
@@ -1757,6 +1801,22 @@ criteria = "safe-to-deploy"
 
 [[exemptions.sqlx-sqlite]]
 version = "0.9.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.ssh-cipher]]
+version = "0.4.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.ssh-derive]]
+version = "0.4.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.ssh-encoding]]
+version = "0.4.3"
+criteria = "safe-to-deploy"
+
+[[exemptions.ssh-key]]
+version = "0.7.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.stable_deref_trait]]

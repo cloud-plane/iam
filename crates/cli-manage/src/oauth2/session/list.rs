@@ -18,10 +18,13 @@ use color_eyre::{Report, eyre::WrapErr};
 use reqwest::Client;
 
 use openstack_keystone_api_types::v4::oauth2_revocation::Oauth2SessionList;
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, OutputFormat, build_admin_client, print_json, print_list};
+use crate::common::{
+    ADMIN_BASE_URL, Intent, OutputFormat, build_admin_client, print_json, print_list,
+};
 use crate::oauth2::{domain_url, ensure_success};
 
 /// List the sessions of a user.
@@ -59,7 +62,7 @@ impl ListCommand {
 #[async_trait]
 impl PerformAction for ListCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Oauth2)).await?;
         let body = self.list_with_client(&client, ADMIN_BASE_URL).await?;
         match self.format {
             OutputFormat::Json => print_json(&body)?,
@@ -84,6 +87,7 @@ mod tests {
 
     use super::*;
     use crate::common::TableRow;
+    use crate::common::scoped::scoped;
     use openstack_keystone_api_types::v4::oauth2_revocation::Oauth2Session;
 
     #[test]
@@ -164,7 +168,10 @@ mod tests {
             format: OutputFormat::Text,
         };
         let body = cmd
-            .list_with_client(&crate::common::test_client(), &server.base_url())
+            .list_with_client(
+                &crate::common::test_client(),
+                &scoped(&server, ApprovalScope::Oauth2).await,
+            )
             .await
             .unwrap();
         assert_eq!(body.oauth2_sessions.len(), 1);
@@ -186,7 +193,10 @@ mod tests {
             format: OutputFormat::Text,
         };
         let err = cmd
-            .list_with_client(&crate::common::test_client(), &server.base_url())
+            .list_with_client(
+                &crate::common::test_client(),
+                &scoped(&server, ApprovalScope::Oauth2).await,
+            )
             .await
             .unwrap_err();
         assert!(err.to_string().contains("listing sessions failed"));

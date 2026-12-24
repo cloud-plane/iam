@@ -37,6 +37,12 @@ for [Fernet tokens](../tokens/fernet.md),
 [distributed storage](../storage/distributed.md); command help describes
 syntax, while the runbook describes ordering and safety constraints.
 
+## Operator approval
+
+With `[operator_approval] enabled = true` the commands using the admin interface
+ask for a FIDO2 signature of an operator. See
+[Operator approval](operator-approval.md).
+
 ## Immutable bootstrap roles
 
 `bootstrap` creates the `admin`, `manager`, `member` and `reader` roles with the

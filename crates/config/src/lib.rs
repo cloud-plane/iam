@@ -82,6 +82,7 @@ mod listener;
 mod local_emergency;
 mod mapping;
 mod oauth2;
+mod operator_approval;
 mod oslo_middleware;
 mod pagination;
 mod policy;
@@ -126,6 +127,7 @@ pub use listener::*;
 pub use local_emergency::*;
 pub use mapping::*;
 pub use oauth2::*;
+pub use operator_approval::OperatorApprovalSection;
 pub use oslo_middleware::*;
 pub use pagination::*;
 pub use policy::*;
@@ -254,6 +256,10 @@ pub struct Config {
     #[serde(default)]
     #[validate(nested)]
     pub oauth2: Oauth2Provider,
+
+    /// Operator approval of admin interface requests (ADR 0050).
+    #[serde(default)]
+    pub operator_approval: OperatorApprovalSection,
 
     /// `[oslo_middleware]` configuration (proxy header parsing).
     #[serde(default)]
@@ -528,6 +534,7 @@ impl oslo_config::CoreSchema for Config {
             "local_emergency",
             "mapping",
             "oauth2",
+            "operator_approval",
             "oslo_middleware",
             "interface_internal",
             "interface_public",

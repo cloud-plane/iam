@@ -20,10 +20,11 @@ use reqwest::{Client, StatusCode, Url};
 
 use openstack_keystone_api_types::v3::endpoint::*;
 use openstack_keystone_api_types::v3::service::ServiceList;
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client, print_single};
 
 /// Create a new catalog endpoint.
 ///
@@ -189,7 +190,7 @@ impl CreateCommand {
 #[async_trait]
 impl PerformAction for CreateCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Catalog)).await?;
         let created = self.create_with_client(&client, ADMIN_BASE_URL).await?;
 
         print_single(&created);
@@ -203,6 +204,7 @@ mod tests {
     use httpmock::{Method, MockServer};
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     fn command_by_id(service_id: &str) -> CreateCommand {
         CreateCommand {
@@ -241,7 +243,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_endpoint_by_service_id() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         mock_empty_endpoint_lookup(&server, "svc-1", "public");
         server.mock(|when, then| {
@@ -266,7 +268,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_endpoint_by_service_name() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -301,7 +303,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_endpoint_already_exists() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -330,7 +332,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_endpoint_conflict_refetches() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         // Lookup stays empty both times (no concurrent creator actually won
         // the race in this test double), so the post-conflict refetch is
@@ -366,7 +368,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_endpoint_service_name_not_found() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -387,7 +389,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_endpoint_service_name_ambiguous() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -413,7 +415,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_endpoint_error_status() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::POST).path("/v3/endpoints");

@@ -23,7 +23,7 @@ use openstack_keystone_api_types::v4::oauth2_key::{
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client};
 use crate::oauth2::{domain_url, ensure_success};
 
 /// Confirm a pending emergency signing-key rotation (dual-control second
@@ -52,6 +52,14 @@ pub(super) struct ConfirmRotateCommand {
 }
 
 impl ConfirmRotateCommand {
+    /// The request body, also covered by the operator approval.
+    fn request(&self) -> ConfirmRotateSigningKeyRequest {
+        ConfirmRotateSigningKeyRequest {
+            rotation_id: self.rotation_id.clone(),
+            revoke_jtis: self.revoke_jtis.clone(),
+        }
+    }
+
     /// Confirm the rotation through a pre-built admin client.
     pub(super) async fn confirm_with_client(
         &self,
@@ -64,10 +72,7 @@ impl ConfirmRotateCommand {
                 &self.domain,
                 &["confirm-rotate-signing-key"],
             ))
-            .json(&ConfirmRotateSigningKeyRequest {
-                rotation_id: self.rotation_id.clone(),
-                revoke_jtis: self.revoke_jtis.clone(),
-            })
+            .json(&self.request())
             .send()
             .await
             .wrap_err("confirm-rotate-signing-key request failed")?;
@@ -79,7 +84,15 @@ impl ConfirmRotateCommand {
 #[async_trait]
 impl PerformAction for ConfirmRotateCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let intent = Intent::post_json(
+            domain_url(
+                ADMIN_BASE_URL,
+                &self.domain,
+                &["confirm-rotate-signing-key"],
+            ),
+            &self.request(),
+        )?;
+        let client = build_admin_client(config, intent).await?;
         let body = self.confirm_with_client(&client, ADMIN_BASE_URL).await?;
         println!(
             "Emergency signing-key rotation {} confirmed for domain {}. New kid: {}",

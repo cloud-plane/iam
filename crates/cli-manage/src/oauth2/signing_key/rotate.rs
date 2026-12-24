@@ -23,7 +23,7 @@ use openstack_keystone_api_types::v4::oauth2_key::{
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client};
 use crate::oauth2::{domain_url, ensure_success};
 
 /// Rotate an OAuth2/OIDC domain's signing key (ADR 0026 §3).
@@ -67,6 +67,15 @@ pub(super) struct RotateCommand {
 }
 
 impl RotateCommand {
+    /// The request body, also covered by the operator approval.
+    fn request(&self) -> RotateSigningKeyRequest {
+        RotateSigningKeyRequest {
+            emergency: self.emergency,
+            local_quorum_bypass: self.local_quorum_bypass,
+            justification: self.justification.clone(),
+        }
+    }
+
     /// Request the rotation through a pre-built admin client.
     pub(super) async fn rotate_with_client(
         &self,
@@ -75,11 +84,7 @@ impl RotateCommand {
     ) -> Result<RotateSigningKeyResponse, Report> {
         let res = client
             .post(domain_url(base_url, &self.domain, &["rotate-signing-key"]))
-            .json(&RotateSigningKeyRequest {
-                emergency: self.emergency,
-                local_quorum_bypass: self.local_quorum_bypass,
-                justification: self.justification.clone(),
-            })
+            .json(&self.request())
             .send()
             .await
             .wrap_err("rotate-signing-key request failed")?;
@@ -97,7 +102,11 @@ impl PerformAction for RotateCommand {
             ));
         }
 
-        let client = build_admin_client(config).await?;
+        let intent = Intent::post_json(
+            domain_url(ADMIN_BASE_URL, &self.domain, &["rotate-signing-key"]),
+            &self.request(),
+        )?;
+        let client = build_admin_client(config, intent).await?;
         let body = self.rotate_with_client(&client, ADMIN_BASE_URL).await?;
 
         if self.local_quorum_bypass {

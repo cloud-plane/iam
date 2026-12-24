@@ -179,7 +179,7 @@ pub async fn run() -> Result<(), Report> {
     background::spawn_all(&startup, listen_phase_start).await;
     debug_elapsed(listen_phase_start, "spawn_background_tasks");
 
-    let (app, http_metrics) = router::build(&startup, main_router, openapi).await?;
+    let (app, admin_app, http_metrics) = router::build(&startup, main_router, openapi).await?;
     debug_elapsed(listen_phase_start, "build_router");
 
     shutdown::spawn_watcher(&startup);
@@ -205,7 +205,7 @@ pub async fn run() -> Result<(), Report> {
     debug!("Starting metrics listener...");
     listeners::spawn_metrics(&startup, http_metrics.as_ref(), &mut handles).await?;
     debug!("Starting admin listener...");
-    listeners::spawn_admin(&startup, app, &mut handles);
+    listeners::spawn_admin(&startup, admin_app, &mut handles);
 
     info!(
         "Keystone is now running (startup took {:.3}s)",

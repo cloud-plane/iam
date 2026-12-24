@@ -63,23 +63,28 @@ enum RuleCommands {
     Delete(DeleteCommand),
 }
 
-/// Send a single mutation against a ruleset and return the updated ruleset.
+fn mutate_url(base_url: &str, mapping_id: &str) -> String {
+    format!("{base_url}/v4/mappings/rulesets/{mapping_id}/rules/mutate")
+}
+
+fn single(mutation: RuleMutation) -> RuleMutationsRequest {
+    RuleMutationsRequest {
+        mutations: vec![mutation],
+    }
+}
+
+/// Send the mutations against a ruleset and return the updated ruleset.
 async fn mutate_with_client(
     client: &Client,
     base_url: &str,
     mapping_id: &str,
-    mutation: RuleMutation,
+    request: &RuleMutationsRequest,
 ) -> Result<MappingRuleSet> {
     let res = client
-        .post(format!(
-            "{base_url}/v4/mappings/rulesets/{mapping_id}/rules/mutate"
-        ))
-        .json(&RuleMutationsRequest {
-            mutations: vec![mutation],
-        })
+        .post(mutate_url(base_url, mapping_id))
+        .json(request)
         .send()
         .await?;
-
     if res.status() != StatusCode::OK {
         return Err(eyre!(
             "failed to mutate mapping ruleset rule: {} ({})",

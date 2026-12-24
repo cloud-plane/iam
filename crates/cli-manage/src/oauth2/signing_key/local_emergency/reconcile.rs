@@ -23,7 +23,7 @@ use openstack_keystone_api_types::v4::oauth2_key::{
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client};
 use crate::oauth2::{domain_url, ensure_success};
 
 /// Reconcile a node-local, quorum-bypass emergency signing-key rotation
@@ -50,6 +50,13 @@ pub(super) struct ReconcileCommand {
 }
 
 impl ReconcileCommand {
+    /// The request body, also covered by the operator approval.
+    fn request(&self) -> ReconcileLocalEmergencyKeyRequest {
+        ReconcileLocalEmergencyKeyRequest {
+            rotation_id: self.rotation_id.clone(),
+        }
+    }
+
     /// Reconcile the candidate through a pre-built admin client.
     pub(super) async fn reconcile_with_client(
         &self,
@@ -62,9 +69,7 @@ impl ReconcileCommand {
                 &self.domain,
                 &["reconcile-local-emergency-key"],
             ))
-            .json(&ReconcileLocalEmergencyKeyRequest {
-                rotation_id: self.rotation_id.clone(),
-            })
+            .json(&self.request())
             .send()
             .await
             .wrap_err("reconcile-local-emergency-key request failed")?;
@@ -76,7 +81,15 @@ impl ReconcileCommand {
 #[async_trait]
 impl PerformAction for ReconcileCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let intent = Intent::post_json(
+            domain_url(
+                ADMIN_BASE_URL,
+                &self.domain,
+                &["reconcile-local-emergency-key"],
+            ),
+            &self.request(),
+        )?;
+        let client = build_admin_client(config, intent).await?;
         let body = self.reconcile_with_client(&client, ADMIN_BASE_URL).await?;
         println!(
             "Local emergency rotation {} reconciled for domain {}. New kid: {}",

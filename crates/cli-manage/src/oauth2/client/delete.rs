@@ -21,8 +21,8 @@ use serde_json::Value;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, OutputFormat, build_admin_client, print_json};
-use crate::oauth2::client::{Common, call};
+use crate::common::{ADMIN_BASE_URL, Intent, OutputFormat, build_admin_client, print_json};
+use crate::oauth2::client::{Common, call, clients_url};
 
 /// Delete a client.
 #[derive(Parser)]
@@ -57,7 +57,12 @@ impl DeleteCommand {
 #[async_trait]
 impl PerformAction for DeleteCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let intent = Intent::delete(clients_url(
+            ADMIN_BASE_URL,
+            &self.common.domain,
+            &[&self.provider_id],
+        ));
+        let client = build_admin_client(config, intent).await?;
         // The API answers with an empty body, so there is nothing to print
         // from the response itself.
         self.delete_with_client(&client, ADMIN_BASE_URL).await?;

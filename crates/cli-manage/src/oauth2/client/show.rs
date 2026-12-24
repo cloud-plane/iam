@@ -19,10 +19,13 @@ use reqwest::{Client, Method};
 use serde_json::Value;
 
 use openstack_keystone_api_types::v4::oauth2_client::OAuth2ClientResponse;
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, OutputFormat, build_admin_client, print_json, print_single};
+use crate::common::{
+    ADMIN_BASE_URL, Intent, OutputFormat, build_admin_client, print_json, print_single,
+};
 use crate::oauth2::client::{Common, call};
 
 /// Show one client.
@@ -59,7 +62,7 @@ impl ShowCommand {
 #[async_trait]
 impl PerformAction for ShowCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Oauth2)).await?;
         let body = self.show_with_client(&client, ADMIN_BASE_URL).await?;
         match self.common.format {
             OutputFormat::Json => print_json(&body),
@@ -78,6 +81,7 @@ mod tests {
     use httpmock::{Method as MockMethod, MockServer};
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     #[derive(Parser)]
     struct Wrapper {
@@ -97,7 +101,10 @@ mod tests {
         let w = Wrapper::parse_from(["show", "--domain", "d1", "--provider-id", "p1"]);
         let err = w
             .inner
-            .show_with_client(&crate::common::test_client(), &server.base_url())
+            .show_with_client(
+                &crate::common::test_client(),
+                &scoped(&server, ApprovalScope::Oauth2).await,
+            )
             .await
             .unwrap_err();
         assert!(err.to_string().contains("oauth2 client request failed"));

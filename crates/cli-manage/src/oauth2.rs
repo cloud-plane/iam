@@ -115,7 +115,8 @@ mod tests {
     use openstack_keystone_config::Config;
 
     use super::*;
-    use crate::common::build_admin_client;
+    use crate::common::{Intent, build_admin_client};
+    use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 
     #[test]
     fn test_parses_signing_key_rotate_subcommand() {
@@ -206,7 +207,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_admin_client_requires_admin_interface() {
-        let err = build_admin_client(&Config::default()).await.unwrap_err();
+        let err = build_admin_client(&Config::default(), Intent::Session(ApprovalScope::Oauth2))
+            .await
+            .unwrap_err();
         assert!(
             err.to_string().contains("admin interface not configured"),
             "unexpected error: {err}"

@@ -26,9 +26,10 @@ async fn build_test_router(cfg: crate::config::Config) -> (Router, Option<Arc<Ht
     let startup = test_startup(cfg).await;
     let (main_router, _main_api) = api::openapi_router(true).split_for_parts();
     let openapi = api::ApiDoc::openapi();
-    build(&startup, main_router, openapi)
+    let (app, _, http_metrics) = build(&startup, main_router, openapi)
         .await
-        .expect("router assembly succeeds")
+        .expect("router assembly succeeds");
+    (app, http_metrics)
 }
 
 // Regression test for https://github.com/juhaku/utoipa/issues/1467:
@@ -176,7 +177,7 @@ async fn build_router_never_inserts_interface_extension() {
     );
     let openapi = api::ApiDoc::openapi();
 
-    let (app, _http_metrics) = build(&startup, main_router, openapi)
+    let (app, _, _http_metrics) = build(&startup, main_router, openapi)
         .await
         .expect("router assembly succeeds");
 
@@ -225,7 +226,7 @@ async fn build_router_hands_the_passkey_factor_to_main_routes_only_when_enabled(
             "/__test_passkey_probe",
             axum::routing::get(passkey_probe_handler),
         );
-        let (app, _http_metrics) = build(&startup, main_router, api::ApiDoc::openapi())
+        let (app, _, _http_metrics) = build(&startup, main_router, api::ApiDoc::openapi())
             .await
             .expect("router assembly succeeds");
 
@@ -295,7 +296,7 @@ async fn oauth2_routes_absent_when_disabled() {
 
     let tmp = tempfile::tempdir().unwrap();
     let startup = test_startup(test_config(tmp.path().to_path_buf())).await;
-    let (app, _) = build(&startup, disabled_router, api::ApiDoc::openapi())
+    let (app, ..) = build(&startup, disabled_router, api::ApiDoc::openapi())
         .await
         .expect("router assembly succeeds");
     let response = app
@@ -373,4 +374,37 @@ async fn oauth2_gate_exempts_static_assets() {
         .unwrap()
         .status();
     assert_eq!(open_status, gated_status);
+}
+
+// ADR 0050: the gate sits below the shared layers, so a refused request on the
+// admin listener carries a request ID and is logged and counted like any other.
+#[tokio::test]
+async fn build_router_gates_only_the_admin_app_below_the_shared_layers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = test_config(tmp.path().to_path_buf());
+    cfg.operator_approval.enabled = true;
+    cfg.operator_approval.operator_keys_file = tmp.path().join("operator_keys");
+    let startup = test_startup(cfg).await;
+    let main_router: Router<ServiceState> =
+        Router::new().route("/__probe", axum::routing::get(|| async { "ok" }));
+    let (app, admin, _) = build(&startup, main_router, api::ApiDoc::openapi())
+        .await
+        .expect("router assembly succeeds");
+
+    for (app, expected) in [
+        (app, http::StatusCode::OK),
+        (admin.into_router(), http::StatusCode::FORBIDDEN),
+    ] {
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/__probe")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+        assert!(response.headers().contains_key("x-openstack-request-id"));
+    }
 }

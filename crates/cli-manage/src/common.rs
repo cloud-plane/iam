@@ -22,6 +22,7 @@ use color_eyre::eyre::{WrapErr, eyre};
 use comfy_table::{ContentArrangement, Table, presets::UTF8_FULL};
 use eyre::Result;
 use reqwest::Client;
+use reqwest::header::{HeaderMap, HeaderValue};
 use sea_orm::ConnectOptions;
 use sea_orm::Database;
 use sea_orm::DatabaseConnection;
@@ -34,8 +35,13 @@ use tracing_subscriber::{
     prelude::*,
 };
 
+use openstack_keystone_api_types::v4::operator_approval::APPROVAL_HEADER;
 use openstack_keystone_config::Config;
 use openstack_keystone_distributed_storage::spiffe_wait::SpiffeIdSvidPicker;
+
+mod approval;
+
+pub use approval::Intent;
 
 /// Base URL used by [`build_admin_client`]'s Unix-socket-backed client.
 pub const ADMIN_BASE_URL: &str = "https://localhost";
@@ -103,15 +109,33 @@ pub(crate) async fn admin_x509_source(admin_svid: Option<&str>) -> Result<spiffe
 /// Build a `reqwest` client that talks to the admin API over the
 /// SPIFFE-mTLS Unix socket configured in `[interface_admin]`.
 ///
+/// When `[operator_approval]` is enabled this asks the operator to approve
+/// `intent` first, and the returned client carries the approval.
+///
 /// The returned client should be pointed at [`ADMIN_BASE_URL`].
-pub async fn build_admin_client(config: &Config) -> Result<Client> {
+pub async fn build_admin_client(config: &Config, intent: Intent) -> Result<Client> {
     let admin_if = config.interface_admin.as_ref().ok_or_else(|| {
         eyre!("admin interface not configured; this command requires [interface_admin]")
     })?;
-    let ks_admin_socket = admin_if.listener.socket_path.clone();
+    let socket = admin_if.listener.socket_path.clone();
 
     let source = admin_x509_source(admin_if.admin_svid.as_deref()).await?;
 
+    let client = uds_client(&socket, &source, None)?;
+    if !config.operator_approval.enabled {
+        return Ok(client);
+    }
+    let approval = approval::obtain_interactive(&client, ADMIN_BASE_URL, &intent).await?;
+    eprintln!("Approved by operator {}.", approval.operator);
+    uds_client(&socket, &source, Some(&approval.approval_id))
+}
+
+/// Build the mTLS client of the admin socket.
+fn uds_client(
+    socket: &Path,
+    source: &spiffe::X509Source,
+    approval_id: Option<&str>,
+) -> Result<Client> {
     // Build mTLS ClientConfig with SPIFFE SVID
     let client_config = mtls_client(source.clone(), authorizer::any())
         .crypto_provider(std::sync::Arc::new(
@@ -120,10 +144,18 @@ pub async fn build_admin_client(config: &Config) -> Result<Client> {
         .build()
         .wrap_err("Building SPIFFE mTLS client config failed")?;
 
+    let mut headers = HeaderMap::new();
+    if let Some(approval_id) = approval_id {
+        let mut value = HeaderValue::from_str(approval_id).wrap_err("invalid approval ID")?;
+        value.set_sensitive(true);
+        headers.insert(APPROVAL_HEADER, value);
+    }
+
     // Create reqwest client with UDS + SPIFFE mTLS
     Client::builder()
-        .unix_socket(ks_admin_socket)
+        .unix_socket(socket)
         .tls_backend_preconfigured(client_config)
+        .default_headers(headers)
         .build()
         .wrap_err("Building reqwest client failed")
 }
@@ -214,6 +246,9 @@ pub fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
 
 /// Plain `reqwest` client for unit tests. reqwest has no built-in rustls
 /// provider, so one is installed first.
+#[cfg(test)]
+pub(crate) mod scoped;
+
 #[cfg(test)]
 pub(crate) fn test_client() -> reqwest::Client {
     openstack_keystone_tls_provider::install_default();

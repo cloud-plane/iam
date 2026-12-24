@@ -19,10 +19,11 @@ use eyre::Result;
 use reqwest::{Client, StatusCode, Url};
 
 use openstack_keystone_api_types::v3::endpoint::*;
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_list};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client, print_list};
 
 /// List catalog endpoints.
 #[derive(Parser)]
@@ -78,7 +79,7 @@ impl ListCommand {
 #[async_trait]
 impl PerformAction for ListCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Catalog)).await?;
         let endpoints = self.list_with_client(&client, ADMIN_BASE_URL).await?;
 
         print_list(&endpoints);
@@ -92,11 +93,12 @@ mod tests {
     use httpmock::{Method, MockServer};
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     #[tokio::test]
     async fn test_list_endpoints() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::GET).path("/v3/endpoints");
@@ -124,7 +126,7 @@ mod tests {
     #[tokio::test]
     async fn test_list_endpoints_with_filters() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -150,7 +152,7 @@ mod tests {
     #[tokio::test]
     async fn test_list_endpoints_error() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::GET).path("/v3/endpoints");

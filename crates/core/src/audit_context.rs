@@ -48,6 +48,8 @@ pub struct AuditRequestContext {
 /// Facts the authentication layers leave for the completion middleware.
 #[derive(Debug, Default)]
 struct CompletionState {
+    /// Audit identifier of the operator who approved the request (ADR 0050).
+    operator: Option<String>,
     /// Who the request authenticated as, once known.
     initiator: Option<Initiator>,
     /// A handler already emitted its own perimeter record for this request.
@@ -103,6 +105,32 @@ impl AuditRequestContext {
 #[must_use]
 pub fn client_ip() -> Option<IpAddr> {
     AUDIT_REQUEST.try_with(|ctx| ctx.client_ip).ok().flatten()
+}
+
+/// Audit identifier of the operator who approved the current request.
+#[must_use]
+pub fn operator() -> Option<String> {
+    AUDIT_REQUEST
+        .try_with(|ctx| {
+            ctx.completion
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .operator
+                .clone()
+        })
+        .ok()
+        .flatten()
+}
+
+/// Record the operator who approved the current request. A no-op outside an
+/// established scope.
+pub fn record_operator(operator: String) {
+    let _ = AUDIT_REQUEST.try_with(|ctx| {
+        ctx.completion
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .operator = Some(operator);
+    });
 }
 
 /// Record who the current request authenticated as, for the completion

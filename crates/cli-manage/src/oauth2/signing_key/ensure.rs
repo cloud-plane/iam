@@ -18,10 +18,11 @@ use color_eyre::{Report, eyre::WrapErr};
 use reqwest::Client;
 
 use openstack_keystone_api_types::v4::oauth2_key::EnsureSigningKeyResponse;
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client};
 use crate::oauth2::{domain_url, ensure_success};
 
 /// Idempotently ensure a domain has an OAuth2/OIDC signing key (ADR 0026 §3).
@@ -62,7 +63,7 @@ impl EnsureCommand {
 #[async_trait]
 impl PerformAction for EnsureCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Oauth2)).await?;
         let body = self.ensure_with_client(&client, ADMIN_BASE_URL).await?;
         println!(
             "OAuth2 signing key present for domain {}. kid: {}",
@@ -78,6 +79,7 @@ mod tests {
     use httpmock::{Method, MockServer};
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     #[derive(Parser)]
     struct Wrapper {
@@ -106,7 +108,10 @@ mod tests {
             domain: "domain-1".to_string(),
         };
         let body = cmd
-            .ensure_with_client(&crate::common::test_client(), &server.base_url())
+            .ensure_with_client(
+                &crate::common::test_client(),
+                &scoped(&server, ApprovalScope::Oauth2).await,
+            )
             .await
             .unwrap();
         assert_eq!(body.kid, "kid-1");
@@ -125,7 +130,10 @@ mod tests {
             domain: "domain-1".to_string(),
         };
         let err = cmd
-            .ensure_with_client(&crate::common::test_client(), &server.base_url())
+            .ensure_with_client(
+                &crate::common::test_client(),
+                &scoped(&server, ApprovalScope::Oauth2).await,
+            )
             .await
             .unwrap_err();
         assert!(err.to_string().contains("ensure-signing-key failed"));

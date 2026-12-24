@@ -103,6 +103,15 @@ boundaries carry the same weight and are named here explicitly:
   grant-type oracle and username-enumeration classes don't apply here the
   way they did in the public research that prompted the review.
 
+- **Operator approval on the admin interface (ADR 0050).** SPIFFE mTLS on the
+  admin socket identifies a workload. With `[operator_approval]` enabled every
+  request there also needs a FIDO2 signature of a named operator. It is an
+  additional gate in front of authentication and grants nothing by itself.
+  Reviewers: a new admin route is refused to session approvals until it is
+  added to a scope in `server/operator_approval/scope.rs`; never add `DELETE`
+  or a privileged action there, and never serve the approval endpoints on
+  another listener.
+
 ## 4. Invariants
 
 Each invariant lists **what**, **why**, and **where enforced**. When you touch

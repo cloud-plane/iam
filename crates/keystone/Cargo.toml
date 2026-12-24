@@ -38,7 +38,7 @@ inventory.workspace = true
 ipnet = { workspace = true }
 jsonwebtoken = { workspace = true }
 minijinja.workspace = true
-nix = { workspace = true, features = ["socket", "user"] }
+nix = { workspace = true, features = ["fs", "socket", "user"] }
 openstack-keystone-api-key-driver-raft.workspace = true
 openstack-keystone-api-types = { workspace = true, features = ["openapi", "validate", "conv"]}
 openstack-keystone-auth-plugin-identity-driver-raft.workspace = true
@@ -96,6 +96,7 @@ rand.workspace = true
 reqwest = { workspace = true, features = ["json", "form", "http2", "gzip", "deflate"] }
 rustls.workspace = true
 sha2.workspace = true
+ssh-key.workspace = true
 sea-orm = { workspace = true, features = ["runtime-tokio", "runtime-tokio-rustls"] }
 secrecy = { workspace = true, features = ["serde"] }
 serde.workspace = true
@@ -130,6 +131,7 @@ toml = { version = "1.1", default-features = false, features = ["parse", "serde"
 
 [dev-dependencies]
 criterion = { workspace = true, features = ["async_tokio"] }
+ed25519-dalek = "3"
 cadf = { workspace = true, features = ["testing"] }
 http-body-util.workspace = true
 httpmock = { workspace = true, features = ["http2"] }
