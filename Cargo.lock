@@ -2361,7 +2361,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users 0.5.3",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2568,7 +2568,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4572,7 +4572,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7568,7 +7568,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8145,7 +8145,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8214,7 +8214,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8924,9 +8924,9 @@ dependencies = [
 
 [[package]]
 name = "spiffe"
-version = "0.19.0"
+version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb3330f98f1b0c56c42e8d25f4793b242ffd2df57cb21d0cfdd8dfc24cc444b8"
+checksum = "83a5f5776a6a653895fdc640608117c0dbc2bf0e377d7e3ee51b3c9635171fb3"
 dependencies = [
  "arc-swap",
  "fastrand",
@@ -8948,12 +8948,13 @@ dependencies = [
 
 [[package]]
 name = "spiffe-rustls"
-version = "0.11.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd59689cd138a60f77bf5d02bec9f0c1914b97700f74aaafe5b72477620619ae"
+checksum = "56f779435cd13aa55fb315a9e519bc938562a5e95f4131e8018078c15c64a1cf"
 dependencies = [
  "oid-registry",
  "rustls",
+ "rustls-webpki",
  "spiffe",
  "thiserror 2.0.21",
  "tokio",
@@ -8963,9 +8964,9 @@ dependencies = [
 
 [[package]]
 name = "spiffe-rustls-tokio"
-version = "0.7.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d379a5e4abb9ee3c91d84e8ce6484523c80793d98b281072291cb0cf42a6d442"
+checksum = "10850854683307e3af24b5c7e36a3512461c43459ef2da9a16c5e896f7f29515"
 dependencies = [
  "rustls",
  "spiffe",
@@ -9390,10 +9391,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -11281,7 +11282,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

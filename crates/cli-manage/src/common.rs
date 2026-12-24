@@ -113,8 +113,10 @@ pub async fn build_admin_client(config: &Config) -> Result<Client> {
     let source = admin_x509_source(admin_if.admin_svid.as_deref()).await?;
 
     // Build mTLS ClientConfig with SPIFFE SVID
-    let client_config = mtls_client(source.clone())
-        .authorize(authorizer::any())
+    let client_config = mtls_client(source.clone(), authorizer::any())
+        .crypto_provider(std::sync::Arc::new(
+            openstack_keystone_tls_provider::provider(),
+        ))
         .build()
         .wrap_err("Building SPIFFE mTLS client config failed")?;
 

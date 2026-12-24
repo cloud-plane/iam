@@ -963,8 +963,8 @@ async fn spiffe_client_config(
     .await
     .map_err(StoreError::Other)?;
 
-    let mut rustls_config = mtls_client(source)
-        .authorize(server_authorizer(spiffe)?)
+    let mut rustls_config = mtls_client(source, server_authorizer(spiffe)?)
+        .crypto_provider(Arc::new(openstack_keystone_tls_provider::provider()))
         .build()
         .map_err(|e| StoreError::Other(eyre::eyre!("Failed to build SPIFFE rustls config: {e}")))?;
 
@@ -1047,8 +1047,8 @@ pub async fn get_spiffe_grpc_channel(
             )
             .await
             .map_err(StoreError::Other)?;
-            let mut cfg = mtls_client(source)
-                .authorize(server_authorizer(spiffe)?)
+            let mut cfg = mtls_client(source, server_authorizer(spiffe)?)
+                .crypto_provider(Arc::new(openstack_keystone_tls_provider::provider()))
                 .build()
                 .map_err(|e| {
                     StoreError::Other(eyre::eyre!("Failed to build SPIFFE rustls config: {e}"))
@@ -1382,7 +1382,7 @@ mod spiffe_clients_tests {
     #[test]
     fn server_authorizer_accepts_node_peers_only() {
         use crate::config::{SpiffeTls, SvidRoles};
-        use spiffe_rustls::authorizer::Authorizer;
+        use spiffe_rustls::{Authorizer, PeerContext, PeerRole as TlsPeerRole};
 
         let bind = |svid: &str, role: &str| SvidRoles {
             svid: svid.into(),
@@ -1398,7 +1398,14 @@ mod spiffe_clients_tests {
             identities: vec![],
         };
         let authorizer = server_authorizer(&spiffe).unwrap();
-        let accepts = |id: &str| authorizer.authorize(&spiffe::SpiffeId::new(id).unwrap());
+        // The authorizer reads the SPIFFE ID only, never the certificate.
+        let leaf = rustls::pki_types::CertificateDer::from(&b""[..]);
+        let accepts = |id: &str| {
+            let id = spiffe::SpiffeId::new(id).unwrap();
+            authorizer
+                .authorize(&PeerContext::new(&id, &leaf, TlsPeerRole::Server))
+                .is_ok()
+        };
         assert!(accepts("spiffe://core.org/iam/node1"));
         assert!(!accepts("spiffe://core.org/iam/learner"));
         assert!(!accepts("spiffe://core.org/iam/other"));

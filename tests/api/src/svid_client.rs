@@ -88,10 +88,9 @@ pub async fn request(
         .await
         .map_err(|e| eyre!("no SVID `{svid_id}` from the SPIRE agent at `{socket}`: {e}"))?;
 
-    let config = mtls_client(source)
-        .authorize(authorizer::trust_domains([
-            TRUST_DOMAIN.parse::<TrustDomain>()?
-        ])?)
+    let authorizer = authorizer::trust_domains([TRUST_DOMAIN.parse::<TrustDomain>()?])?;
+    let config = mtls_client(source, authorizer)
+        .crypto_provider(Arc::new(openstack_keystone_tls_provider::provider()))
         .build()
         .map_err(|e| eyre!("mTLS client config: {e}"))?;
     let connector = TlsConnector::new(Arc::new(config));

@@ -31,9 +31,9 @@
 //! way (for example `ldap3`) forward their own `rustls-ring` / `rustls-aws-lc`
 //! features.
 //!
-//! Limitation: `spiffe-rustls` hardwires its provider through a mutually
-//! exclusive feature, so SPIFFE mTLS stays on `ring` whatever is selected
-//! here and `ring` is always part of the build.
+//! `spiffe-rustls` is built without a backend feature of its own. SPIFFE mTLS
+//! follows the selection here because every SPIFFE configuration builder is
+//! given [`provider`] through its `crypto_provider` method.
 //!
 //! When more than one provider is compiled in, rustls cannot pick a process
 //! default by itself; call [`install_default`] once at start-up, before any
