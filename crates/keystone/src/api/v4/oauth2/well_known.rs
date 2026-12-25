@@ -56,6 +56,8 @@ fn strings(values: &[&str]) -> Vec<String> {
 pub struct OpenIdConfiguration {
     /// Authorization endpoint URL.
     pub authorization_endpoint: String,
+    /// Authorization responses carry `iss` (RFC 9207).
+    pub authorization_response_iss_parameter_supported: bool,
     /// Supported claim types.
     pub claim_types_supported: Vec<String>,
     /// Claims that may be present in issued tokens.
@@ -131,6 +133,7 @@ impl Default for OpenIdConfiguration {
     fn default() -> Self {
         Self {
             authorization_endpoint: String::new(),
+            authorization_response_iss_parameter_supported: true,
             claim_types_supported: strings(&["normal"]),
             claims_supported: strings(&[
                 "amr",

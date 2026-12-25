@@ -167,8 +167,15 @@ For browser-based apps and CLIs that can open a browser.
    PKCE (`S256` only) is mandatory for public clients. Keystone serves its own
    login and consent pages.
 
-2. On success, your `redirect_uri` receives `?code=...&state=...`. Exchange the
-   code:
+   `redirect_uri` must equal a registered one. A public client that registers a
+   loopback URI may use any port with it (RFC 8252), for example registered
+   `http://127.0.0.1/callback` and requested
+   `http://127.0.0.1:49152/callback`. Prefer `127.0.0.1` or `[::1]` over
+   `localhost`.
+
+2. On success, your `redirect_uri` receives `?code=...&state=...&iss=...`.
+   Check that `iss` is the issuer you sent the request to (RFC 9207). Error
+   responses carry it too. Exchange the code:
 
    ```
    POST /v4/oauth2/{domain_id}/token
