@@ -451,6 +451,15 @@ async fn keystone_subject(state: &ServiceState, token: &str) -> Result<Subject, 
                 "restricted application credential".into(),
             ));
         }
+        // Nor can access rules: the minted token has no claim for them.
+        AuthenticationContext::ApplicationCredential {
+            application_credential,
+            ..
+        } if application_credential.has_access_rules() => {
+            return Err(OnBehalfOfError::UnsupportedSubject(
+                "application credential with access rules".into(),
+            ));
+        }
         AuthenticationContext::ApplicationCredential {
             application_credential,
             ..
@@ -613,7 +622,7 @@ async fn hop_subject(
             .await
             .map_err(OnBehalfOfError::provider)?
             .ok_or(OnBehalfOfError::InvalidSubject)?;
-        if credential.user_id != claims.sub {
+        if credential.user_id != claims.sub || credential.has_access_rules() {
             return Err(OnBehalfOfError::InvalidSubject);
         }
         if credential.expires_at.is_some_and(|t| t < Utc::now()) {
@@ -1137,6 +1146,43 @@ mod tests {
             DelegationContext::OnBehalfOf { auth_time, .. } => *auth_time,
             _ => 0,
         }
+    }
+
+    #[tokio::test]
+    async fn test_application_credential_with_access_rules_is_not_exchangeable() {
+        let AuthenticationContext::ApplicationCredential {
+            mut application_credential,
+            token,
+        } = app_cred()
+        else {
+            unreachable!()
+        };
+        application_credential.access_rules = Some(vec![
+            openstack_keystone_core_types::application_credential::AccessRule {
+                id: "rule-1".into(),
+                method: Some("GET".into()),
+                path: Some("/v3/projects".into()),
+                service: Some("identity".into()),
+                user_id: "u1".into(),
+            },
+        ]);
+        let state = state(
+            Some(subject_vsc(
+                AuthenticationContext::ApplicationCredential {
+                    application_credential,
+                    token,
+                },
+                Utc::now(),
+                "d1",
+            )),
+            client(policy(false), "d1"),
+            false,
+        )
+        .await;
+        assert!(matches!(
+            exchange(&state).await,
+            Err(OnBehalfOfError::UnsupportedSubject(_))
+        ));
     }
 
     #[tokio::test]
