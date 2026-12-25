@@ -13,28 +13,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Exercises the live Keycloak-to-Keystone external JWT exchange pipeline.
+//!
+//! Not covered: disabling the Keycloak user. Keystone verifies assertions
+//! offline, so one issued before the user was disabled stays usable until it
+//! expires.
 
 use std::{collections::HashMap, env, time::Duration};
 
 use ::keycloak::KeycloakAdmin;
 use ::keycloak::types::{
-    ClientRepresentation, CredentialRepresentation, ProtocolMapperRepresentation,
-    RealmRepresentation, UserRepresentation,
+    ClientRepresentation, ComponentRepresentation, CredentialRepresentation,
+    ProtocolMapperRepresentation, RealmRepresentation, UserRepresentation,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use eyre::{OptionExt, Report, WrapErr, ensure, eyre};
 use jsonwebtoken::jwk::JwkSet;
-use jsonwebtoken::{DecodingKey, Validation, decode, decode_header};
+use jsonwebtoken::{Algorithm, EncodingKey, Header, decode_header, encode};
 use openstack_keystone_api_types::federation::{
     IdentityProviderCreateBuilder, IdentityProviderCreateRequest,
 };
-use openstack_keystone_api_types::v3::role::RoleRef;
 use openstack_keystone_api_types::v4::mapping::{
-    Authorization, DomainResolutionMode, IdentityBinding, IdentityMode, IdentitySource,
-    MappingRule, MappingRuleSetCreate, MappingRuleSetCreateRequest, MatchCriteria,
+    Authorization, ClaimCondition, DomainResolutionMode, IdentityBinding, IdentityMode,
+    IdentitySource, MappingRule, MappingRuleSetCreate, MappingRuleSetCreateRequest, MatchCondition,
+    MatchCriteria,
 };
-use openstack_keystone_api_types::v4::oauth2_client::{GrantType, OAuth2ClientCreateResponse};
-use openstack_keystone_core_types::oauth2_client::OPENSTACK_APIS_AUDIENCE;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use serde_json::Value;
@@ -42,11 +44,13 @@ use tracing::info;
 use tracing_test::traced_test;
 use uuid::Uuid;
 
-const TOKEN_EXCHANGE_GRANT: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
 const JWT_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:jwt";
 const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
 
+mod exchange_utils;
 mod keystone_utils;
+use exchange_utils::*;
+
 mod keycloak {
     #[allow(dead_code)]
     pub mod utils;
@@ -66,13 +70,6 @@ struct TestConfig {
 
 fn get_config() -> &'static TestConfig {
     CONFIG.with(|config| *config)
-}
-
-#[derive(Deserialize)]
-struct Discovery {
-    issuer: String,
-    token_endpoint: String,
-    jwks_uri: String,
 }
 
 #[derive(Deserialize)]
@@ -135,21 +132,30 @@ impl Fixture {
             .await
             .wrap_err("authenticate to Keycloak")?;
         let admin_token = authenticate_keystone(
-            config,
+            &config.client,
+            &config.keystone_url,
             serde_json::json!({"project": {
                 "name": "admin",
                 "domain": {"id": "default"}
             }}),
         )
         .await?;
-        let domain_id = create_op_domain(config, &admin_token).await?;
-        let discovery = match wait_for_discovery(config, &domain_id).await {
-            Ok(discovery) => discovery,
-            Err(error) => {
-                let _ = cleanup_op_domain(config, &admin_token, &domain_id).await;
-                return Err(error);
-            }
-        };
+        let domain_id =
+            create_op_domain(&config.client, &config.keystone_url, &admin_token).await?;
+        let discovery =
+            match wait_for_discovery(&config.client, &config.keystone_url, &domain_id).await {
+                Ok(discovery) => discovery,
+                Err(error) => {
+                    let _ = cleanup_op_domain(
+                        &config.client,
+                        &config.keystone_url,
+                        &admin_token,
+                        &domain_id,
+                    )
+                    .await;
+                    return Err(error);
+                }
+            };
 
         let realm = format!("exchange-{}", Uuid::new_v4().simple());
         let fixture = Self {
@@ -195,15 +201,20 @@ impl Fixture {
             .realm_clients_post(realm, client)
             .await
             .wrap_err("configure Keycloak client and audience")?;
+        self.create_user(realm, &self.user).await
+    }
+
+    /// Create an enabled user holding the fixture password.
+    async fn create_user(&self, realm: &str, username: &str) -> Result<(), Report> {
         self.keycloak
             .realm_users_post(
                 realm,
                 UserRepresentation {
-                    username: Some(self.user.clone()),
+                    username: Some(username.into()),
                     enabled: Some(true),
                     first_name: Some("Exchange".into()),
                     last_name: Some("Fixture".into()),
-                    email: Some("exchange-fixture@example.invalid".into()),
+                    email: Some(format!("{username}@example.invalid")),
                     credentials: vec![CredentialRepresentation {
                         type_: Some("password".into()),
                         value: Some(self.password.clone()),
@@ -248,13 +259,22 @@ impl Fixture {
         Ok((user_claims, service_claims))
     }
 
-    async fn configure_exchange(&self) -> Result<(String, String), Report> {
+    async fn system_token(&self) -> Result<String, Report> {
+        let config = get_config();
+        authenticate_keystone(
+            &config.client,
+            &config.keystone_url,
+            serde_json::json!({"system": {"all": true}}),
+        )
+        .await
+    }
+
+    /// Trust the realm and map its fixture user and service account.
+    async fn configure_exchange(&self) -> Result<ExchangeClient, Report> {
         let config = keystone_utils::get_config();
         // Only the exchange setup needs system scope, to manage identity
         // providers, mapping rulesets, and OAuth2 clients.
-        let system_admin_token =
-            authenticate_keystone(get_config(), serde_json::json!({"system": {"all": true}}))
-                .await?;
+        let system_admin_token = self.system_token().await?;
         let mapping_id = format!("exchange-{}", Uuid::new_v4().simple());
         keystone_utils::create_idp(
             config,
@@ -272,35 +292,7 @@ impl Fixture {
         .await
         .wrap_err("register Keycloak issuer with Keystone")?;
 
-        let roles: Value = config
-            .client
-            .get(format!("{}/v3/roles", config.keystone_url))
-            .query(&[("name", "reader")])
-            .header("x-auth-token", &system_admin_token)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let available = roles["roles"].as_array().cloned().unwrap_or_default();
-        let reader = available
-            .iter()
-            .find(|role| role["name"] == "reader" && role["domain_id"].is_null())
-            .ok_or_else(|| {
-                eyre!(
-                    "Keystone has no global reader role; roles named reader: {}",
-                    Value::Array(available.clone())
-                )
-            })?;
-        let reader_role = RoleRef {
-            domain_id: reader["domain_id"].as_str().map(str::to_owned),
-            id: reader["id"]
-                .as_str()
-                .ok_or_eyre("Keystone reader role has no id")?
-                .to_string(),
-            name: "reader".into(),
-            links: None,
-        };
+        let reader = reader_role(&config.client, &config.keystone_url, &system_admin_token).await?;
         keystone_utils::create_ruleset(
             config,
             &system_admin_token,
@@ -316,7 +308,20 @@ impl Fixture {
                     rules: vec![MappingRule {
                         name: "external-subject".into(),
                         description: None,
-                        r#match: MatchCriteria::AllOf(Vec::new()),
+                        r#match: MatchCriteria::AnyOf(
+                            [
+                                self.user.clone(),
+                                format!("service-account-{}", self.client_id),
+                            ]
+                            .into_iter()
+                            .map(|username| {
+                                MatchCondition::Condition(ClaimCondition::Equals {
+                                    claim: "preferred_username".into(),
+                                    value: username.into(),
+                                })
+                            })
+                            .collect(),
+                        ),
                         identity: IdentityBinding {
                             identity_mode: Some(IdentityMode::Ephemeral),
                             user_name: "${claims.preferred_username}".into(),
@@ -326,7 +331,7 @@ impl Fixture {
                         },
                         authorizations: vec![Authorization::Domain {
                             domain_id: self.domain_id.clone(),
-                            roles: vec![reader_role],
+                            roles: vec![reader],
                         }],
                         groups: Vec::new(),
                     }],
@@ -336,51 +341,23 @@ impl Fixture {
         .await
         .wrap_err("create issuer-bound ephemeral identity mapping")?;
 
-        let response = config
-            .client
-            .post(format!(
-                "{}/v4/oauth2/{}/clients",
-                config.keystone_url, self.domain_id
-            ))
-            .header("x-auth-token", &system_admin_token)
-            .json(&serde_json::json!({"oauth2_client": {
-                "provider_id": format!("exchange-{}", Uuid::new_v4().simple()),
-                "name": "Keycloak external JWT exchange demo",
-                "confidential": true,
-                "grant_types": [TOKEN_EXCHANGE_GRANT],
-                "allowed_scopes": ["openstack:api"],
-                "token_endpoint_auth_method": "client_secret_post",
-                "require_pkce": false
-            }}))
-            .send()
-            .await?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.text().await?;
-            return Err(eyre!(
-                "create OAuth2 exchange client failed with {status}: {body}"
-            ));
-        }
-        let client: OAuth2ClientCreateResponse = response
-            .json()
-            .await
-            .wrap_err("read OAuth2 exchange client response")?;
-        ensure!(
-            client
-                .oauth2_client
-                .grant_types
-                .contains(&GrantType::TokenExchange),
-            "created OAuth2 client is missing the token-exchange grant"
-        );
-        let secret = client
-            .client_secret
-            .ok_or_eyre("confidential OAuth2 exchange client has no secret")?;
-        Ok((client.oauth2_client.client_id, secret))
+        create_exchange_client(
+            &config.client,
+            &config.keystone_url,
+            &system_admin_token,
+            &self.domain_id,
+            &[TOKEN_EXCHANGE_GRANT],
+        )
+        .await
     }
 
     async fn run_exchange_demo(&self) -> Result<(), Report> {
         info!(domain_id = %self.domain_id, "Preparing live Keycloak JWT exchange");
-        let (client_id, client_secret) = self.configure_exchange().await?;
+        let ExchangeClient {
+            client_id,
+            secret: client_secret,
+            ..
+        } = self.configure_exchange().await?;
         info!("Registered trusted Keycloak issuer, mapping, and confidential client");
 
         let (user_subject, service_subject) = self.issue_subjects().await?;
@@ -492,6 +469,206 @@ impl Fixture {
         Ok(())
     }
 
+    /// Forgeries, expired and unmapped assertions, and clients that may not
+    /// exchange; then a signing key rotation in Keycloak.
+    async fn run_negative_cases(&self) -> Result<(), Report> {
+        let client = &get_config().client;
+        let exchange = self.configure_exchange().await?;
+        openstack_keystone_jwt_crypto::install()?;
+        let subject = self
+            .issue_user_subject(client, &self.issuer, &self.client_id)
+            .await?;
+
+        let forgeries = [
+            ("tampered signature", tampered_signature(&subject)?),
+            ("alg=none", unsigned(&subject)?),
+            (
+                "HS256 signed with the public key",
+                self.hs256(&subject).await?,
+            ),
+        ];
+        for (what, forged) in forgeries {
+            expect_invalid_grant(self.exchange(&exchange, &forged).await?, what).await?;
+        }
+        self.check_expired(&exchange).await?;
+        self.check_unmapped(&exchange).await?;
+        self.check_clients(&subject).await?;
+
+        // The genuine assertion still works, so the refusals above were not
+        // caused by a broken setup. This also leaves the realm keys cached.
+        expect_success(
+            self.exchange(&exchange, &subject).await?,
+            "the genuine assertion",
+        )
+        .await?;
+        self.check_key_rotation(&exchange, &subject).await
+    }
+
+    async fn exchange(
+        &self,
+        exchange: &ExchangeClient,
+        subject: &SubjectToken,
+    ) -> Result<reqwest::Response, Report> {
+        exchange_subject(self, &exchange.client_id, &exchange.secret, subject).await
+    }
+
+    /// The claims of `subject` signed with HS256, using the realm public key
+    /// as the MAC secret (algorithm confusion).
+    async fn hs256(&self, subject: &SubjectToken) -> Result<SubjectToken, Report> {
+        let realm: Value = get_config()
+            .client
+            .get(&self.issuer)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let public_key = realm["public_key"]
+            .as_str()
+            .ok_or_eyre("Keycloak realm has no public key")?;
+        let pem = format!("-----BEGIN PUBLIC KEY-----\n{public_key}\n-----END PUBLIC KEY-----\n");
+        let mut header = Header::new(Algorithm::HS256);
+        header.kid = decode_header(&subject.token)?.kid;
+        let claims: Value = decode_payload(&subject.token)?;
+        let token = encode(&header, &claims, &EncodingKey::from_secret(pem.as_bytes())?)?;
+        subject_from(token)
+    }
+
+    async fn check_expired(&self, exchange: &ExchangeClient) -> Result<(), Report> {
+        let short_lived = "short-lived-fixture";
+        let mut config = client_config(short_lived, &self.secret, &self.discovery.token_endpoint);
+        config.attributes = Some(HashMap::from([(
+            "access.token.lifespan".into(),
+            "1".into(),
+        )]));
+        self.keycloak
+            .realm_clients_post(&self.realm, config)
+            .await
+            .wrap_err("configure a short-lived Keycloak client")?;
+        let subject = self
+            .issue_user_subject(&get_config().client, &self.issuer, short_lived)
+            .await?;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        expect_invalid_grant(
+            self.exchange(exchange, &subject).await?,
+            "expired assertion",
+        )
+        .await
+    }
+
+    async fn check_unmapped(&self, exchange: &ExchangeClient) -> Result<(), Report> {
+        let username = "unmapped-user";
+        self.create_user(&self.realm, username).await?;
+        let subject = issue_subject(
+            &get_config().client,
+            &self.issuer,
+            &[
+                ("grant_type", "password"),
+                ("client_id", &self.client_id),
+                ("client_secret", &self.secret),
+                ("username", username),
+                ("password", &self.password),
+            ],
+        )
+        .await?;
+        expect_invalid_grant(
+            self.exchange(exchange, &subject).await?,
+            "assertion no mapping rule matches",
+        )
+        .await
+    }
+
+    /// A client without the grant and a disabled client are refused.
+    async fn check_clients(&self, subject: &SubjectToken) -> Result<(), Report> {
+        let config = get_config();
+        let system = self.system_token().await?;
+        let without_grant = create_exchange_client(
+            &config.client,
+            &config.keystone_url,
+            &system,
+            &self.domain_id,
+            &["client_credentials"],
+        )
+        .await?;
+        expect_error(
+            self.exchange(&without_grant, subject).await?,
+            "unauthorized_client",
+            "client without the grant",
+        )
+        .await?;
+
+        let disabled = create_exchange_client(
+            &config.client,
+            &config.keystone_url,
+            &system,
+            &self.domain_id,
+            &[TOKEN_EXCHANGE_GRANT],
+        )
+        .await?;
+        config
+            .client
+            .put(format!(
+                "{}/v4/oauth2/{}/clients/{}",
+                config.keystone_url, self.domain_id, disabled.provider_id
+            ))
+            .header("x-auth-token", &system)
+            .json(&serde_json::json!({"oauth2_client": {"enabled": false}}))
+            .send()
+            .await?
+            .error_for_status()
+            .wrap_err("disable the OAuth2 client")?;
+        expect_error(
+            self.exchange(&disabled, subject).await?,
+            "invalid_client",
+            "disabled client",
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Give the realm a new signing key and check that Keystone fetches it.
+    async fn check_key_rotation(
+        &self,
+        exchange: &ExchangeClient,
+        before: &SubjectToken,
+    ) -> Result<(), Report> {
+        let component: ComponentRepresentation = serde_json::from_value(serde_json::json!({
+            "name": "rotated-rsa",
+            "providerId": "rsa-generated",
+            "providerType": "org.keycloak.keys.KeyProvider",
+            "config": {
+                "priority": ["200"],
+                "enabled": ["true"],
+                "active": ["true"],
+                "algorithm": ["RS256"]
+            }
+        }))?;
+        self.keycloak
+            .realm_components_post(&self.realm, component)
+            .await
+            .wrap_err("add a Keycloak signing key")?;
+        let subject = self
+            .issue_user_subject(&get_config().client, &self.issuer, &self.client_id)
+            .await?;
+        ensure!(
+            decode_header(&subject.token)?.kid != decode_header(&before.token)?.kid,
+            "Keycloak did not sign with the new key"
+        );
+
+        // Keystone fetches an issuer's keys at most once per 30 seconds, and a
+        // refused assertion is not consumed, so retry the same one.
+        let mut refused = String::new();
+        for _ in 0..12 {
+            let response = self.exchange(exchange, &subject).await?;
+            if response.status().is_success() {
+                return Ok(());
+            }
+            refused = response.text().await?;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        Err(eyre!("the rotated key was never accepted: {refused}"))
+    }
+
     async fn issue_user_subject(
         &self,
         client: &Client,
@@ -520,107 +697,16 @@ impl Fixture {
             .await
             .wrap_err("delete isolated Keycloak realm");
         let config = get_config();
-        let domain_result = cleanup_op_domain(config, &self.admin_token, &self.domain_id).await;
+        let domain_result = cleanup_op_domain(
+            &config.client,
+            &config.keystone_url,
+            &self.admin_token,
+            &self.domain_id,
+        )
+        .await;
         realm_result?;
         domain_result
     }
-}
-
-async fn authenticate_keystone(config: &TestConfig, scope: Value) -> Result<String, Report> {
-    let response = config
-        .client
-        .post(format!("{}/v3/auth/tokens", config.keystone_url))
-        .json(&serde_json::json!({
-            "auth": {
-                "identity": {
-                    "methods": ["password"],
-                    "password": {"user": {
-                        "name": "admin",
-                        "password": "password",
-                        "domain": {"id": "default"}
-                    }}
-                },
-                "scope": scope
-            }
-        }))
-        .send()
-        .await?
-        .error_for_status()?;
-    response
-        .headers()
-        .get("X-Subject-Token")
-        .ok_or_eyre("Keystone auth response has no X-Subject-Token")?
-        .to_str()
-        .wrap_err("Keystone token is not valid header text")
-        .map(str::to_owned)
-}
-
-async fn create_op_domain(config: &TestConfig, token: &str) -> Result<String, Report> {
-    let response: serde_json::Value = config
-        .client
-        .post(format!("{}/v3/domains", config.keystone_url))
-        .header("x-auth-token", token)
-        .json(&serde_json::json!({
-            "domain": {
-                "name": format!("exchange-{}", Uuid::new_v4().simple()),
-                "enabled": true
-            }
-        }))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-    response["domain"]["id"]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| eyre!("Keystone domain response has no domain id: {response}"))
-}
-
-async fn wait_for_discovery(config: &TestConfig, domain_id: &str) -> Result<Discovery, Report> {
-    let url = format!(
-        "{}/v4/oauth2/{domain_id}/.well-known/openid-configuration",
-        config.keystone_url
-    );
-    for _ in 0..80 {
-        let response = config.client.get(&url).send().await?;
-        if response.status() == StatusCode::OK {
-            return response.json().await.wrap_err("read Keystone discovery");
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    Err(eyre!("discovery timed out for domain {domain_id}"))
-}
-
-async fn cleanup_op_domain(config: &TestConfig, token: &str, id: &str) -> Result<(), Report> {
-    let url = format!("{}/v3/domains/{id}", config.keystone_url);
-    let disable = config
-        .client
-        .patch(&url)
-        .header("x-auth-token", token)
-        .json(&serde_json::json!({"domain": {"enabled": false}}))
-        .send()
-        .await;
-    let delete = config
-        .client
-        .delete(&url)
-        .header("x-auth-token", token)
-        .send()
-        .await;
-    if let Ok(response) = disable {
-        ensure!(
-            response.status().is_success() || response.status() == StatusCode::NOT_FOUND,
-            "disable domain failed with {}",
-            response.status()
-        );
-    }
-    let response = delete.wrap_err("send Keystone domain delete")?;
-    ensure!(
-        response.status().is_success() || response.status() == StatusCode::NOT_FOUND,
-        "delete domain failed with {}",
-        response.status()
-    );
-    Ok(())
 }
 
 fn client_config(id: &str, secret: &str, audience: &str) -> ClientRepresentation {
@@ -666,7 +752,48 @@ async fn issue_subject(
         .json()
         .await
         .wrap_err("read Keycloak token response")?;
-    let token = response.access_token;
+    subject_from(response.access_token)
+}
+
+fn decode_payload<T: serde::de::DeserializeOwned>(token: &str) -> Result<T, Report> {
+    let payload = token.split('.').nth(1).ok_or_eyre("JWT has no payload")?;
+    Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?)
+}
+
+/// `subject` with one character in the middle of its signature changed.
+fn tampered_signature(subject: &SubjectToken) -> Result<SubjectToken, Report> {
+    let (signed, signature) = subject
+        .token
+        .rsplit_once('.')
+        .ok_or_eyre("JWT has no signature")?;
+    let middle = signature.len() / 2;
+    let tampered: String = signature
+        .chars()
+        .enumerate()
+        .map(|(i, c)| match c {
+            'A' if i == middle => 'B',
+            _ if i == middle => 'A',
+            _ => c,
+        })
+        .collect();
+    subject_from(format!("{signed}.{tampered}"))
+}
+
+/// The claims of `subject` with `alg: none` and no signature.
+fn unsigned(subject: &SubjectToken) -> Result<SubjectToken, Report> {
+    let payload = subject
+        .token
+        .split('.')
+        .nth(1)
+        .ok_or_eyre("JWT has no payload")?;
+    let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"none","typ":"JWT"}"#);
+    Ok(SubjectToken {
+        token: format!("{header}.{payload}."),
+        claims: decode_payload(&subject.token)?,
+    })
+}
+
+fn subject_from(token: String) -> Result<SubjectToken, Report> {
     let mut segments = token.split('.');
     let header = segments.next().filter(|part| !part.is_empty());
     let payload = segments
@@ -721,6 +848,26 @@ async fn expect_invalid_grant(response: reqwest::Response, what: &str) -> Result
     Ok(())
 }
 
+async fn expect_error(response: reqwest::Response, code: &str, what: &str) -> Result<(), Report> {
+    let status = response.status();
+    let body: Value = response.json().await?;
+    ensure!(
+        status.is_client_error() && body["error"] == code,
+        "{what} was not rejected as {code} (status {status}, body {body})"
+    );
+    Ok(())
+}
+
+async fn expect_success(response: reqwest::Response, what: &str) -> Result<(), Report> {
+    let status = response.status();
+    ensure!(
+        status.is_success(),
+        "{what} was refused with {status}: {}",
+        response.text().await?
+    );
+    Ok(())
+}
+
 async fn exchange_and_verify_subject(
     fixture: &Fixture,
     client_id: &str,
@@ -756,6 +903,24 @@ async fn exchange_and_verify_subject(
 
     let claims =
         verify_keystone_access_token(&response.access_token, jwks, &fixture.discovery.issuer)?;
+    let introspection = introspect(
+        &get_config().client,
+        &get_config().keystone_url,
+        &fixture.domain_id,
+        (client_id, client_secret),
+        &response.access_token,
+    )
+    .await?;
+    ensure!(
+        introspection["active"] == true,
+        "introspection does not report the exchanged token active: {introspection}"
+    );
+    ensure_keystone_api_accepts(
+        &get_config().client,
+        &get_config().keystone_url,
+        &response.access_token,
+    )
+    .await?;
     ensure!(
         claims["client_id"].as_str() == Some(client_id),
         "Keystone access token has an unexpected client_id"
@@ -782,6 +947,21 @@ async fn exchange_and_verify_subject(
         token_exp <= subject.claims.exp,
         "Keystone access token outlives the external subject token"
     );
+    ensure!(
+        claims["amr"] == serde_json::json!(["external_jwt"]),
+        "Keystone access token has an unexpected amr"
+    );
+    ensure!(
+        claims["delegation_context"]["auth_method"] == "plain",
+        "Keystone access token has an unexpected delegation_context"
+    );
+    // A 128-bit hash, so it may only fit a float.
+    ensure!(
+        claims["keystone_ruleset_version"]
+            .as_f64()
+            .is_some_and(|v| v > 0.0),
+        "Keystone access token has no ruleset version"
+    );
     let sub = claims["sub"]
         .as_str()
         .ok_or_eyre("Keystone access token has no subject")?
@@ -795,21 +975,6 @@ async fn exchange_and_verify_subject(
         "Exchanged Keycloak assertion; verified Keystone JWT signature, scope, and mapped role"
     );
     Ok(sub)
-}
-
-fn verify_keystone_access_token(token: &str, jwks: &JwkSet, issuer: &str) -> Result<Value, Report> {
-    let header = decode_header(token).wrap_err("decode Keystone access-token header")?;
-    let kid = header
-        .kid
-        .ok_or_eyre("Keystone access-token header has no key id")?;
-    let jwk = jwks
-        .find(&kid)
-        .ok_or_else(|| eyre!("Keystone signing key {kid} is not in the published JWKS"))?;
-    let mut validation = Validation::new(header.alg);
-    validation.set_issuer(&[issuer]);
-    validation.set_audience(&[OPENSTACK_APIS_AUDIENCE]);
-    validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
-    Ok(decode::<Value>(token, &DecodingKey::from_jwk(jwk)?, &validation)?.claims)
 }
 
 fn check_claims(
@@ -870,6 +1035,17 @@ async fn keycloak_user_and_service_account_jwts_exchange_to_keystone_tokens() ->
 {
     let fixture = Fixture::new().await?;
     let result = fixture.run_exchange_demo().await;
+    let cleanup = fixture.cleanup().await;
+    result?;
+    cleanup?;
+    Ok(())
+}
+
+#[tokio::test]
+#[traced_test]
+async fn keycloak_exchange_refusals_and_key_rotation() -> Result<(), Report> {
+    let fixture = Fixture::new().await?;
+    let result = fixture.run_negative_cases().await;
     let cleanup = fixture.cleanup().await;
     result?;
     cleanup?;
