@@ -128,6 +128,8 @@ pub(super) async fn handle_client_credentials_grant(
         ));
     }
 
+    super::common::check_token_endpoint_auth_method(&client, headers, form)?;
+
     // Enumeration defense (V8a): checked only after a verified secret, so an
     // existing-but-unauthorized client can't be distinguished from an
     // unknown/wrong-secret one by response shape alone -- both require

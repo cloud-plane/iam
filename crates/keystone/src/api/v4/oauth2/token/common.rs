@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use openstack_keystone_core::auth::ExecutionContext;
 use openstack_keystone_core::oauth2_client::crypto;
 use openstack_keystone_core::oauth2_client::service::is_spiffe_auth_method;
+use openstack_keystone_core::oauth2_client::service::{CLIENT_SECRET_BASIC, CLIENT_SECRET_POST};
 use openstack_keystone_core_types::oauth2_client::{GrantType, OAuth2ClientResource};
 use openstack_keystone_key_repository::asymmetric::{jwt_algorithm, to_encoding_key};
 
@@ -93,6 +94,40 @@ pub(in crate::api::v4::oauth2) fn client_credentials_from_parts(
             body_client_secret.map(str::to_string),
         )
     })
+}
+
+/// Refuse credentials presented by another method than the client registered
+/// (RFC 6749 §2.3). Call it only after the credentials are verified, so the
+/// refusal tells nothing to a caller without the secret.
+///
+/// Records written before registration validated the method may hold another
+/// value; those confidential clients may use either method.
+pub(super) fn check_token_endpoint_auth_method(
+    client: &OAuth2ClientResource,
+    headers: &HeaderMap,
+    form: &TokenForm,
+) -> Result<(), Oauth2TokenError> {
+    let basic = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|h| h.starts_with("Basic "));
+    let body = form.client_secret.as_deref().is_some_and(|s| !s.is_empty());
+    let matches = if client.client_secret_hash.is_none() {
+        !basic && !body
+    } else {
+        match client.token_endpoint_auth_method.as_str() {
+            CLIENT_SECRET_BASIC => basic && !body,
+            CLIENT_SECRET_POST => body && !basic,
+            _ => true,
+        }
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(Oauth2TokenError::invalid_client(
+            "client authentication failed",
+        ))
+    }
 }
 
 /// Rate limiter key of the SVID-authenticated grants: a bucket of its own
@@ -292,6 +327,51 @@ pub(super) async fn discard_refresh_family(state: &ServiceState, family_id: Opti
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn credentials_must_arrive_by_the_registered_method() {
+        use super::*;
+        use crate::api::v4::oauth2::token::test_fixtures::confidential_client;
+
+        let basic: HeaderMap = [(header::AUTHORIZATION, "Basic Y2xpZW50OnM=".parse().unwrap())]
+            .into_iter()
+            .collect();
+        let none = HeaderMap::new();
+        let body = TokenForm {
+            client_secret: Some("s3cr3t".into()),
+            ..Default::default()
+        };
+        let empty = TokenForm::default();
+        let client = |method: &str, secret: bool, base: &OAuth2ClientResource| {
+            let mut client = base.clone();
+            client.token_endpoint_auth_method = method.into();
+            if !secret {
+                client.client_secret_hash = None;
+            }
+            client
+        };
+        let base = confidential_client().await;
+        for (method, secret, headers, form, ok) in [
+            (CLIENT_SECRET_BASIC, true, &basic, &empty, true),
+            (CLIENT_SECRET_BASIC, true, &none, &body, false),
+            (CLIENT_SECRET_BASIC, true, &basic, &body, false),
+            (CLIENT_SECRET_POST, true, &none, &body, true),
+            (CLIENT_SECRET_POST, true, &basic, &empty, false),
+            ("none", false, &none, &empty, true),
+            ("none", false, &none, &body, false),
+            ("none", false, &basic, &empty, false),
+            // A record from before the method was validated.
+            ("something_else", true, &basic, &empty, true),
+            ("something_else", true, &none, &body, true),
+        ] {
+            let client = client(method, secret, &base);
+            assert_eq!(
+                check_token_endpoint_auth_method(&client, headers, form).is_ok(),
+                ok,
+                "{method} secret={secret}"
+            );
+        }
+    }
+
     #[test]
     fn test_rate_limit_key_is_namespaced() {
         assert_eq!(
