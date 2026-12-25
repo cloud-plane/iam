@@ -22,8 +22,8 @@ use openstack_keystone_api_types::v4::oauth2_client::OAuth2ClientRotateSecretRes
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, OutputFormat, build_admin_client, print_json};
-use crate::oauth2::client::{Common, call};
+use crate::common::{ADMIN_BASE_URL, Intent, OutputFormat, build_admin_client, print_json};
+use crate::oauth2::client::{Common, call, clients_url};
 
 /// Rotate the secret of a confidential client.
 #[derive(Parser)]
@@ -59,7 +59,12 @@ impl RotateSecretCommand {
 #[async_trait]
 impl PerformAction for RotateSecretCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let intent = Intent::post(clients_url(
+            ADMIN_BASE_URL,
+            &self.common.domain,
+            &[&self.provider_id, "rotate-secret"],
+        ));
+        let client = build_admin_client(config, intent).await?;
         let body = self
             .rotate_secret_with_client(&client, ADMIN_BASE_URL)
             .await?;

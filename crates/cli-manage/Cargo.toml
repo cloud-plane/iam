@@ -45,6 +45,7 @@ rustls.workspace = true
 secrecy = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 spiffe = { workspace = true, features = ["x509-source"] }
 spiffe-rustls = { workspace = true }
 tokio = { workspace = true, features = ["fs", "macros"] }
@@ -63,6 +64,9 @@ sqlite = ["sea-orm/sqlx-sqlite", "sea-orm-migration/sqlx-sqlite", "openstack-key
 workspace = true
 
 [dev-dependencies]
+axum.workspace = true
+ed25519-dalek = "3"
+ssh-key.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-sqlite"] }
 httpmock = { workspace = true, features = ["http2"] }
 openstack-keystone-credential-driver-sql = { version = "0.1", path = "../credential-driver-sql", features = ["test-support"] }

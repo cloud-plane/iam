@@ -21,10 +21,13 @@ use serde_json::Value;
 use openstack_keystone_api_types::v4::oauth2_client::{
     GrantType, OAuth2ClientResponse, OAuth2ClientUpdate, OAuth2ClientUpdateRequest,
 };
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, OutputFormat, build_admin_client, print_json, print_single};
+use crate::common::{
+    ADMIN_BASE_URL, Intent, OutputFormat, build_admin_client, print_json, print_single,
+};
 use crate::oauth2::client::{Common, call, parse_claim, parse_grant_type};
 
 /// Update mutable client settings.
@@ -109,7 +112,7 @@ impl UpdateCommand {
 #[async_trait]
 impl PerformAction for UpdateCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Oauth2)).await?;
         let body = self.update_with_client(&client, ADMIN_BASE_URL).await?;
         match self.common.format {
             OutputFormat::Json => print_json(&body),
@@ -128,6 +131,7 @@ mod tests {
     use httpmock::{Method as MockMethod, MockServer};
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     #[derive(Parser)]
     struct Wrapper {
@@ -199,7 +203,10 @@ mod tests {
         ]);
         let body = w
             .inner
-            .update_with_client(&crate::common::test_client(), &server.base_url())
+            .update_with_client(
+                &crate::common::test_client(),
+                &scoped(&server, ApprovalScope::Oauth2).await,
+            )
             .await
             .unwrap();
         assert_eq!(body["oauth2_client"]["enabled"], false);

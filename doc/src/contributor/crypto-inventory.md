@@ -110,6 +110,7 @@ binding); the cross-build read is not tested end to end.
 | EC2-1  | `core/src/credential/{ec2,s3}_signature.rs`          | AWS Signature v2 (HMAC-SHA1, HMAC-SHA256) and v4 (HMAC-SHA256) verification         | `hmac`, `sha1`, `sha2`                                 | **Compat-fixed** (AWS protocol). HMAC-SHA1 is allowed for MAC use, not for signatures. **Not validated.**         |
 | TOTP-1 | `core/src/credential/totp.rs`                        | HMAC-SHA1 TOTP (RFC 6238)                                                           | `hmac`, `sha1`                                         | **Compat-fixed**, **Not validated**.                                                                              |
 | WEB-1  | `webauthn` crate, `api-types/src/webauthn/*`         | WebAuthn registration and assertion verification (ES256, RS256, attestation chains) | `webauthn-rs` (links system OpenSSL through `openssl`) | **Not validated** by this build; validity follows the system OpenSSL.                                             |
+| OPS-1 | `keystone/src/server/operator_approval.rs`, `operator_approval/signature.rs`, `cli-manage/src/common/approval.rs` | SSHSIG verification of operator approvals with FIDO2 keys (Ed25519 or ECDSA P-256, SHA-256, SHA-512); HMAC-SHA256 over unsigned challenges with a per-process random key; SHA-256 of approved request bodies; random nonces and approval IDs | `ssh-key` (`ed25519-dalek`, `p256`, `sha2`), `hmac`, `sha2`, `rand` | **Compat-fixed** (OpenSSH formats). **Not validated.** |
 
 ### Transport and databases
 

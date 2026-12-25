@@ -19,10 +19,11 @@ use eyre::Result;
 use reqwest::{Client, StatusCode};
 
 use openstack_keystone_api_types::v3::endpoint::*;
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client, print_single};
 
 #[derive(Clone, Copy, ValueEnum)]
 enum BoolArg {
@@ -107,7 +108,7 @@ impl UpdateCommand {
 #[async_trait]
 impl PerformAction for UpdateCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Catalog)).await?;
         let updated = self.update_with_client(&client, ADMIN_BASE_URL).await?;
 
         print_single(&updated);
@@ -121,11 +122,12 @@ mod tests {
     use httpmock::{Method, MockServer};
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     #[tokio::test]
     async fn test_update_endpoint() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::PATCH).path("/v3/endpoints/ep-1");
@@ -158,7 +160,7 @@ mod tests {
     #[tokio::test]
     async fn test_update_endpoint_error() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::PATCH).path("/v3/endpoints/missing");

@@ -19,10 +19,11 @@ use eyre::Result;
 use reqwest::{Client, StatusCode};
 
 use openstack_keystone_api_types::v3::service::*;
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client, print_single};
 
 /// Show a catalog service.
 #[derive(Parser)]
@@ -55,7 +56,7 @@ impl ShowCommand {
 #[async_trait]
 impl PerformAction for ShowCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Catalog)).await?;
         let service = self.show_with_client(&client, ADMIN_BASE_URL).await?;
 
         print_single(&service);
@@ -69,11 +70,12 @@ mod tests {
     use httpmock::{Method, MockServer};
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     #[tokio::test]
     async fn test_show_service() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::GET).path("/v3/services/svc-1");
@@ -96,7 +98,7 @@ mod tests {
     #[tokio::test]
     async fn test_show_service_not_found() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Catalog).await;
 
         server.mock(|when, then| {
             when.method(Method::GET).path("/v3/services/missing");

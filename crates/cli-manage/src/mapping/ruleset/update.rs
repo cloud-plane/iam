@@ -26,7 +26,7 @@ use openstack_keystone_api_types::v4::mapping::{
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single, read_json_file};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client, print_single, read_json_file};
 
 /// Update a mapping ruleset.
 ///
@@ -48,26 +48,26 @@ pub struct UpdateCommand {
 }
 
 impl UpdateCommand {
-    /// Update the ruleset against a pre-built HTTP client.
-    #[cfg_attr(not(test), doc(hidden))]
-    pub async fn update_with_client(
-        &self,
-        client: &Client,
-        base_url: &str,
-    ) -> Result<MappingRuleSet> {
+    fn url(&self, base_url: &str) -> String {
+        format!("{base_url}/v4/mappings/rulesets/{}", self.mapping_id)
+    }
+
+    /// The request body, also covered by the operator approval.
+    async fn request(&self) -> Result<MappingRuleSetUpdateRequest> {
         let mut payload: MappingRuleSetUpdate = read_json_file(&self.file).await?;
         if self.enabled.is_some() {
             payload.enabled = self.enabled;
         }
+        Ok(MappingRuleSetUpdateRequest { mapping: payload })
+    }
 
-        let res = client
-            .put(format!(
-                "{base_url}/v4/mappings/rulesets/{}",
-                self.mapping_id
-            ))
-            .json(&MappingRuleSetUpdateRequest { mapping: payload })
-            .send()
-            .await?;
+    async fn send(
+        &self,
+        client: &Client,
+        base_url: &str,
+        request: &MappingRuleSetUpdateRequest,
+    ) -> Result<MappingRuleSet> {
+        let res = client.put(self.url(base_url)).json(request).send().await?;
 
         if res.status() != StatusCode::OK {
             return Err(eyre!(
@@ -79,13 +79,22 @@ impl UpdateCommand {
 
         Ok(res.json::<MappingRuleSetResponse>().await?.mapping)
     }
+
+    /// Update the ruleset against a pre-built HTTP client.
+    #[cfg(test)]
+    async fn update_with_client(&self, client: &Client, base_url: &str) -> Result<MappingRuleSet> {
+        self.send(client, base_url, &self.request().await?).await
+    }
 }
 
 #[async_trait]
 impl PerformAction for UpdateCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
-        let updated = self.update_with_client(&client, ADMIN_BASE_URL).await?;
+        // Read once: what is approved is what is sent.
+        let request = self.request().await?;
+        let intent = Intent::put_json(self.url(ADMIN_BASE_URL), &request)?;
+        let client = build_admin_client(config, intent).await?;
+        let updated = self.send(&client, ADMIN_BASE_URL, &request).await?;
         print_single(&updated);
         Ok(())
     }

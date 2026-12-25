@@ -19,10 +19,11 @@ use eyre::Result;
 use reqwest::{Client, StatusCode};
 
 use openstack_keystone_api_types::v4::mapping::{MappingRuleSet, MappingRuleSetResponse};
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client, print_single};
 
 /// Show a mapping ruleset.
 #[derive(Parser)]
@@ -62,7 +63,7 @@ impl ShowCommand {
 #[async_trait]
 impl PerformAction for ShowCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Mapping)).await?;
         let ruleset = self.show_with_client(&client, ADMIN_BASE_URL).await?;
         print_single(&ruleset);
         Ok(())
@@ -74,11 +75,12 @@ mod tests {
     use httpmock::{Method, MockServer};
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     #[tokio::test]
     async fn test_show_ruleset() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Mapping).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -108,7 +110,7 @@ mod tests {
     #[tokio::test]
     async fn test_show_ruleset_not_found() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Mapping).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)

@@ -24,7 +24,7 @@ use openstack_keystone_api_types::v4::oauth2_revocation::{
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, OutputFormat, build_admin_client, print_json};
+use crate::common::{ADMIN_BASE_URL, Intent, OutputFormat, build_admin_client, print_json};
 use crate::oauth2::{domain_url, ensure_success};
 
 /// Revoke the refresh token families of a user, a client or a whole domain,
@@ -53,21 +53,25 @@ pub(super) struct RevokeCommand {
 }
 
 impl RevokeCommand {
+    /// The request body, also covered by the operator approval.
+    fn request(&self) -> Oauth2RevocationRequest {
+        Oauth2RevocationRequest {
+            user_id: self.user.clone(),
+            client_id: self.client.clone(),
+            all: self.all,
+            reason: self.reason.clone(),
+        }
+    }
+
     /// Send the revocation through a pre-built admin client.
     pub(super) async fn revoke_with_client(
         &self,
         client: &Client,
         base_url: &str,
     ) -> Result<Oauth2RevocationResponse, Report> {
-        let req = Oauth2RevocationRequest {
-            user_id: self.user.clone(),
-            client_id: self.client.clone(),
-            all: self.all,
-            reason: self.reason.clone(),
-        };
         let res = client
             .post(domain_url(base_url, &self.domain, &["revocations"]))
-            .json(&req)
+            .json(&self.request())
             .send()
             .await
             .wrap_err("revocation request failed")?;
@@ -79,7 +83,11 @@ impl RevokeCommand {
 #[async_trait]
 impl PerformAction for RevokeCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let intent = Intent::post_json(
+            domain_url(ADMIN_BASE_URL, &self.domain, &["revocations"]),
+            &self.request(),
+        )?;
+        let client = build_admin_client(config, intent).await?;
         let body = self.revoke_with_client(&client, ADMIN_BASE_URL).await?;
         match self.format {
             OutputFormat::Json => print_json(&body)?,

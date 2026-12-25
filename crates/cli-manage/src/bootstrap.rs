@@ -26,12 +26,13 @@ use openstack_keystone_api_types::v3::project::*;
 use openstack_keystone_api_types::v3::role::*;
 use openstack_keystone_api_types::v3::service::*;
 use openstack_keystone_api_types::v3::user::*;
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::{Config, LoadedConfig};
 
 use crate::PerformAction;
 use crate::catalog::endpoint::create::CreateCommand as EndpointCreateCommand;
 use crate::catalog::service::create::CreateCommand as ServiceCreateCommand;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, setup_logging};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client, setup_logging};
 
 /// Bootstrap Keystone data.
 #[derive(Parser)]
@@ -81,7 +82,8 @@ impl PerformAction for BootstrapCommand {
         }
 
         if config.interface_admin.is_some() {
-            let client = build_admin_client(config).await?;
+            let client =
+                build_admin_client(config, Intent::Session(ApprovalScope::Bootstrap)).await?;
 
             self.bootstrap_with_client(&client, config, ADMIN_BASE_URL, &self.bootstrap_password)
                 .await?;
@@ -591,6 +593,7 @@ mod tests {
     use reqwest::Client;
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     /// reqwest has no built-in rustls provider; install one first.
     fn new_client() -> Client {
@@ -754,7 +757,7 @@ mod tests {
     #[tokio::test]
     async fn test_bootstrap_success() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         // User list empty + user creation
         server.mock(|when, then| {
@@ -793,7 +796,7 @@ mod tests {
     #[tokio::test]
     async fn test_bootstrap_domain_conflict_is_idempotent() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         // Domain already exists → 409, which should be treated as success
         server.mock(|when, then| {
@@ -835,7 +838,7 @@ mod tests {
     #[tokio::test]
     async fn test_bootstrap_user_existing_enabled() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         // User list returns existing, enabled user
         server.mock(|when, then| {
@@ -875,7 +878,7 @@ mod tests {
     #[tokio::test]
     async fn test_bootstrap_user_existing_disabled_is_updated() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         // User list returns existing but disabled user
         server.mock(|when, then| {
@@ -927,7 +930,7 @@ mod tests {
     #[tokio::test]
     async fn test_bootstrap_password_mismatch_fails() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         // Domain
         server.mock(|when, then| {
@@ -1023,7 +1026,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_role_existing_is_returned() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -1048,7 +1051,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_implied_role_already_exists_is_noop() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::HEAD).path("/v3/roles/a/implies/b");
@@ -1069,7 +1072,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_user_role_project_conflict_is_ok() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::PUT)
@@ -1096,7 +1099,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_user_role_system_conflict_is_ok() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::PUT)
@@ -1122,7 +1125,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_role_creation() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         // Role list empty
         server.mock(|when, then| {
@@ -1156,7 +1159,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_role_creation_is_immutable() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
         server.mock(|when, then| {
             when.method(Method::GET)
                 .path("/v3/roles")
@@ -1200,7 +1203,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_service_existing_is_returned() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -1224,7 +1227,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_service_creation() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -1254,7 +1257,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_service_conflict_errors_when_not_found_on_refetch() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         // Every GET (both the initial lookup and the post-conflict refetch)
         // returns empty — simulates the concurrent-creation-then-deleted edge
@@ -1284,7 +1287,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_endpoint_existing_is_returned() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -1315,7 +1318,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_endpoint_creation() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::GET)
@@ -1352,7 +1355,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_endpoint_conflict_errors_when_not_found_on_refetch() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         // Every GET (both the initial lookup and the post-conflict refetch)
         // returns empty — simulates the concurrent-creation-then-deleted edge
@@ -1386,7 +1389,7 @@ mod tests {
     #[tokio::test]
     async fn test_bootstrap_registers_catalog_when_urls_given() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         // User list empty + user creation
         server.mock(|when, then| {
@@ -1471,7 +1474,7 @@ mod tests {
     #[tokio::test]
     async fn test_bootstrap_skips_catalog_when_no_urls_given() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         // User list empty + user creation
         server.mock(|when, then| {
@@ -1555,7 +1558,7 @@ mod tests {
     #[tokio::test]
     async fn test_bootstrap_domain_no_content() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::POST).path("/v3/domains");
@@ -1606,7 +1609,7 @@ mod tests {
     #[tokio::test]
     async fn test_bootstrap_domain_error() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::POST).path("/v3/domains");
@@ -1632,7 +1635,7 @@ mod tests {
     #[tokio::test]
     async fn test_bootstrap_project_existing_is_fetched() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         // Domain
         server.mock(|when, then| {
@@ -1720,7 +1723,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_implied_role_not_found_creates() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::HEAD).path("/v3/roles/a/implies/b");
@@ -1751,7 +1754,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_user_role_project_no_content() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::PUT)
@@ -1778,7 +1781,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_user_role_project_error() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::PUT)
@@ -1807,7 +1810,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_user_role_system_no_content() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::PUT)
@@ -1833,7 +1836,7 @@ mod tests {
     #[tokio::test]
     async fn test_upsert_user_role_system_error() {
         let server = MockServer::start();
-        let base = server.base_url();
+        let base = scoped(&server, ApprovalScope::Bootstrap).await;
 
         server.mock(|when, then| {
             when.method(Method::PUT)

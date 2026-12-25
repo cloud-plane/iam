@@ -202,6 +202,9 @@ pub fn build_initiator_from_vsc(vsc: &ValidatedSecurityContext) -> Initiator {
         None,
     )
     .with_address(vsc.inner().peer_addr().map(str::to_string))
+    .with_host_id(
+        crate::audit_context::operator().map(|op| cadf::sanitize::sanitize_audit_value(&op)),
+    )
 }
 
 /// Build an [`Initiator`] from a known user id and the user's domain, for
@@ -461,6 +464,21 @@ mod tests {
 
         let initiator = build_initiator_from_vsc(&vsc);
         assert_eq!(initiator.address(), None);
+    }
+
+    #[tokio::test]
+    async fn build_initiator_from_vsc_records_the_approving_operator() {
+        let vsc = test_vsc();
+        let initiator = crate::audit_context::AuditRequestContext::new(None, None)
+            .scope(async {
+                crate::audit_context::record_operator("operator:SHA256:ab+/c".into());
+                build_initiator_from_vsc(&vsc)
+            })
+            .await;
+        assert_eq!(
+            initiator.host().and_then(cadf::Host::id),
+            Some("operator:SHA256:ab+/c")
+        );
     }
 
     #[test]

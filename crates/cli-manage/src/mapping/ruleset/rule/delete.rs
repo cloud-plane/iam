@@ -16,14 +16,17 @@ use async_trait::async_trait;
 use clap::Parser;
 use color_eyre::Report;
 use eyre::Result;
+#[cfg(test)]
 use reqwest::Client;
 
-use openstack_keystone_api_types::v4::mapping::{MappingRuleSet, RuleMutation};
+#[cfg(test)]
+use openstack_keystone_api_types::v4::mapping::MappingRuleSet;
+use openstack_keystone_api_types::v4::mapping::{RuleMutation, RuleMutationsRequest};
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single};
-use crate::mapping::ruleset::rule::mutate_with_client;
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client, print_single};
+use crate::mapping::ruleset::rule::{mutate_url, mutate_with_client, single};
 
 /// Delete a rule from a mapping ruleset.
 #[derive(Parser)]
@@ -36,30 +39,29 @@ pub struct DeleteCommand {
 }
 
 impl DeleteCommand {
+    /// The request body, also covered by the operator approval.
+    fn request(&self) -> RuleMutationsRequest {
+        single(RuleMutation::Delete {
+            rule_name: self.rule_name.clone(),
+        })
+    }
+
     /// Delete the rule against a pre-built HTTP client.
-    #[cfg_attr(not(test), doc(hidden))]
-    pub async fn delete_with_client(
-        &self,
-        client: &Client,
-        base_url: &str,
-    ) -> Result<MappingRuleSet> {
-        mutate_with_client(
-            client,
-            base_url,
-            &self.mapping_id,
-            RuleMutation::Delete {
-                rule_name: self.rule_name.clone(),
-            },
-        )
-        .await
+    #[cfg(test)]
+    async fn delete_with_client(&self, client: &Client, base_url: &str) -> Result<MappingRuleSet> {
+        mutate_with_client(client, base_url, &self.mapping_id, &self.request()).await
     }
 }
 
 #[async_trait]
 impl PerformAction for DeleteCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
-        let ruleset = self.delete_with_client(&client, ADMIN_BASE_URL).await?;
+        // Read once: what is approved is what is sent.
+        let request = self.request();
+        let intent = Intent::post_json(mutate_url(ADMIN_BASE_URL, &self.mapping_id), &request)?;
+        let client = build_admin_client(config, intent).await?;
+        let ruleset =
+            mutate_with_client(&client, ADMIN_BASE_URL, &self.mapping_id, &request).await?;
         print_single(&ruleset);
         Ok(())
     }

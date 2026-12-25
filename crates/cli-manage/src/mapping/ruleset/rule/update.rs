@@ -18,14 +18,17 @@ use async_trait::async_trait;
 use clap::Parser;
 use color_eyre::{Report, eyre::eyre};
 use eyre::Result;
+#[cfg(test)]
 use reqwest::Client;
 
-use openstack_keystone_api_types::v4::mapping::{MappingRule, MappingRuleSet, RuleMutation};
+#[cfg(test)]
+use openstack_keystone_api_types::v4::mapping::MappingRuleSet;
+use openstack_keystone_api_types::v4::mapping::{MappingRule, RuleMutation, RuleMutationsRequest};
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client, print_single, read_json_file};
-use crate::mapping::ruleset::rule::mutate_with_client;
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client, print_single, read_json_file};
+use crate::mapping::ruleset::rule::{mutate_url, mutate_with_client, single};
 
 /// Update an existing rule within a mapping ruleset.
 ///
@@ -45,35 +48,34 @@ pub struct UpdateCommand {
 }
 
 impl UpdateCommand {
-    /// Update the rule against a pre-built HTTP client.
-    #[cfg_attr(not(test), doc(hidden))]
-    pub async fn update_with_client(
-        &self,
-        client: &Client,
-        base_url: &str,
-    ) -> Result<MappingRuleSet> {
+    /// The request body, also covered by the operator approval.
+    async fn request(&self) -> Result<RuleMutationsRequest> {
         let rule: MappingRule = read_json_file(&self.file)
             .await
             .map_err(|e| eyre!("failed to read rule file: {e}"))?;
 
-        mutate_with_client(
-            client,
-            base_url,
-            &self.mapping_id,
-            RuleMutation::Update {
-                rule_name: self.rule_name.clone(),
-                rule,
-            },
-        )
-        .await
+        Ok(single(RuleMutation::Update {
+            rule_name: self.rule_name.clone(),
+            rule,
+        }))
+    }
+
+    /// Update the rule against a pre-built HTTP client.
+    #[cfg(test)]
+    async fn update_with_client(&self, client: &Client, base_url: &str) -> Result<MappingRuleSet> {
+        mutate_with_client(client, base_url, &self.mapping_id, &self.request().await?).await
     }
 }
 
 #[async_trait]
 impl PerformAction for UpdateCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
-        let ruleset = self.update_with_client(&client, ADMIN_BASE_URL).await?;
+        // Read once: what is approved is what is sent.
+        let request = self.request().await?;
+        let intent = Intent::post_json(mutate_url(ADMIN_BASE_URL, &self.mapping_id), &request)?;
+        let client = build_admin_client(config, intent).await?;
+        let ruleset =
+            mutate_with_client(&client, ADMIN_BASE_URL, &self.mapping_id, &request).await?;
         print_single(&ruleset);
         Ok(())
     }

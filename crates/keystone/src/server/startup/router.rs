@@ -43,9 +43,11 @@ use crate::api::v4::oauth2::passkey::{PasskeyFactor, WebauthnPasskeys};
 use crate::server::access_log::log_request;
 use crate::server::error_log::log_error_body;
 use crate::server::http_metrics::{HttpMetrics, record_http_metrics};
+use crate::server::operator_approval::{self, AdminApp};
 use crate::server::request_span::{RequestSpanOptions, options_from_config, server_span};
 use crate::server::{proxy_headers, request_cache};
 use crate::{common, scim, webauthn};
+use openstack_keystone_api_types::v4::operator_approval::APPROVAL_HEADER;
 use openstack_keystone_core::keystone::ServiceState;
 
 // Default body limit 256kB
@@ -77,6 +79,10 @@ impl MakeRequestId for OpenStackRequestId {
 /// to rewrite the request URI *before* routing, so it must wrap the Router
 /// from the outside, not be added via `Router::layer()`.
 ///
+/// The second application returned is the one of the admin listener, which
+/// is gated by operator approval (ADR 0050) below the shared layers, so that
+/// they see refused requests too.
+///
 /// SwaggerUi is deliberately merged in *after* normalization and kept out of
 /// the normalized service: SwaggerUi's own handler issues an internal
 /// redirect between "/swagger-ui" and "/swagger-ui/", and trimming the
@@ -86,15 +92,20 @@ pub async fn build(
     startup: &Startup,
     main_router: Router<ServiceState>,
     openapi: utoipa::openapi::OpenApi,
-) -> Result<(Router, Option<Arc<HttpMetrics>>), Report> {
+) -> Result<(Router, AdminApp, Option<Arc<HttpMetrics>>), Report> {
     let state = &startup.state;
     let mut app = Router::new().merge(main_router.with_state(state.clone()));
     app = mount_extensions(app, startup).await?;
     app = app.layer(middleware::from_fn_with_state(state.clone(), oauth2_gate));
     let span_options = options_from_config(&*state.config_manager.config.read().await);
+    let admin = operator_approval::guard(app.clone(), &startup.cfg.operator_approval)
+        .map(|admin| apply_middleware(admin, state, span_options.clone()));
     app = apply_middleware(app, state, span_options);
     let (app, http_metrics) = attach_http_metrics(app, state).await;
-    Ok((finalize(app, openapi)?, http_metrics))
+    let admin = admin
+        .map(|admin| with_http_metrics(admin, http_metrics.as_ref()))
+        .try_map(|admin| finalize(admin, openapi.clone()))?;
+    Ok((finalize(app, openapi)?, admin, http_metrics))
 }
 
 /// Gate the OAuth2 provider routes (`/v4/oauth2/{domain_id}/...`).
@@ -171,6 +182,7 @@ pub fn apply_middleware(
         header::COOKIE,
         header::HeaderName::from_static("x-auth-token"),
         header::HeaderName::from_static("x-subject-token"),
+        header::HeaderName::from_static(APPROVAL_HEADER),
     ]
     .into();
 
@@ -260,30 +272,34 @@ pub fn apply_middleware(
 /// [`HttpMetrics`] handle for the metrics listener, which wraps its own routes
 /// with it.
 pub async fn attach_http_metrics(
-    mut app: Router,
+    app: Router,
     state: &ServiceState,
 ) -> (Router, Option<Arc<HttpMetrics>>) {
-    if !state
+    let http_metrics = state
         .config_manager
         .config
         .read()
         .await
         .interface_metrics
         .http_requests_enabled
-    {
-        return (app, None);
-    }
-    let http_metrics = Arc::new(HttpMetrics::new(
-        &openstack_keystone_telemetry::metrics::meter(),
-    ));
+        .then(|| {
+            Arc::new(HttpMetrics::new(
+                &openstack_keystone_telemetry::metrics::meter(),
+            ))
+        });
+    (with_http_metrics(app, http_metrics.as_ref()), http_metrics)
+}
+
+fn with_http_metrics(app: Router, http_metrics: Option<&Arc<HttpMetrics>>) -> Router {
+    let Some(http_metrics) = http_metrics else {
+        return app;
+    };
     // `Router::layer()` applies in reverse call order (last-added is
     // outermost) — `Extension` must be added *after* `from_fn` so it runs
     // first and the extractor inside `record_http_metrics` has something to
     // read.
-    app = app
-        .layer(middleware::from_fn(record_http_metrics))
-        .layer(Extension(http_metrics.clone()));
-    (app, Some(http_metrics))
+    app.layer(middleware::from_fn(record_http_metrics))
+        .layer(Extension(http_metrics.clone()))
 }
 
 /// Wrap the assembled app in `NormalizePathLayer` and mount Swagger UI

@@ -18,6 +18,7 @@ pub mod db_timing;
 pub mod error_log;
 pub mod http_metrics;
 pub mod listener;
+pub mod operator_approval;
 pub mod proxy_headers;
 pub mod request_cache;
 pub mod request_span;

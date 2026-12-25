@@ -51,6 +51,7 @@ ______________________________________________________________________
   - [Command-line tools](admin/cli/index.md)
     - [`keystone`](admin/cli/keystone.md)
     - [`keystone-manage`](admin/cli/keystone-manage.md)
+    - [Operator approval](admin/cli/operator-approval.md)
   - [Security](admin/security.md)
     - [Security reference](admin/security-reference.md)
   - [Verifying release artifacts](admin/verify-artifacts.md)
@@ -166,3 +167,4 @@ ______________________________________________________________________
     - [Table Version Watermarks](adr/0047-table-version-watermarks.md)
     - [Raft Keyspace Watermarks](adr/0048-raft-keyspace-watermarks.md)
     - [OAuth2 JWT as Keystone Token](adr/0049-oauth2-jwt-as-keystone-token.md)
+    - [Operator Approval of Admin CLI Requests](adr/0050-operator-approval.md)

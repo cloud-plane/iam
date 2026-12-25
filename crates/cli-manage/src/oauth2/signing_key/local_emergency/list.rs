@@ -20,10 +20,11 @@ use reqwest::Client;
 use openstack_keystone_api_types::v4::oauth2_key::{
     ListLocalEmergencyCandidatesResponse, LocalEmergencyCandidateSummary,
 };
+use openstack_keystone_api_types::v4::operator_approval::ApprovalScope;
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, TableRow, build_admin_client, print_list};
+use crate::common::{ADMIN_BASE_URL, Intent, TableRow, build_admin_client, print_list};
 use crate::oauth2::{domain_url, ensure_success};
 
 impl TableRow for LocalEmergencyCandidateSummary {
@@ -93,7 +94,7 @@ impl ListCommand {
 #[async_trait]
 impl PerformAction for ListCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let client = build_admin_client(config, Intent::Session(ApprovalScope::Oauth2)).await?;
         let body = self.list_with_client(&client, ADMIN_BASE_URL).await?;
         if body.candidates.is_empty() {
             println!(
@@ -114,6 +115,7 @@ mod tests {
     use httpmock::{Method, MockServer};
 
     use super::*;
+    use crate::common::scoped::scoped;
 
     #[derive(Parser)]
     struct Wrapper {
@@ -152,7 +154,10 @@ mod tests {
             domain: "domain-1".to_string(),
         };
         let body = cmd
-            .list_with_client(&crate::common::test_client(), &server.base_url())
+            .list_with_client(
+                &crate::common::test_client(),
+                &scoped(&server, ApprovalScope::Oauth2).await,
+            )
             .await
             .unwrap();
         assert_eq!(body.candidates.len(), 1);
@@ -173,7 +178,10 @@ mod tests {
             domain: "domain-1".to_string(),
         };
         let err = cmd
-            .list_with_client(&crate::common::test_client(), &server.base_url())
+            .list_with_client(
+                &crate::common::test_client(),
+                &scoped(&server, ApprovalScope::Oauth2).await,
+            )
             .await
             .unwrap_err();
         assert!(

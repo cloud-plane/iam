@@ -21,7 +21,7 @@ use reqwest::{Client, StatusCode};
 use openstack_keystone_config::LoadedConfig;
 
 use crate::PerformAction;
-use crate::common::{ADMIN_BASE_URL, build_admin_client};
+use crate::common::{ADMIN_BASE_URL, Intent, build_admin_client};
 
 /// Delete a catalog service.
 #[derive(Parser)]
@@ -54,7 +54,8 @@ impl DeleteCommand {
 #[async_trait]
 impl PerformAction for DeleteCommand {
     async fn take_action(self, config: &LoadedConfig) -> Result<(), Report> {
-        let client = build_admin_client(config).await?;
+        let intent = Intent::delete(format!("{ADMIN_BASE_URL}/v3/services/{}", self.id));
+        let client = build_admin_client(config, intent).await?;
         self.delete_with_client(&client, ADMIN_BASE_URL).await?;
         println!("Deleted service {}", self.id);
         Ok(())
