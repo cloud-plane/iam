@@ -98,8 +98,12 @@ pub async fn build(
     app = mount_extensions(app, startup).await?;
     app = app.layer(middleware::from_fn_with_state(state.clone(), oauth2_gate));
     let span_options = options_from_config(&*state.config_manager.config.read().await);
-    let admin = operator_approval::guard(app.clone(), &startup.cfg.operator_approval)
-        .map(|admin| apply_middleware(admin, state, span_options.clone()));
+    let admin = operator_approval::guard(
+        app.clone(),
+        &startup.cfg.operator_approval,
+        state.audit_dispatcher.clone(),
+    )
+    .map(|admin| apply_middleware(admin, state, span_options.clone()));
     app = apply_middleware(app, state, span_options);
     let (app, http_metrics) = attach_http_metrics(app, state).await;
     let admin = admin

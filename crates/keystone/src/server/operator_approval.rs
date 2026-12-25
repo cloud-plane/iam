@@ -38,6 +38,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+use cadf::AuditDispatcher;
 use chrono::{DateTime, TimeDelta, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,7 @@ use openstack_keystone_config::OperatorApprovalSection;
 use openstack_keystone_core::audit_context;
 use openstack_keystone_core::common::SpiffeId;
 
+mod audit;
 mod scope;
 mod signature;
 
@@ -122,15 +124,24 @@ struct Gate {
     /// MAC key of the challenge IDs; lives as long as the process.
     key: Arc<[u8; 32]>,
     store: Arc<Mutex<Store>>,
+    audit: Arc<AuditDispatcher>,
 }
 
 impl Gate {
-    fn new(config: &OperatorApprovalSection) -> Self {
+    fn new(config: &OperatorApprovalSection, audit: Arc<AuditDispatcher>) -> Self {
         Self {
             config: Arc::new(config.clone()),
             key: Arc::new(rand::random()),
             store: Arc::default(),
+            audit,
         }
+    }
+
+    /// Record a refusal, best effort: refusals can be provoked at will and
+    /// must not be able to fill up the fail-closed channel.
+    fn record_refusal(&self, action: &str, subject: audit::Subject<'_>, reason: &'static str) {
+        self.audit
+            .dispatch(audit::record(&self.audit, action, subject, Some(reason)));
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Store> {
@@ -196,11 +207,15 @@ impl AdminApp {
 ///
 /// Apply logging and metrics layers to the result, so that they see refused
 /// requests too.
-pub fn guard(app: Router, config: &OperatorApprovalSection) -> AdminApp {
+pub fn guard(
+    app: Router,
+    config: &OperatorApprovalSection,
+    audit: Arc<AuditDispatcher>,
+) -> AdminApp {
     if !config.enabled {
         return AdminApp(app);
     }
-    let gate = Gate::new(config);
+    let gate = Gate::new(config, audit);
     // A broken key list rejects every approval; say so at start-up.
     match gate.keys() {
         Ok(keys) => info!(operators = keys.len(), "operator approval is required"),
@@ -345,6 +360,7 @@ async fn create_challenge(State(gate): State<Gate>, request: Request) -> Respons
 
 async fn create_approval(State(gate): State<Gate>, request: Request) -> Response {
     let Some(svid) = client_svid(&request) else {
+        gate.record_refusal(audit::GRANT, audit::Subject::default(), "NoClientSvid");
         return reject(StatusCode::UNAUTHORIZED, "no client SVID");
     };
     let Ok(body) = axum::body::to_bytes(request.into_body(), 16 * 1024).await else {
@@ -353,11 +369,18 @@ async fn create_approval(State(gate): State<Gate>, request: Request) -> Response
     let Ok(submitted) = serde_json::from_slice::<ApprovalRequest>(&body) else {
         return reject(StatusCode::BAD_REQUEST, "invalid approval request");
     };
+    let mut subject = audit::Subject {
+        svid: Some(&svid),
+        ..Default::default()
+    };
     let opened = gate.open(&submitted.challenge_id);
     let Some((tag, challenge)) = opened.filter(|(_, c)| c.svid == svid) else {
         warn!(%svid, "operator approval refused: unknown or expired challenge");
+        gate.record_refusal(audit::GRANT, subject, "UnknownChallenge");
         return reject(StatusCode::UNAUTHORIZED, "unknown or expired challenge");
     };
+    let target = audit::intent_target(&challenge.intent);
+    subject.target = Some(&target);
     let operator = gate
         .keys()
         .and_then(|keys| signature::verify(&keys, &challenge.line, &submitted.signature));
@@ -365,6 +388,7 @@ async fn create_approval(State(gate): State<Gate>, request: Request) -> Response
         Ok(operator) => operator,
         Err(e) => {
             warn!(%svid, challenge = %challenge.line, "operator approval refused: {e}");
+            gate.record_refusal(audit::GRANT, subject, "SignatureRejected");
             return reject(StatusCode::UNAUTHORIZED, &e.to_string());
         }
     };
@@ -372,26 +396,48 @@ async fn create_approval(State(gate): State<Gate>, request: Request) -> Response
     let expires_at = expiry(gate.config.approval_ttl);
     let name = operator.name.clone();
     let fingerprint = operator.fingerprint.clone();
-    {
+    let audit_id = operator.audit_id();
+    subject.operator = Some(&audit_id);
+    let stored = {
         let mut store = gate.lock();
         // A challenge is exchanged once.
         if store.used.contains_key(tag) {
-            warn!(%svid, challenge = %challenge.line, "operator approval refused: challenge reused");
-            return reject(StatusCode::UNAUTHORIZED, "unknown or expired challenge");
+            Err((
+                "ChallengeReused",
+                StatusCode::UNAUTHORIZED,
+                "unknown or expired challenge",
+            ))
+        } else if store.approvals.len() >= MAX_ENTRIES || store.used.len() >= MAX_ENTRIES {
+            Err((
+                "TooManyApprovals",
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many live approvals",
+            ))
+        } else {
+            store.used.insert(tag.to_string(), challenge.expires_at);
+            store.approvals.insert(
+                approval_id.clone(),
+                Approval {
+                    intent: challenge.intent,
+                    operator,
+                    svid: svid.clone(),
+                    expires_at,
+                },
+            );
+            Ok(())
         }
-        if store.approvals.len() >= MAX_ENTRIES || store.used.len() >= MAX_ENTRIES {
-            return reject(StatusCode::TOO_MANY_REQUESTS, "too many live approvals");
-        }
-        store.used.insert(tag.to_string(), challenge.expires_at);
-        store.approvals.insert(
-            approval_id.clone(),
-            Approval {
-                intent: challenge.intent,
-                operator,
-                svid,
-                expires_at,
-            },
-        );
+    };
+    if let Err((reason, status, message)) = stored {
+        warn!(%svid, challenge = %challenge.line, "operator approval refused: {message}");
+        gate.record_refusal(audit::GRANT, subject, reason);
+        return reject(status, message);
+    }
+    // Fail closed: nobody learns the approval ID unless it is on record.
+    let event = audit::record(&gate.audit, audit::GRANT, subject, None);
+    if gate.audit.dispatch_critical(event).await.is_err() {
+        gate.lock().approvals.remove(&approval_id);
+        error!("operator approval refused: the audit channel is dead");
+        return reject(StatusCode::SERVICE_UNAVAILABLE, "auditing is unavailable");
     }
     info!(
         operator = %name,
@@ -421,12 +467,48 @@ async fn require_approval(State(gate): State<Gate>, request: Request, next: Next
     if method == Method::POST && (path == CHALLENGES_PATH || path == APPROVALS_PATH) {
         return next.run(request).await;
     }
+    let svid = client_svid(&request);
     match authorize(&gate, &method, &path, request).await {
         Ok(request) => next.run(request).await,
-        Err(reason) => {
-            warn!(%method, %path, reason, "admin request rejected: no valid operator approval");
-            reject(StatusCode::FORBIDDEN, reason)
+        Err(Refusal {
+            reason,
+            message,
+            operator,
+        }) => {
+            warn!(%method, %path, reason = message, "admin request rejected: no valid operator approval");
+            let target = audit::request_target(method.as_str(), &path);
+            let subject = audit::Subject {
+                svid: svid.as_deref(),
+                operator: operator.as_deref(),
+                target: Some(&target),
+            };
+            gate.record_refusal(audit::AUTHORIZE, subject, reason);
+            reject(StatusCode::FORBIDDEN, message)
         }
+    }
+}
+
+/// Why a request did not pass the gate.
+struct Refusal {
+    /// Reason code of the audit record.
+    reason: &'static str,
+    /// Text returned to the client.
+    message: &'static str,
+    /// Audit identifier of the operator whose approval was presented.
+    operator: Option<String>,
+}
+
+impl Refusal {
+    fn new(reason: &'static str, message: &'static str) -> Self {
+        Self {
+            reason,
+            message,
+            operator: None,
+        }
+    }
+
+    fn unknown_approval() -> Self {
+        Self::new("UnknownApproval", "operator approval is unknown or expired")
     }
 }
 
@@ -436,35 +518,46 @@ async fn authorize(
     method: &Method,
     path: &str,
     request: Request,
-) -> Result<Request, &'static str> {
-    let svid = client_svid(&request).ok_or("no client SVID")?;
+) -> Result<Request, Refusal> {
+    let svid =
+        client_svid(&request).ok_or_else(|| Refusal::new("NoClientSvid", "no client SVID"))?;
     let approval_id = request
         .headers()
         .get(APPROVAL_HEADER)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string)
-        .ok_or("operator approval required")?;
-    let (intent, fingerprint) = gate
+        .ok_or_else(|| Refusal::new("ApprovalRequired", "operator approval required"))?;
+    let (intent, operator) = gate
         .lock()
         .approvals
         .get(&approval_id)
         .filter(|a| a.svid == svid)
-        .map(|a| (a.intent.clone(), a.operator.fingerprint.clone()))
-        .ok_or("operator approval is unknown or expired")?;
+        .map(|a| (a.intent.clone(), a.operator.clone()))
+        .ok_or_else(Refusal::unknown_approval)?;
+    let by_operator = |reason, message| Refusal {
+        operator: Some(operator.audit_id()),
+        ..Refusal::new(reason, message)
+    };
     // Removing a key also revokes what it approved.
     let listed = gate
         .keys()
-        .is_ok_and(|keys| signature::is_listed(&keys, &fingerprint));
+        .is_ok_and(|keys| signature::is_listed(&keys, &operator.fingerprint));
     if !listed {
         gate.lock().approvals.remove(&approval_id);
-        return Err("the operator key is no longer authorized");
+        return Err(by_operator(
+            "KeyRevoked",
+            "the operator key is no longer authorized",
+        ));
     }
 
     let (mut parts, body) = request.into_parts();
     let (body, single_use) = match intent {
         ApprovalIntent::Session { scope } => {
             if !scope::covers(scope, method, path) {
-                return Err("request is outside of the approved scope");
+                return Err(by_operator(
+                    "OutsideScope",
+                    "request is outside of the approved scope",
+                ));
             }
             (body, false)
         }
@@ -474,17 +567,23 @@ async fn authorize(
             body_sha256,
         } => {
             if approved_method != method.as_str() || approved_path != path {
-                return Err("request differs from the approved one");
+                return Err(by_operator(
+                    "RequestMismatch",
+                    "request differs from the approved one",
+                ));
             }
             let bytes = axum::body::to_bytes(body, MAX_APPROVED_BODY)
                 .await
-                .map_err(|_| "request body cannot be verified")?;
+                .map_err(|_| by_operator("BodyUnreadable", "request body cannot be verified"))?;
             let digest: String = Sha256::digest(&bytes)
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect();
             if digest != body_sha256 {
-                return Err("request body differs from the approved one");
+                return Err(by_operator(
+                    "BodyMismatch",
+                    "request body differs from the approved one",
+                ));
             }
             (Body::from(bytes), true)
         }
@@ -503,7 +602,7 @@ async fn authorize(
                 .map(|a| a.operator.clone())
         }
     }
-    .ok_or("operator approval is unknown or expired")?;
+    .ok_or_else(Refusal::unknown_approval)?;
 
     info!(
         operator = %operator.name,

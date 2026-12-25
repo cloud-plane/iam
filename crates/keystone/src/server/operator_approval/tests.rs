@@ -15,6 +15,7 @@
 use std::io::Write;
 
 use axum::{Extension, routing::any};
+use cadf::{AuditChannelReceivers, CadfEvent};
 use ed25519_dalek::{Signer, SigningKey};
 use ssh_key::{
     Algorithm, HashAlg, LineEnding, PublicKey, Signature, SshSig,
@@ -92,6 +93,10 @@ fn alice_file(key: &SecurityKey) -> NamedTempFile {
 }
 
 fn app(file: &NamedTempFile) -> Router {
+    audited_app(file, AuditDispatcher::disabled("node"))
+}
+
+fn audited_app(file: &NamedTempFile, audit: Arc<AuditDispatcher>) -> Router {
     let config = OperatorApprovalSection {
         enabled: true,
         operator_keys_file: file.path().to_path_buf(),
@@ -103,7 +108,7 @@ fn app(file: &NamedTempFile) -> Router {
             format!("{}:{body}", operator.map(|o| o.0.name).unwrap_or_default())
         },
     ));
-    guard(inner, &config)
+    guard(inner, &config, audit)
         .into_router()
         .layer(Extension(SpiffeId::new(SVID).expect("svid")))
 }
@@ -181,7 +186,12 @@ async fn request_without_approval_is_rejected() {
 #[tokio::test]
 async fn disabled_gate_passes_requests_and_serves_no_endpoints() {
     let inner = Router::new().route("/x", any(|| async { "ok" }));
-    let app = guard(inner, &OperatorApprovalSection::default()).into_router();
+    let app = guard(
+        inner,
+        &OperatorApprovalSection::default(),
+        AuditDispatcher::disabled("node"),
+    )
+    .into_router();
     let (status, _) = send(&app, "DELETE", "/x", None, String::new()).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = send(&app, "POST", CHALLENGES_PATH, None, String::new()).await;
@@ -237,12 +247,15 @@ async fn request_approval_is_bound_and_single_use() {
 async fn approval_of_another_client_is_refused() {
     let key = SecurityKey::new(1);
     let file = alice_file(&key);
-    let gate = Gate::new(&OperatorApprovalSection {
-        enabled: true,
-        operator_keys_file: file.path().to_path_buf(),
-        require_protected_keys_file: false,
-        ..Default::default()
-    });
+    let gate = Gate::new(
+        &OperatorApprovalSection {
+            enabled: true,
+            operator_keys_file: file.path().to_path_buf(),
+            require_protected_keys_file: false,
+            ..Default::default()
+        },
+        AuditDispatcher::disabled("node"),
+    );
     gate.lock().approvals.insert(
         "id".into(),
         Approval {
@@ -353,7 +366,7 @@ async fn approved_request_is_attributed_in_the_audit_context() {
     let inner = Router::new().fallback(any(|| async {
         audit_context::operator().unwrap_or_default()
     }));
-    let app = guard(inner, &config)
+    let app = guard(inner, &config, AuditDispatcher::disabled("node"))
         .into_router()
         .layer(axum::middleware::from_fn(
             |request: Request, next: Next| async move {
@@ -546,4 +559,118 @@ tbBoXOZXvWR/uApYdGSWaBg8m4p8s3hsIBEjRWeA==
         verify(&keys, OPENSSH_CHALLENGE, touch_sig),
         Err(SignatureError::NotVerified)
     ));
+}
+
+fn recording_dispatcher() -> (Arc<AuditDispatcher>, AuditChannelReceivers) {
+    AuditDispatcher::new("node", "boot".into(), Arc::from(b"key".as_slice()), 1)
+}
+
+/// `(action, outcome, reason, initiator, operator, target)` of a record.
+fn summary(event: CadfEvent) -> serde_json::Value {
+    let event = serde_json::to_value(&event).expect("event");
+    serde_json::json!([
+        event["action"],
+        event["outcome"],
+        event["reason"]["reasonCode"],
+        event["initiator"]["id"],
+        event["initiator"]["host"]["id"],
+        event["target"]["id"],
+    ])
+}
+
+#[tokio::test]
+async fn grants_and_refusals_are_audited() {
+    let key = SecurityKey::new(1);
+    let file = alice_file(&key);
+    let (audit, mut records) = recording_dispatcher();
+    let app = audited_app(&file, audit);
+    let operator = format!(
+        "operator:{}",
+        PublicKey::from(key.key_data()).fingerprint(HashAlg::Sha256)
+    );
+
+    let id = approve(
+        &app,
+        &key,
+        ApprovalIntent::Session {
+            scope: ApprovalScope::Catalog,
+        },
+    )
+    .await;
+    // Fail closed, so a grant is on the critical channel.
+    assert_eq!(
+        summary(records.critical.try_recv().expect("grant record")),
+        serde_json::json!([
+            "operator_approval/grant",
+            "success",
+            null,
+            SVID,
+            operator,
+            "session/catalog"
+        ])
+    );
+
+    // An approved request has no record of its own.
+    let (status, _) = send(&app, "GET", "/v3/services", Some(&id), String::new()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(records.perimeter.try_recv().is_err());
+
+    let path = "/v3/credentials?user_id=alice";
+    let (status, _) = send(&app, "GET", path, Some(&id), String::new()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        summary(records.perimeter.try_recv().expect("refusal record")),
+        serde_json::json!([
+            "operator_approval/authorize",
+            "failure",
+            "OutsideScope",
+            SVID,
+            operator,
+            "request/GET/v3/credentials"
+        ])
+    );
+
+    let (status, _) = send(&app, "DELETE", "/v3/users/u1", None, String::new()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        summary(records.perimeter.try_recv().expect("refusal record")),
+        serde_json::json!([
+            "operator_approval/authorize",
+            "failure",
+            "ApprovalRequired",
+            SVID,
+            null,
+            "request/DELETE/v3/users/u1"
+        ])
+    );
+
+    let issued = challenge(&app, request_intent("DELETE", "/v3/users/u1", "")).await;
+    let other = SecurityKey::new(2).approve(&issued.challenge);
+    let (status, _) = submit(&app, &issued.challenge_id, other).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        summary(records.perimeter.try_recv().expect("refusal record")),
+        serde_json::json!([
+            "operator_approval/grant",
+            "failure",
+            "SignatureRejected",
+            SVID,
+            null,
+            "request/DELETE/v3/users/u1"
+        ])
+    );
+    assert!(records.critical.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn no_approval_is_granted_without_its_audit_record() {
+    let key = SecurityKey::new(1);
+    let file = alice_file(&key);
+    let (audit, records) = recording_dispatcher();
+    drop(records);
+    let app = audited_app(&file, audit);
+    let issued = challenge(&app, request_intent("GET", "/v3/services", "")).await;
+    let (status, body) = submit(&app, &issued.challenge_id, key.approve(&issued.challenge)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!body.contains("approval_id"));
 }

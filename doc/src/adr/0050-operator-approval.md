@@ -82,6 +82,21 @@ replace through its directory, or whose directory it owns, unless
 Audit records of an approved request carry `operator:SHA256:<fingerprint>` in
 `initiator.host.id`. The operator name is only logged.
 
+The exchange and the enforcement also have records of their own. Their initiator
+is the client SVID, with the operator in `host.id` once known, and their target
+is `session/<scope>` or `request/<method><path>` without the query string.
+
+| Action                                 | Recorded                      | Delivery                                             |
+| -------------------------------------- | ----------------------------- | ---------------------------------------------------- |
+| `operator_approval/grant`, success     | An approval was granted       | Fail closed: without the record there is no approval |
+| `operator_approval/grant`, failure     | A challenge was not exchanged | Best effort                                          |
+| `operator_approval/authorize`, failure | An admin request was refused  | Best effort                                          |
+
+Refusals are best effort because anyone who reaches the socket can provoke them,
+and they must not delay the records of real changes. They replace the generic
+perimeter record of the request. Malformed requests to the two approval
+endpoints are only logged.
+
 ## Consequences
 
 ### What this protects against
@@ -109,8 +124,6 @@ every request of its scope; `bootstrap` is equivalent to system admin, and
   dual control about two people instead of two SVIDs.
 - `keystone-manage db`, `credential` and `token` work on the database and key
   files directly and cannot be gated by the server.
-- Refused requests and granted approvals are logged but have no CADF record of
-  their own.
 - Non-interactive automation over the admin socket stops working when approval
   is enabled.
 
