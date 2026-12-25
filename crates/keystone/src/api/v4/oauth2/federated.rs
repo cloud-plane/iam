@@ -582,6 +582,7 @@ pub(super) async fn authorize_federated_callback(
     let established = super::sso::establish(&state, &headers, &jar, &session).await;
     let response = after_authentication(
         &state,
+        &headers,
         &domain_id,
         &session,
         client.as_ref(),

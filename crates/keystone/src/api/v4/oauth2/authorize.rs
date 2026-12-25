@@ -61,6 +61,7 @@ use crate::audit::{
     CorrelationId, build_initiator_from_user_id, build_initiator_unknown, emit_oauth2_session_event,
 };
 use crate::keystone::ServiceState;
+use openstack_keystone_core::oauth2_client::service::redirect_uri_matches;
 
 /// Whether `jkt` has the shape of an RFC 7638 SHA-256 thumbprint: 43
 /// unpadded base64url characters.
@@ -176,8 +177,15 @@ pub(super) fn redirect_with_params(redirect_uri: &str, pairs: &[(&str, &str)]) -
     security_headers(Redirect::to(url.as_str()).into_response())
 }
 
+/// Issuer named in the `iss` parameter of authorization responses (RFC 9207).
+async fn response_issuer(state: &ServiceState, headers: &HeaderMap, domain_id: &str) -> String {
+    let base = super::well_known::base_url(state, headers).await;
+    format!("{base}/v4/oauth2/{domain_id}")
+}
+
 fn redirect_with_error(
     redirect_uri: &str,
+    issuer: &str,
     state_param: &str,
     error: &str,
     description: &str,
@@ -188,12 +196,16 @@ fn redirect_with_error(
             ("error", error),
             ("error_description", description),
             ("state", state_param),
+            ("iss", issuer),
         ],
     )
 }
 
-fn redirect_with_code(redirect_uri: &str, code: &str, state_param: &str) -> Response {
-    redirect_with_params(redirect_uri, &[("code", code), ("state", state_param)])
+fn redirect_with_code(redirect_uri: &str, issuer: &str, code: &str, state_param: &str) -> Response {
+    redirect_with_params(
+        redirect_uri,
+        &[("code", code), ("state", state_param), ("iss", issuer)],
+    )
 }
 
 /// CSRF token derivation (ADR 0026 §8):
@@ -447,7 +459,12 @@ async fn authorize_inner(
     // Open-redirect defense (ADR 0026 §1 Threat Model item 2): never
     // redirect to an unvalidated URI. Every error above this point renders
     // directly; every error below it is delivered via redirect.
-    if !client.redirect_uris.iter().any(|u| u == &redirect_uri) {
+    let public_client = client.client_secret_hash.is_none();
+    if !client
+        .redirect_uris
+        .iter()
+        .any(|u| redirect_uri_matches(u, &redirect_uri, public_client))
+    {
         return Ok(error_page(
             StatusCode::BAD_REQUEST,
             "redirect_uri is not registered for this client",
@@ -455,10 +472,12 @@ async fn authorize_inner(
     }
 
     let state_param = query.state.clone().unwrap_or_default();
+    let issuer = response_issuer(&state, &headers, &domain_id).await;
 
     let Some(code_challenge) = query.code_challenge.clone() else {
         return Ok(redirect_with_error(
             &redirect_uri,
+            &issuer,
             &state_param,
             "invalid_request",
             "missing code_challenge",
@@ -470,6 +489,7 @@ async fn authorize_inner(
         // public clients.
         return Ok(redirect_with_error(
             &redirect_uri,
+            &issuer,
             &state_param,
             "invalid_request",
             "code_challenge_method must be S256",
@@ -497,6 +517,7 @@ async fn authorize_inner(
                 Ok(_) if !is_valid_jkt(jkt) => {
                     return Ok(redirect_with_error(
                         &redirect_uri,
+                        &issuer,
                         &state_param,
                         "invalid_request",
                         "dpop_jkt must be a base64url SHA-256 JWK thumbprint",
@@ -520,6 +541,7 @@ async fn authorize_inner(
         if s == "openstack:api" {
             return Ok(redirect_with_error(
                 &redirect_uri,
+                &issuer,
                 &state_param,
                 "invalid_scope",
                 "openstack:api is not yet supported on the authorization_code grant",
@@ -528,6 +550,7 @@ async fn authorize_inner(
         if !DISPLAY_SCOPES.contains(&s.as_str()) || !client.allowed_scopes.iter().any(|a| a == s) {
             return Ok(redirect_with_error(
                 &redirect_uri,
+                &issuer,
                 &state_param,
                 "invalid_scope",
                 "requested scope exceeds the client's allowed_scopes",
@@ -540,6 +563,7 @@ async fn authorize_inner(
         Err(message) => {
             return Ok(redirect_with_error(
                 &redirect_uri,
+                &issuer,
                 &state_param,
                 "invalid_request",
                 message,
@@ -552,6 +576,7 @@ async fn authorize_inner(
         Some(_) => {
             return Ok(redirect_with_error(
                 &redirect_uri,
+                &issuer,
                 &state_param,
                 "invalid_request",
                 "max_age must be a non-negative integer",
@@ -574,6 +599,7 @@ async fn authorize_inner(
         if sso.is_none() {
             return Ok(redirect_with_error(
                 &redirect_uri,
+                &issuer,
                 &state_param,
                 "login_required",
                 "the user is not signed in",
@@ -595,6 +621,7 @@ async fn authorize_inner(
         if !client.pre_authorized && !remembered {
             return Ok(redirect_with_error(
                 &redirect_uri,
+                &issuer,
                 &state_param,
                 "consent_required",
                 "the user has not consented to this client",
@@ -669,6 +696,7 @@ async fn authorize_inner(
         );
         let response = after_authentication(
             &state,
+            &headers,
             &domain_id,
             &session,
             Some(&client),
@@ -945,6 +973,7 @@ pub(super) async fn authorize_login(
     let established = super::sso::establish(&state, &headers, &jar, &session).await;
     let response = after_authentication(
         &state,
+        &headers,
         &domain_id,
         &session,
         client.as_ref(),
@@ -962,6 +991,7 @@ pub(super) async fn authorize_login(
 /// skip consent for `pre_authorized` clients, otherwise render it.
 pub(super) async fn after_authentication(
     state: &ServiceState,
+    headers: &HeaderMap,
     domain_id: &str,
     session: &PreAuthSession,
     client: Option<&OAuth2ClientResource>,
@@ -973,7 +1003,16 @@ pub(super) async fn after_authentication(
     // `allowed_scopes`, enforced at CRUD time, so skipping consent here
     // cannot silently grant OpenStack authorization).
     if client.is_some_and(|c| c.pre_authorized) {
-        return finish_consent(state, domain_id, session, true, sso_id, correlation_id).await;
+        return finish_consent(
+            state,
+            headers,
+            domain_id,
+            session,
+            true,
+            sso_id,
+            correlation_id,
+        )
+        .await;
     }
 
     // A remembered consent that covers the request replaces the page, unless
@@ -982,7 +1021,16 @@ pub(super) async fn after_authentication(
         && let (Some(c), Some(user_id)) = (client, session.user_id.as_deref())
         && super::consent::is_covered(state, domain_id, user_id, &c.client_id, &session.scope).await
     {
-        return finish_consent(state, domain_id, session, true, sso_id, correlation_id).await;
+        return finish_consent(
+            state,
+            headers,
+            domain_id,
+            session,
+            true,
+            sso_id,
+            correlation_id,
+        )
+        .await;
     }
 
     let client_ui = view_of(client, &session.client_id);
@@ -1012,6 +1060,7 @@ pub(super) async fn after_authentication(
 pub(super) async fn authorize_consent(
     Path(domain_id): Path<String>,
     State(state): State<ServiceState>,
+    headers: HeaderMap,
     correlation_id: CorrelationId,
     jar: CookieJar,
     Form(form): Form<ConsentForm>,
@@ -1093,6 +1142,7 @@ pub(super) async fn authorize_consent(
         .map(|s| s.sso_id);
     Ok(finish_consent(
         &state,
+        &headers,
         &domain_id,
         &session,
         granted,
@@ -1107,6 +1157,7 @@ pub(super) async fn authorize_consent(
 /// redirect, or redirect with `access_denied`.
 async fn finish_consent(
     state: &ServiceState,
+    headers: &HeaderMap,
     domain_id: &str,
     session: &PreAuthSession,
     granted: bool,
@@ -1139,6 +1190,7 @@ async fn finish_consent(
         );
         return redirect_with_error(
             &session.redirect_uri,
+            &response_issuer(state, headers, domain_id).await,
             &session.state,
             "access_denied",
             "user denied the request",
@@ -1196,7 +1248,12 @@ async fn finish_consent(
         None,
     );
 
-    redirect_with_code(&session.redirect_uri, &code, &session.state)
+    redirect_with_code(
+        &session.redirect_uri,
+        &response_issuer(state, headers, domain_id).await,
+        &code,
+        &session.state,
+    )
 }
 
 #[cfg(test)]
@@ -1882,6 +1939,9 @@ mod tests {
             .to_str()
             .unwrap();
         assert!(location.contains("error=access_denied"));
+        // RFC 9207: errors and codes alike name the issuer.
+        assert!(location.contains("iss=http%3A%2F%2F"), "{location}");
+        assert!(location.contains("%2Fv4%2Foauth2%2F"), "{location}");
     }
 
     #[tokio::test]
@@ -1926,6 +1986,9 @@ mod tests {
             .unwrap();
         assert!(location.contains("code=issued-code-1"));
         assert!(location.contains("state=xyz"));
+        // RFC 9207: errors and codes alike name the issuer.
+        assert!(location.contains("iss=http%3A%2F%2F"), "{location}");
+        assert!(location.contains("%2Fv4%2Foauth2%2F"), "{location}");
     }
 
     // ---- second-factor (TOTP) step ----
