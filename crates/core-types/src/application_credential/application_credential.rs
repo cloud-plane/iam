@@ -69,6 +69,14 @@ pub struct ApplicationCredential {
     #[validate(length(min = 1, max = 64))]
     pub user_id: String,
 }
+
+impl ApplicationCredential {
+    /// Whether the credential restricts which API calls it may make.
+    #[must_use]
+    pub fn has_access_rules(&self) -> bool {
+        self.access_rules.as_ref().is_some_and(|r| !r.is_empty())
+    }
+}
 /// Application credential authentication request.
 ///
 /// Carries the secret and the credential identifier (by ID or by name).
