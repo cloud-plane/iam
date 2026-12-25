@@ -72,6 +72,13 @@ line starting `request` allows one request; its method and path are in the line.
 Deletions, changes to mapping rules and rulesets, key and secret rotation and
 revocations are always approved one request at a time.
 
+## Audit records
+
+Granted approvals, refused signatures and refused requests each produce a CADF
+record with action `operator_approval/grant` or `operator_approval/authorize`;
+see [ADR 0050](../../adr/0050-operator-approval.md#audit). If the audit pipeline
+is down, no approval is granted.
+
 ## Platform notes
 
 `ssh-keygen` needs FIDO2 support. The OpenSSH shipped with macOS lacks it; use
@@ -85,3 +92,4 @@ another build, for example from Homebrew.
 | `did not verify the user` | The key was created without `-O verify-required` |
 | `unknown or expired challenge` | Signing took longer than `challenge_ttl`, the server restarted, or the challenge was already used: run the command again |
 | `operator keys file cannot be used` | See the reason in the server log and the rules above |
+| `auditing is unavailable` | The audit writer stopped; see the server log |
