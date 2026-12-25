@@ -1293,6 +1293,7 @@ mod tests {
 
     fn valid_claims(now: i64) -> OpenStackAccessTokenClaims {
         OpenStackAccessTokenClaims {
+            exchange_chain: None,
             iss: ISSUER.to_string(),
             sub: "shadow-user".to_string(),
             aud: Audience::control_plane(),

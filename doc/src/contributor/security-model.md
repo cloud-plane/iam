@@ -472,8 +472,8 @@ since there is no delegation boundary to enforce.
 (`actor`: its `client_id` and SPIFFE ID) acting for the grantor under a stored
 grant. Unlike the methods above it never has a Fernet payload:
 `FernetToken::from_security_context` rejects it on every scope, and Keystone
-does not accept its own OAuth2 JWTs as bearer credentials. The context exists
-only inside grant redemption at the token endpoint
+does not accept the resulting JWT as a plain bearer credential. The context
+exists only inside grant redemption at the token endpoint
 (`crates/core/src/service_grant/redeem.rs`), where `new_for_scope()` applies
 the same checks as for the other delegated methods, and its result is signed
 into a JWT for downstream services.
@@ -518,6 +518,19 @@ one of the client's `spiffe_ids`, and only for the grant being accessed.
   `credentials.actor.client_id == grant.grantee.client_id`
   (`policy/service_grant/common.rego`, `is_grantee_service`). No other policy
   grants it anything.
+
+### OAuth2 access tokens on Keystone's API (ADR 0049 §9)
+
+`oauth2_client::access_bearer` accepts two OAuth2 JWTs as bearers: the plain
+`client_credentials` token and the external assertion exchange token. Both
+become `AuthenticationContext::Mapping`, never a delegated context. A client
+cannot exchange a Keystone token or application credential for itself; the only
+delegating exchange is on-behalf-of (ADR 0036 §6).
+
+Roles in the token are never granted. The exchange token is checked with
+`external_assertion_grant` on every request, which returns the roles of the
+matched rule in the current ruleset. `/introspect` uses the same function, so
+any new claim or link that such a token depends on must be checked there.
 
 ## 6. Rescope and reauth rules
 

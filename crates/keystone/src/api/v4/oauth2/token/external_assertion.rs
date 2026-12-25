@@ -33,9 +33,11 @@ use openstack_keystone_core::oauth2_client::{
 };
 use openstack_keystone_core::oauth2_metrics::OAUTH2_METRICS;
 use openstack_keystone_core::single_use::{MAX_ID_LEN, SingleUseError};
-use openstack_keystone_core_types::auth::AuthenticationError;
+use openstack_keystone_core_types::auth::{AuthenticationContext, AuthenticationError};
 use openstack_keystone_core_types::federation::IdentityProvider;
-use openstack_keystone_core_types::oauth2_client::{Confirmation, OAuth2ClientResource};
+use openstack_keystone_core_types::oauth2_client::{
+    Confirmation, ExchangeChain, OAuth2ClientResource,
+};
 
 use crate::audit::{
     build_initiator_from_vsc, emit_assertion_exchange_event, emit_assertion_replay_event,
@@ -190,7 +192,8 @@ async fn handle_external_assertion_exchange_with_replay(
                     &unverified_issuer,
                     assertion_jti,
                     replay_store,
-                ),
+                )
+                .with_subject(subject),
             );
         }
         return Err(map_replay_protection_error(error, replay_store));
@@ -200,6 +203,12 @@ async fn handle_external_assertion_exchange_with_replay(
             .await
             .map_err(map_mapping_error)?;
 
+    let AuthenticationContext::Mapping(mapping) = vsc.inner().authentication_context() else {
+        return Err(Oauth2TokenError::internal(
+            "subject_token validation failed",
+        ));
+    };
+    let matched_rule_name = mapping.matched_rule_name.clone();
     let issuer = format!("{base}/v4/oauth2/{domain_id}");
     let now = chrono::Utc::now().timestamp();
     let access_lifetime = i64::from(oauth2_cfg.access_token_lifetime_minutes) * 60;
@@ -214,6 +223,13 @@ async fn handle_external_assertion_exchange_with_replay(
         now + access_lifetime,
         assertion_exp,
         audience,
+        ExchangeChain::ExternalAssertion {
+            identity_provider_id: idp.id.clone(),
+            issuer: unverified_issuer.clone(),
+            subject: subject.to_string(),
+            assertion_jti: assertion_jti.to_string(),
+            matched_rule_name,
+        },
     )
     .map_err(|error| {
         tracing::warn!(error = %error, "external assertion token claims could not be built");
@@ -228,7 +244,8 @@ async fn handle_external_assertion_exchange_with_replay(
         correlation_id,
         &client.client_id,
         build_initiator_from_vsc(&vsc),
-        AssertionReplayAudit::new(domain_id, &unverified_issuer, assertion_jti, replay_store),
+        AssertionReplayAudit::new(domain_id, &unverified_issuer, assertion_jti, replay_store)
+            .with_subject(subject),
     );
 
     let response = TokenResponse {
@@ -506,7 +523,7 @@ fn map_mapping_error(error: AuthenticationError) -> Oauth2TokenError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use httpmock::prelude::*;
@@ -518,7 +535,6 @@ mod tests {
     use openstack_keystone_core_types::{
         federation::IdentityProvider,
         oauth2_client::{GrantType, OAuth2ClientResource},
-        token::TokenProviderError,
     };
     use tower::ServiceExt;
 
@@ -531,11 +547,10 @@ mod tests {
     use crate::federation::api::oidc_utils::fixtures::{TEST_KID, make_jwt, rsa_jwk};
     use crate::mapping::MockMappingProvider;
     use crate::oauth2_client::MockOauth2ClientProvider;
-    use crate::provider::Provider;
+    use crate::provider::{Provider, ProviderBuilder};
     use crate::resource::MockResourceProvider;
-    use crate::token::MockTokenProvider;
 
-    const EXTERNAL_ISSUER: &str = "https://issuer.example";
+    pub(crate) const EXTERNAL_ISSUER: &str = "https://issuer.example";
 
     fn test_replay_cache() -> AssertionReplayCache {
         AssertionReplayCache::local(AssertionReplayLimits {
@@ -573,6 +588,37 @@ mod tests {
         allow_local: bool,
         expected_authentications: usize,
     ) -> crate::keystone::ServiceState {
+        let client = OAuth2ClientResource {
+            grant_types: vec![GrantType::TokenExchange],
+            ..confidential_client().await
+        };
+        let provider = test_provider(
+            issuer,
+            idp,
+            configure_mapping,
+            expected_authentications,
+            client,
+            openstack_keystone_config::DpopMode::Disabled,
+        )
+        .await;
+        let mut config = openstack_keystone_config::Config::default();
+        config.oauth2.allow_host_header_issuer = true;
+        config.oauth2.allow_per_node_external_assertion_replay = allow_local;
+        openstack_keystone_core::api::tests::get_mocked_state_with_config(
+            provider, true, None, config,
+        )
+        .await
+    }
+
+    /// The providers of an external assertion exchange.
+    pub(crate) async fn test_provider(
+        issuer: &str,
+        idp: Option<IdentityProvider>,
+        configure_mapping: bool,
+        expected_authentications: usize,
+        client: OAuth2ClientResource,
+        dpop_mode: openstack_keystone_config::DpopMode,
+    ) -> ProviderBuilder {
         let expected_issuer = issuer.to_string();
         let mut federation = MockFederationProvider::default();
         federation
@@ -629,40 +675,22 @@ mod tests {
             }))
         });
 
-        let client = OAuth2ClientResource {
-            grant_types: vec![GrantType::TokenExchange],
-            ..confidential_client().await
-        };
         let mut clients = MockOauth2ClientProvider::default();
         clients
             .expect_get_by_client_id()
             .returning(move |_, _| Ok(Some(client.clone())));
         clients
             .expect_effective_dpop_mode()
-            .returning(|_, _, _| Ok(openstack_keystone_config::DpopMode::Disabled));
-        let mut tokens = MockTokenProvider::default();
-        tokens.expect_validate_to_context().returning(|_, _, _, _| {
-            Err(TokenProviderError::InvalidToken {
-                source: "not a native token".into(),
-            })
-        });
-        let provider = Provider::mocked_builder()
+            .returning(move |_, _, _| Ok(dpop_mode));
+        Provider::mocked_builder()
             .mock_federation(federation)
             .mock_mapping(mapping)
             .mock_resource(resource)
             .mock_oauth2_client(clients)
-            .mock_token(tokens)
-            .mock_oauth2_key(ok_key_mock());
-        let mut config = openstack_keystone_config::Config::default();
-        config.oauth2.allow_host_header_issuer = true;
-        config.oauth2.allow_per_node_external_assertion_replay = allow_local;
-        openstack_keystone_core::api::tests::get_mocked_state_with_config(
-            provider, true, None, config,
-        )
-        .await
+            .mock_oauth2_key(ok_key_mock())
     }
 
-    fn test_idp(issuer: &str, jwks_url: &str) -> IdentityProvider {
+    pub(crate) fn test_idp(issuer: &str, jwks_url: &str) -> IdentityProvider {
         IdentityProvider {
             id: "idp-1".to_string(),
             enabled: true,
@@ -720,7 +748,7 @@ mod tests {
         .await
     }
 
-    async fn jwks_server() -> (MockServer, String) {
+    pub(crate) async fn jwks_server() -> (MockServer, String) {
         let server = MockServer::start_async().await;
         let jwks = json!({"keys": [rsa_jwk(TEST_KID)]});
         server
@@ -735,7 +763,12 @@ mod tests {
         (server, url)
     }
 
-    fn assertion_token(issuer: &str, audience: &str, jti: &str, kid: &str) -> (String, i64) {
+    pub(crate) fn assertion_token(
+        issuer: &str,
+        audience: &str,
+        jti: &str,
+        kid: &str,
+    ) -> (String, i64) {
         let exp = chrono::Utc::now().timestamp() + 45;
         let claims = json!({
             "iss": issuer,
@@ -747,7 +780,7 @@ mod tests {
         (make_jwt(&claims, Some(kid)), exp)
     }
 
-    fn assertion_audience() -> String {
+    pub(crate) fn assertion_audience() -> String {
         "http://localhost/v4/oauth2/domain-1/token".to_string()
     }
 
@@ -1402,5 +1435,176 @@ mod tests {
             !cache.contains_key(&format!("k{}", JWKS_CACHE_MAX_ENTRIES - 1)),
             "the oldest entry is evicted"
         );
+    }
+
+    async fn error_for(state: &crate::keystone::ServiceState, token: String) -> Oauth2TokenError {
+        let Err(error) = exchange(state, token, &test_replay_cache()).await else {
+            panic!("the assertion should be rejected");
+        };
+        error
+    }
+
+    fn assertion_claims() -> Value {
+        json!({
+            "iss": EXTERNAL_ISSUER,
+            "sub": "external-user",
+            "aud": assertion_audience(),
+            "exp": chrono::Utc::now().timestamp() + 45,
+            "jti": "assertion-1",
+        })
+    }
+
+    #[tokio::test]
+    async fn external_exchange_rejects_forged_assertions() {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+        use openstack_keystone_key_repository::asymmetric::{
+            SigningAlgorithm, generate_keypair, to_encoding_key,
+        };
+
+        let (_server, jwks_url) = jwks_server().await;
+        let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
+        let state = test_state(EXTERNAL_ISSUER, Some(idp), false, false, 0).await;
+        let claims = assertion_claims();
+        let genuine = make_jwt(&claims, Some(TEST_KID));
+        let parts: Vec<&str> = genuine.split('.').collect();
+
+        let mut changed = claims.clone();
+        changed["sub"] = json!("admin");
+        let tampered_payload = format!(
+            "{}.{}.{}",
+            parts[0],
+            URL_SAFE_NO_PAD.encode(changed.to_string()),
+            parts[2]
+        );
+
+        let other_key = generate_keypair(SigningAlgorithm::Rs256).unwrap();
+        let mut header = Header::new(Algorithm::RS256);
+        header.kid = Some(TEST_KID.to_string());
+        let foreign_key = encode(&header, &claims, &to_encoding_key(&other_key).unwrap()).unwrap();
+
+        let mut header = Header::new(Algorithm::HS256);
+        header.kid = Some(TEST_KID.to_string());
+        let secret = EncodingKey::from_secret(b"not-the-rsa-key").unwrap();
+        let symmetric = encode(&header, &claims, &secret).unwrap();
+
+        let unsigned = format!(
+            "{}.{}.",
+            URL_SAFE_NO_PAD.encode(br#"{"alg":"none","typ":"JWT"}"#),
+            parts[1]
+        );
+
+        for (what, token) in [
+            ("tampered payload", tampered_payload),
+            ("another key under the trusted kid", foreign_key),
+            ("unknown kid", make_jwt(&claims, Some("other-kid"))),
+            ("HS256", symmetric),
+            ("alg=none", unsigned),
+        ] {
+            let error = error_for(&state, token).await;
+            assert_eq!(error.error_code(), "invalid_grant", "{what}");
+            assert_eq!(error.status(), StatusCode::BAD_REQUEST, "{what}");
+        }
+    }
+
+    #[tokio::test]
+    async fn external_exchange_rejects_long_lived_and_old_assertions() {
+        let (_server, jwks_url) = jwks_server().await;
+        let idp = test_idp(EXTERNAL_ISSUER, &jwks_url);
+        let state = test_state(EXTERNAL_ISSUER, Some(idp), false, false, 0).await;
+        let now = chrono::Utc::now().timestamp();
+        for (what, iat, exp) in [
+            ("expiry too far ahead without iat", None, now + 600),
+            ("lifetime over 300s", Some(now), now + 600),
+            ("issued over 300s ago", Some(now - 360), now + 45),
+            ("issued in the future", Some(now + 600), now + 660),
+        ] {
+            let mut claims = assertion_claims();
+            claims["exp"] = json!(exp);
+            if let Some(iat) = iat {
+                claims["iat"] = json!(iat);
+            }
+            let error = error_for(&state, make_jwt(&claims, Some(TEST_KID))).await;
+            assert_eq!(error.error_code(), "invalid_grant", "{what}");
+        }
+    }
+
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn external_exchange_does_not_log_an_untrusted_issuer() {
+        let issuer = "https://attacker-issuer.example/\nforged log line";
+        let state = test_state(issuer, None, false, false, 0).await;
+        let (token, _) = assertion_token(issuer, &assertion_audience(), "assertion-1", TEST_KID);
+
+        let error = error_for(&state, token).await;
+
+        assert_eq!(error.error_code(), "invalid_grant");
+        assert!(!logs_contain("attacker-issuer"));
+        assert!(!logs_contain("forged log line"));
+    }
+
+    #[tokio::test]
+    async fn static_jwks_url_is_preferred_over_discovery() {
+        let (server, jwks_url) = jwks_server().await;
+        let discovery = server
+            .mock_async(|when, then| {
+                when.method(GET).path("/.well-known/openid-configuration");
+                then.status(500);
+            })
+            .await;
+        let idp = IdentityProvider {
+            oidc_discovery_url: Some(server.base_url()),
+            ..test_idp(EXTERNAL_ISSUER, &jwks_url)
+        };
+
+        assert!(fetch_identity_provider_jwks(&idp).await.is_ok());
+        discovery.assert_calls_async(0).await;
+    }
+
+    #[tokio::test]
+    async fn key_fetch_failures_are_server_errors() {
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/.well-known/openid-configuration");
+                then.status(200).json_body(json!({
+                    "issuer": "https://other.example",
+                    "jwks_uri": "https://other.example/keys",
+                }));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/jwks");
+                then.status(500);
+            })
+            .await;
+        // Unique ids: the key cache is process-wide and mock servers reuse
+        // ports, so another test may have cached keys for the same URL.
+        let mismatched_discovery = IdentityProvider {
+            id: uuid::Uuid::new_v4().to_string(),
+            oidc_discovery_url: Some(server.base_url()),
+            ..Default::default()
+        };
+        let failing_jwks = IdentityProvider {
+            id: uuid::Uuid::new_v4().to_string(),
+            ..test_idp(EXTERNAL_ISSUER, &format!("{}/jwks", server.base_url()))
+        };
+
+        for (what, idp) in [
+            ("issuer mismatch", mismatched_discovery),
+            ("unreachable keys", failing_jwks),
+        ] {
+            let state = test_state(EXTERNAL_ISSUER, Some(idp), false, false, 0).await;
+            let token = make_jwt(&assertion_claims(), Some(TEST_KID));
+            let error = error_for(&state, token).await;
+            assert_eq!(
+                error.status(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{what}: {}",
+                error.error_code()
+            );
+        }
     }
 }

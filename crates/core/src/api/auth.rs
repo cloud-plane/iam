@@ -282,9 +282,9 @@ where
             return Ok(Auth(vsc));
         }
 
-        // ADR 0049 section 9: the `client_credentials` access token of the
-        // OAuth2 provider, as a bearer. It is not a Keystone token: it is
-        // verified and the client is re-resolved through the mapping engine.
+        // ADR 0049 section 9: an access token of the OAuth2 provider, as a
+        // bearer. It is not a Keystone token: it is verified and what it was
+        // minted from is checked against live state.
         if let Some(header) = parts.headers.get(axum::http::header::AUTHORIZATION)
             && let Some(token) = bearer_or_dpop_token(header)
             && crate::oauth2_client::access_bearer::looks_like_access_token(token)

@@ -97,6 +97,8 @@ pub struct AssertionReplayAudit {
     issuer: String,
     jti: String,
     store: String,
+    /// The external `sub`. Absent from records written before it was added.
+    subject: Option<String>,
 }
 
 impl AssertionReplayAudit {
@@ -107,7 +109,15 @@ impl AssertionReplayAudit {
             issuer: sanitize_audit_value(issuer),
             jti: sanitize_audit_value(jti),
             store: sanitize_audit_value(store),
+            subject: None,
         }
+    }
+
+    /// Record the `sub` of the external assertion.
+    #[must_use]
+    pub fn with_subject(mut self, subject: &str) -> Self {
+        self.subject = Some(sanitize_audit_value(subject));
+        self
     }
 }
 
@@ -419,6 +429,7 @@ impl CadfEventPayload {
                             issuer,
                             jti,
                             store,
+                            subject: field("subject"),
                         })
                     }
                     _ => return Err(wire_err("malformed `assertion_replay` attachment")),
@@ -555,15 +566,19 @@ impl CadfEventPayload {
             }));
         }
         if let Some(replay) = &self.assertion_replay {
+            let mut content = json!({
+                "domain_id": replay.domain_id,
+                "issuer": replay.issuer,
+                "jti": replay.jti,
+                "store": replay.store,
+            });
+            if let (Some(subject), Value::Object(content)) = (&replay.subject, &mut content) {
+                content.insert("subject".into(), Value::String(subject.clone()));
+            }
             attachments.push(json!({
                 "name": ASSERTION_REPLAY_ATTACHMENT,
                 "contentType": "application/json",
-                "content": {
-                    "domain_id": replay.domain_id,
-                    "issuer": replay.issuer,
-                    "jti": replay.jti,
-                    "store": replay.store,
-                },
+                "content": content,
             }));
         }
         if let Value::Object(map) = &mut event {
@@ -1252,6 +1267,34 @@ mod tests {
         tampered["attachments"][1]["content"]["store"] = serde_json::json!("raft");
         let tampered: CadfEvent = serde_json::from_value(tampered).unwrap();
         assert!(!dispatcher.verify_hmac(&tampered, &key));
+    }
+
+    #[test]
+    fn assertion_subject_is_signed_and_optional() {
+        let key: Arc<[u8]> = Arc::from(b"test-key-32-bytes-0123456789abcd".as_slice());
+        let (dispatcher, _rx) = make_dispatcher("node-a", key.clone());
+        let replay = AssertionReplayAudit::new("d1", "https://issuer.example", "j1", "local");
+        for (audit, expected) in [
+            (replay.clone(), None),
+            (
+                replay.with_subject("repo:org/name\n"),
+                Some("repo:org/name"),
+            ),
+        ] {
+            let event = make_payload(&dispatcher)
+                .with_assertion_replay(audit)
+                .sign(&dispatcher);
+            let json = serde_json::to_value(&event).unwrap();
+            assert_eq!(
+                json["attachments"][1]["content"]
+                    .get("subject")
+                    .and_then(|s| s.as_str()),
+                expected
+            );
+            let parsed: CadfEvent = serde_json::from_value(json.clone()).unwrap();
+            assert!(dispatcher.verify_hmac(&parsed, &key));
+            assert_eq!(serde_json::to_value(&parsed).unwrap(), json);
+        }
     }
 
     #[test]
