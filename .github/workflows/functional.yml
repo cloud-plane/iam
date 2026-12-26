@@ -358,9 +358,14 @@ jobs:
           skaffold deploy -a build.artifacts --status-check
 
       - name: Write GitHub OIDC env file
+        env:
+          # Everywhere but fork pull requests, which get no id-token, a
+          # missing GitHub JWT fails the GitHub tests instead of skipping.
+          REQUIRE_GITHUB_JWT: ${{ github.event.pull_request.head.repo.fork == true && '0' || '1' }}
         run: |
           echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN=${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" >> github-oidc.env
           echo "ACTIONS_ID_TOKEN_REQUEST_URL=${ACTIONS_ID_TOKEN_REQUEST_URL}" >> github-oidc.env
+          echo "REQUIRE_GITHUB_JWT=${REQUIRE_GITHUB_JWT}" >> github-oidc.env
 
       - name: Run tests
         run: |
