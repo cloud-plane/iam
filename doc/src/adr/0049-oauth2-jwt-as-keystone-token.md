@@ -210,23 +210,36 @@ more.
 
 ### 9. Access tokens of the OAuth2 provider as bearers
 
-The plain `client_credentials` access token (`aud: openstack-apis`, `token_use:
-access`) is accepted as `Authorization: Bearer` (or `DPoP`) on Keystone's own
-API. It is not a Keystone token and does not go through the token provider; the
-extractor recognises it by `token_use: access` and verifies it as ADR 0026
-section 5 does (issuer, per-domain keys, algorithm, `aud`, `exp`, revoked
-`jti`).
+Two access tokens of the OAuth2 provider (`aud: openstack-apis`, `token_use:
+access`) are accepted as `Authorization: Bearer` (or `DPoP`) on Keystone's own
+API: the plain `client_credentials` token and the token exchanged for an
+external assertion (#1266). Neither is a Keystone token and neither goes through
+the token provider; the extractor recognises them by `token_use: access` and
+verifies them as ADR 0026 section 5 does (issuer, per-domain keys, algorithm,
+`aud`, `exp`, revoked `jti`).
 
-The token is an anchor: Keystone ignores the roles it carries and re-runs the
-client through the mapping engine, as `/token` did. The request is refused when
-the client is disabled, no longer has the `client_credentials` grant or lives in
-another domain than the issuer, when the ruleset version differs from
-`keystone_ruleset_version`, or when `sub` is not the principal the mapping now
-yields. A sender-constrained token (`cnf`) needs a proof like any other.
+The token is an anchor, checked against live state on every request. Keystone
+never grants the roles it carries (`roles`, `scope_roles`); those claims are for
+services that verify the token offline.
 
-Not accepted: delegated tokens (service grant, on-behalf-of), which keep the
-SVID-bound path of ADR 0036 section 8.1, and the OIDC access token, whose
-audience is a `client_id`.
+- `client_credentials`: Keystone re-runs the
+  client through the mapping engine, as `/token` did. The request is refused
+  when the client is disabled, no longer has the `client_credentials` grant or
+  lives in another domain than the issuer, when the ruleset version differs
+  from `keystone_ruleset_version`, or when `sub` is not the principal the
+  mapping now yields.
+- External assertion exchange: the assertion is not kept, so the mapping cannot
+  run again. The chain the token names is evaluated as `/introspect` does (ADR
+  0026 section 12): client and grant, identity provider, ruleset version,
+  mapped user, roles and scope. The token names the rule that matched, and the
+  roles are those this rule of the live ruleset assigns on the token's scope,
+  with names read from the role store. The context does not outlive the token.
+
+A sender-constrained token (`cnf`) needs a proof like any other.
+
+Not accepted: delegated tokens (service grant, on-behalf-of), which
+keep the SVID-bound path of ADR 0036 section 8.1, and the OIDC access token,
+whose audience is a `client_id`.
 
 ## Implementation plan
 

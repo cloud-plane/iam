@@ -488,6 +488,7 @@ pub fn build_service_grant_claims(
     let role_names: Vec<String> = roles.iter().filter_map(|r| r.name.clone()).collect();
 
     Ok(OpenStackAccessTokenClaims {
+        exchange_chain: None,
         iss: issuer.to_string(),
         sub: user.user_id.clone(),
         aud,

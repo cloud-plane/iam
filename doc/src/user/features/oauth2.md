@@ -80,17 +80,19 @@ this grant.
 ## Token exchange (RFC 8693)
 
 A client enabled for `urn:ietf:params:oauth:grant-type:token-exchange` may
-exchange an existing delegated Keystone credential or a trusted external JWT.
-Services authenticated by an SVID on the internal interface use the
-on-behalf-of path instead. Both paths apply the same request-envelope rules
-from [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html). Neither path
-creates additional delegation rights from request parameters.
+exchange a trusted external JWT, authenticating with its secret. Services
+authenticated by an SVID on the internal interface use the on-behalf-of path
+instead. Both paths apply the same request-envelope rules from
+[RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html). Neither path creates
+additional delegation rights from request parameters.
+
+A client cannot exchange a Keystone token or application credential for itself.
+Use the credential directly, or register a client and use `client_credentials`.
 
 | Parameter | Supported behavior |
 | --- | --- |
-| `subject_token` | Required and non-empty. Existing token validation and delegation rules still apply. |
-| `subject_token_type` | Required. `urn:ietf:params:oauth:token-type:access_token` and `urn:openstack:params:oauth:token-type:keystone` identify supported native inputs. |
-| JWT subject type | The secret-authenticated path accepts native JWTs and, when enabled by the operator, trusted external assertions using `urn:ietf:params:oauth:token-type:jwt`. The SVID path retains its native-versus-hop dispatch. |
+| `subject_token` | Required and non-empty. |
+| `subject_token_type` | Required. With a client secret only `urn:ietf:params:oauth:token-type:jwt` (an external JWT) is accepted. The SVID path also takes `urn:openstack:params:oauth:token-type:keystone` and `urn:ietf:params:oauth:token-type:access_token`. |
 | `requested_token_type` | Omit or use `urn:ietf:params:oauth:token-type:access_token`. Other values, including an empty value, return `invalid_request`. |
 | `scope` | Only `openstack:api` is implemented by exchange. Explicit requests must also be allowed by the client. Other values, including empty and mixed scopes, return `invalid_scope`; they are never silently ignored. Omission retains the existing `openstack:api` exchange default. OAuth scope does not select projects or grant extra roles. |
 | `audience` | Optional, repeatable service types from the catalog. Requests narrow the audience; unknown or empty values and excessive lists return `invalid_target`. On-behalf-of renewal also preserves the subject's audience boundary. |
@@ -107,7 +109,7 @@ be form-encoded by the client):
 ```text
 grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 &client_id=<id>&client_secret=<secret>&subject_token=<token>
-&subject_token_type=urn:openstack:params:oauth:token-type:keystone
+&subject_token_type=urn:ietf:params:oauth:token-type:jwt
 &requested_token_type=urn:ietf:params:oauth:token-type:access_token
 &scope=openstack:api
 ```
@@ -137,16 +139,15 @@ ES256 signatures are accepted; the trusted identity provider must supply a
 JWKS URL or OIDC discovery URL (static keys alone are not supported for this
 exchange). Its claims must match that issuer's token-exchange mapping ruleset.
 Only ephemeral identity mappings are supported; local identity mappings are
-rejected. The issued token cannot outlive the assertion. A replay is rejected
+rejected. The issued token cannot outlive the assertion. It is also accepted as
+`Authorization: Bearer` on the Keystone API. A replay is rejected
 with `invalid_grant`; an unavailable or full replay store returns `503` with
 `Retry-After`. Currently the store is node-local and must be explicitly enabled
 by the operator; it does not prevent replay across nodes or restarts.
 
 Malformed or unsupported request parameters use `invalid_request`, unsupported
 scope uses `invalid_scope`, and unsupported targets use `invalid_target`.
-Invalid/expired/revoked or policy-rejected native subject credentials use
-`invalid_request` (RFC 8693 §2.2.2); invalid external assertions use
-`invalid_grant`. Client credentials and grant authorization use `invalid_client` and
+Invalid external assertions use `invalid_grant`. Client credentials and grant authorization use `invalid_client` and
 `unauthorized_client`. A provider failure is a server error, not evidence of an
 invalid subject token. Rate limiting runs before exchange parameter
 validation, and existing nonce and DPoP checks still apply.
@@ -408,6 +409,12 @@ says why. For an active token `active` is `true` and the body carries:
   `jti`. OpenStack access tokens (`openstack:api`, `client_credentials`) also
   include `openstack_context` and `delegation_context`, the scope and effective
   roles the token will act with.
+
+A token obtained by exchanging an external JWT is also `false` once anything it
+was derived from no longer holds: the identity provider or mapping ruleset was
+disabled or changed, the mapped user was disabled, an assigned role was deleted,
+or the exchanging client lost the grant. Offline JWT verification does not see
+any of this.
 
 A missing `token` returns `400 invalid_request`, bad client credentials return
 `401 invalid_client`, and the endpoint is rate limited per source IP and per

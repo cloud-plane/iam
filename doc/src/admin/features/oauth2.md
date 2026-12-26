@@ -110,6 +110,20 @@ header instead of a 500.
 
 Exceeding a rate limit returns `429 Too Many Requests`.
 
+### Enabling token exchange on a client
+
+Add `urn:ietf:params:oauth:grant-type:token-exchange` to the client's
+`grant_types`. Only administrators can grant it. Where external JWT exchange is
+enabled, such a client may exchange any assertion from a trusted issuer that the
+domain's mapping rules accept, and the resulting token also works on the
+Keystone API with the mapped roles. Give the grant only to clients that need it.
+
+Requests share the `/token` rate limit (`token_rate_limit_*` above). Successful
+exchanges are audited. `/introspect` re-checks the subject on every call, so it
+reports the token inactive once the client, identity provider, user, role or
+domain it rests on is removed or disabled. Services that verify the JWT offline
+accept it until it expires.
+
 ### External JWT exchange replay protection
 
 External JWT exchange supports ephemeral mappings only. A matching local

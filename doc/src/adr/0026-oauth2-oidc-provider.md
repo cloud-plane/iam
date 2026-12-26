@@ -18,7 +18,8 @@ Verified against the code on 2026-10-15.
 | §6 Downstream middleware | `KeystoneNativeJwtMiddleware` for Nova/Neutron | Not built | Python filter lives outside this repository; only the Rust reference verifier ships. |
 | §7.C Device code rate limiting | Poll interval, quiet period, user-code backoff | Built | `device_code.rs`, `[oauth2] device_*` options. |
 | §8 `max_age` | Forces re-authentication on `/authorize` | Built | `authorize.rs` compares `max_age` with the SSO `auth_time`. |
-| §12 Token exchange (RFC 8693) | Exchange for a Keystone-scoped token | Built | `token/token_exchange.rs`. |
+| §12 Token exchange (RFC 8693) | Exchange for a Keystone-scoped token | Built | External IdP JWT (`token/external_assertion.rs`) and on-behalf-of (`token/on_behalf_of.rs`). |
+| §12 Live evaluation of the exchange chain | Revocation of the chain ends the token | Built | At `/introspect` (`oauth2_client/exchange_chain.rs`, `on_behalf_of.rs`). Keystone's own API runs the same check for external assertion exchanges (ADR 0049 §9). |
 
 ## Reference
 
@@ -46,6 +47,11 @@ Exchange Trap**. External cloud-native operators or containerized workloads
 authenticating via OIDC had to immediately execute an RFC 8693 Token Exchange
 round trip to trade their JWT for a Fernet token before they could make a single
 call to Nova or Neutron.
+
+The trap is specifically an external JWT being traded for a _Fernet_ token
+before any OpenStack call. Exchanging an external IdP JWT for a native OP JWT
+(§12, issue #1018) is not that pattern: the result is consumed directly, and it
+is a supported long-term use of the grant.
 
 To scale to the performance requirements of modern public cloud hyperscalers
 (AWS, GCP, Azure), `keystone-rs` must act as an authoritative **OAuth2
@@ -1667,115 +1673,79 @@ verification bullet available without a second repository in the loop.
 
 ---
 
-## 12. Deferred: Token Exchange & Delegation (RFC 8693, v2)
+## 12. Token Exchange & Delegation (RFC 8693, v2)
 
-`OpenStackAccessTokenClaims` already reserves the `delegation_context`
-structurally-typed enum (§4) for trust/app-cred/EC2 delegation —
-`DelegationContext` already has `Trust`/`AppCred`/`Ec2` variants alongside
-`Plain` (§4) — but v1's grant set - `authorization_code`, `client_credentials`,
-`refresh_token`, `device_code` - has no path that ever produces one of them.
-Without a grant that can populate `DelegationContext::Trust`/`AppCred`/`Ec2`,
-the `Plain` variant is baked into every v1 token. RFC 8693 Token Exchange is the
-standards-based mechanism to close that gap, deferred to v2 rather than built
-now, so it is recorded here rather than left implicit.
+`OpenStackAccessTokenClaims` reserves the structurally-typed
+`delegation_context` enum (§4). None of the v1 grants (`authorization_code`,
+`client_credentials`, `refresh_token`, `device_code`) produces anything but
+`Plain`. RFC 8693 Token Exchange adds delegation through on-behalf-of, and
+ingress for external IdP tokens.
 
-**Not the same RFC 8693 usage §1 calls a trap.** §1's "Circular Token Exchange
-Trap" was an external-IdP-issued JWT being traded for a Fernet token -
-eliminated by native OP issuance. This is the reverse direction: a
-Keystone-native credential (trust, application credential, EC2 signature) traded
-for a Keystone-native delegated JWT. That is a first-class OP capability this
-ADR enables, not the workaround it replaces.
+### What the grant serves
 
-### v2 Shape (Not Built in Phases 1-5)
+This amendment replaces the shape first proposed here, in which a client traded
+a Keystone credential (trust, application credential, EC2) for a JWT of its own.
+The application-credential form of it was built and then **removed**: it copied
+a restricted, revocable credential into a self-contained token, so every
+restriction and revocation of the credential had to be rebuilt for the copy.
+The credential itself and `client_credentials` serve the same callers. A client
+cannot exchange a Keystone token for itself.
 
-- **New grant type:** `urn:ietf:params:oauth:grant-type:token-exchange` added to
-  `OAuth2Client.grant_types`.
-- **Request:** `/token` accepts `subject_token` (an existing valid Keystone
-  token - Fernet or native JWT - representing the trust/app-cred/EC2 grantor
-  context), `subject_token_type`, and `requested_token_type`
-  (`urn:ietf:params:oauth:token-type:access_token`).
-- **Response:** A new `access_token` with `delegation_context` set to whichever
-  of `DelegationContext::Trust { project_id }`, `AppCred { project_id }`, or
-  `Ec2 { project_id }` (§4) matches the grantor context of the presented
-  `subject_token` (replacing the v1 default `Plain`), `project_id` populated
-  from the delegation object's immutable project, per security.md invariant I2.
-- **Invariant enforcement unchanged:** the downstream middleware's I3
-  scope-drift tripwire (§6, step 7) already branches on `auth_method != 'plain'`
-  rather than a specific delegated variant, so it enforces I1/I2/I5 identically
-  regardless of which of the three delegated variants token exchange populates;
-  it does not introduce new enforcement paths.
-- **Rate limiting:** the exchange endpoint is a `/token` sub-path and inherits
-  the pre-hash enforcement of §7.A - the requesting client's credentials are
-  quota-checked before any exchange logic runs.
-- **Second candidate use (also deferred):** on-behalf-of downscoping for
-  service-to-service hops - e.g., Nova holding a user's bearer `access_token`
-  exchanges it for a narrower-audience, shorter-TTL token before calling
-  Neutron, rather than forwarding the original bearer token unchanged across a
-  service boundary. This reduces the blast radius of a token leaked or logged
-  mid-hop, given §4 already establishes these tokens as bearer/stateless with no
-  replay binding beyond TTL. Audience-narrowing semantics for this case are
-  specified in [ADR 0036 §7.1](0036-service-delegation.md) and implemented for
-  the application-credential exchange.
+The `urn:ietf:params:oauth:grant-type:token-exchange` grant has two uses:
 
-This section intentionally stops at the shape above - full request/response
-schemas, `OAuth2Client` authorization checks for who may request delegation on
-whose behalf, and CADF event definitions are left to the follow-up ADR amendment
-that actually implements this grant.
+| Use | Client authentication | Subject token |
+| --- | --- | --- |
+| External IdP ingress | client secret | external IdP JWT, run through the mapping engine |
+| On-behalf-of delegation, the replacement for trusts ([ADR 0036 §6](0036-service-delegation.md)) | X.509-SVID | the user's token as a service received it |
 
-### Implemented (Phase 6 Amendment)
+Enabling the grant on a client is an ordinary client update gated by
+`policy/oauth2/client/update.rego`. The request is rate limited like every
+`/token` sub-path.
 
-The grant above is now built, as the follow-up amendment this section itself
-anticipated. Concrete choices made during implementation:
+### Decisions: subject kinds and revocation (issue #1357)
 
-- **Expiry bounded by the credential chain.** The exchanged access token's
-  `exp` is capped at the earliest of the configured access-token lifetime and
-  any expiry present on the validated `subject_token` and its application
-  credential. A credential without an expiry does not further constrain the
-  token; if neither credential expires, the configured access-token lifetime
-  applies. A resulting non-positive lifetime is rejected as `invalid_grant`.
-  The response's `expires_in` reports the capped lifetime, so repeated
-  exchanges cannot extend a delegated credential past its configured expiry.
-- **`AppCred` only, not `Trust` or `Ec2`.** Only `ApplicationCredential`'s
-  immutable project (`ApplicationCredential.project_id`) is carried on the
-  object embedded in `AuthenticationContext::ApplicationCredential` once
-  `subject_token` is validated through the existing
-  `TokenApi::validate_to_context` pipeline - no new provider lookup needed.
-  `AuthenticationContext::Trust` and `AuthenticationContext::Ec2Credential` are
-  rejected outright (`invalid_grant`). While `Trust.project_id` is technically
-  available, trust tokens have special handling characteristics (impersonation,
-  trust-specific constraints) that make them unsuitable for token exchange.
-  `AuthenticationContext::Ec2Credential` carries no such object (by design - see
-  its own doc comment: a plain EC2 credential has no delegation metadata of its
-  own unless it was itself minted through a trust or app-cred, in which case the
-  _outer_ `Trust`/`ApplicationCredential` context already applies). Deriving an
-  EC2 credential's own bound project would need a provider lookup this phase
-  does not add; guessing wrong on I2's boundary is not an acceptable risk. A
-  future increment can add them once those concerns are addressed.
-- **Authorization gating:** the exchanging `OAuth2Client` must hold
-  `token-exchange` in its own `grant_types`, the same Tier-1/Tier-2-agnostic
-  mechanism every other grant uses (`client.grant_types.contains(...)`) -
-  enabling the grant on a client is itself an ordinary client update, gated by
-  the existing `policy/oauth2/client/update.rego`. No new admin-only carve-out
-  was added specifically for this grant (unlike `pre_authorized`), since -
-  unlike pre-authorization skipping user consent entirely - a Token Exchange
-  grant only ever re-expresses a delegation the presented `subject_token`
-  already proves the caller holds; it grants no new authority beyond what that
-  token's own chain already carries.
-- **`keystone_ruleset_version`:** set to `0` (a sentinel, not a real ruleset
-  hash) - a token-exchange grant does not go through a `MappingRuleSet` at all
-  (the subject is an already-authenticated native Keystone credential, not an
-  external ingress source), so there is no ruleset state to anchor to. The claim
-  remains advisory-only (§11) and this sentinel does not affect downstream
-  enforcement.
-- **No audit-log-derived jti backfill dependency:** unlike §3's emergency
-  rotation, Token Exchange needed no new audit query capability - the grantor
-  object needed is already embedded in the validated `ValidatedSecurityContext`,
-  no separate lookup or log query required.
-- **CADF event:** reuses the existing `emit_oauth2_session_event` best-effort
-  path (the same one `client_credentials`/`authorization_code` use), keyed on
-  `client_id` - no new event type was needed since delegation-specific detail
-  already lives in the returned `delegation_context` claim itself, and no
-  emergency/critical posture applies to a routine token mint.
+**Only external assertions and on-behalf-of are exchanged.** Keystone
+credentials (application credential, trust, EC2) are not traded for tokens of
+their own.
+
+**An exchanged token carries its full authentication chain, and Keystone
+evaluates that chain live.** Keystone keeps no list of issued tokens. Revoking
+by `jti` would need exactly such a list, mapping each issued token to its
+chain, so it is rejected. The token instead names everything it was derived
+from, and each time Keystone is asked about it (`/introspect`, or a request to
+Keystone's own API where that token is accepted) it re-checks every link. Any
+failing link makes the token inactive. A lookup failure is an error and never
+reports the token as active or as revoked.
+
+Every exchanged token is checked for: `exp`, `jti` not on the revocation list,
+and the exchanging client still present, enabled and holding the
+`token-exchange` grant.
+
+| Chain | Carried in the token | Additionally checked live |
+| --- | --- | --- |
+| External IdP assertion | `exchange_chain`: identity provider id, issuer, external subject, assertion `jti`, matched rule name; the mapping ruleset version is `keystone_ruleset_version` | the same identity provider still owns the issuer and is enabled; ruleset enabled and at the same version; mapped user and its domain, scope project or domain enabled; the roles the matched rule assigns exist |
+| On-behalf-of | `delegation_context` (`root_jti`, `auth_time`, actor) | ADR 0036 §6.3 |
+
+Consequences:
+
+- The chain is its own claim, `exchange_chain`, and not part of
+  `delegation_context`: an external assertion is not a delegation, and
+  `auth_method != "plain"` would wrongly subject it to the delegated-caller
+  rules (I1, I3).
+- An exchanged token that lacks its chain is inactive. Tokens issued before the
+  claim existed expire within one access-token lifetime.
+- The chain travels inside the JWT, so every party that receives the token can
+  read it, including the external `sub`.
+- The roles of an external assertion come from the matched rule of the mapping
+  ruleset, never from the token, and the version check covers them. Editing a ruleset ends every outstanding token
+  minted from it, as it already does for `client_credentials` bearers.
+- Replacing the identity provider's signing keys does not end issued tokens:
+  the chain names the provider, not the key.
+- A user disabled at the external IdP is not detected: Keystone has no channel
+  to ask. Such a token is bounded by the assertion and access-token lifetimes.
+- A verifier that validates JWTs offline does not see any of this and honours
+  the token until `exp` (§11). Services that need immediate effect must use
+  `/introspect`.
 
 ---
 
@@ -1831,11 +1801,9 @@ existing human/v3 flows.
 
 CLI login moves to the Device Authorization Grant; dashboards and portals become
 OIDC RPs. Remaining v3 Fernet issuance is served by `keystone-rs` alone
-(possible since Stage 1), and Python Keystone is removed from the VIP. The RFC
-8693 Token Exchange grant (§12, v2) eases the long tail: any client still
-holding a valid Fernet token can trade it for a native JWT without
-re-authenticating, inverting the §1 Circular Trap in the direction that helps
-migration.
+(possible since Stage 1), and Python Keystone is removed from the VIP. A client
+holding a Fernet or JWS token cannot trade it for a JWT; it authenticates again,
+or registers a client and uses `client_credentials` (Stage 3).
 
 ### Stage 5 — Fernet Sunset
 

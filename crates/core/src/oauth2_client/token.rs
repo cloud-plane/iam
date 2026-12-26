@@ -29,7 +29,7 @@ use openstack_keystone_core_types::mapping::authorization::Authorization;
 use openstack_keystone_core_types::mapping::rule::IdentityMode;
 use openstack_keystone_core_types::mapping::virtual_user::MatchResult;
 use openstack_keystone_core_types::oauth2_client::{
-    Audience, DelegationContext, OAuth2ClientResource, OpenStackAccessTokenClaims,
+    Audience, DelegationContext, ExchangeChain, OAuth2ClientResource, OpenStackAccessTokenClaims,
     OpenStackContext, OpenStackScope,
 };
 use openstack_keystone_core_types::resource::ResourceProviderError;
@@ -38,6 +38,7 @@ use crate::auth::{ExecutionContext, IntoAuthContext, ValidatedSecurityContext};
 use crate::keystone::ServiceState;
 use crate::mapping::engine;
 use crate::oauth2_client::Oauth2ClientProviderError;
+use crate::oauth2_client::exchange_chain::EXTERNAL_ASSERTION_AMR;
 
 /// Run the `client_credentials` client through the mapping engine and
 /// return a fully hydrated [`ValidatedSecurityContext`], alongside the
@@ -374,6 +375,7 @@ pub fn build_access_token_claims(
         amr: vec!["client_credentials".to_string()],
         token_use: "access".to_string(),
         delegation_context: DelegationContext::Plain,
+        exchange_chain: None,
         act: None,
         openstack_context: OpenStackContext {
             user_id,
@@ -401,6 +403,7 @@ pub fn build_external_assertion_claims(
     configured_exp: i64,
     assertion_exp: i64,
     audience: Audience,
+    exchange_chain: ExchangeChain,
 ) -> Result<OpenStackAccessTokenClaims, Oauth2ClientProviderError> {
     use openstack_keystone_core_types::auth::IdentityInfo;
 
@@ -416,7 +419,7 @@ pub fn build_external_assertion_claims(
                 user.user_id.clone(),
                 user_name,
                 user.user_domain.as_ref().map(|domain| domain.id.clone()),
-                vec!["external_jwt".to_string()],
+                vec![EXTERNAL_ASSERTION_AMR.to_string()],
             )
         }
         IdentityInfo::Principal(principal) => (
@@ -426,7 +429,7 @@ pub fn build_external_assertion_claims(
                 .clone()
                 .unwrap_or_else(|| principal.id.clone()),
             principal.domain.as_ref().map(|domain| domain.id.clone()),
-            vec!["external_jwt".to_string()],
+            vec![EXTERNAL_ASSERTION_AMR.to_string()],
         ),
     };
 
@@ -496,6 +499,7 @@ pub fn build_external_assertion_claims(
         amr,
         token_use: "access".to_string(),
         delegation_context: DelegationContext::Plain,
+        exchange_chain: Some(exchange_chain),
         act: None,
         openstack_context: OpenStackContext {
             user_id,
@@ -530,7 +534,7 @@ mod tests {
             AuthenticationContext, AuthzInfoBuilder, IdentityInfo, PrincipalInfo, ScopeInfo,
             SecurityContextTestingBuilder, UserIdentityInfo,
         },
-        oauth2_client::{Audience, OAuth2ClientResourceBuilder},
+        oauth2_client::{Audience, ExchangeChain, OAuth2ClientResourceBuilder},
         resource::DomainRef,
         role::RoleRef,
     };
@@ -602,6 +606,13 @@ mod tests {
                 200,
                 200,
                 Audience::control_plane(),
+                ExchangeChain::ExternalAssertion {
+                    identity_provider_id: "idp-1".to_string(),
+                    issuer: "https://idp.example".to_string(),
+                    subject: "external-subject".to_string(),
+                    assertion_jti: "assertion-jti".to_string(),
+                    matched_rule_name: "rule".to_string(),
+                },
             ),
             Err(Oauth2ClientProviderError::Validation(message))
                 if message.contains("system scope")

@@ -35,7 +35,6 @@ mod oauth2_emergency_rotation;
 mod oauth2_key_janitor;
 mod oauth2_session;
 mod oauth2_session_janitor;
-mod oauth2_token_exchange;
 mod oauth2_token_verify;
 mod on_behalf_of;
 mod policy_store;

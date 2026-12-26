@@ -11,36 +11,49 @@
 // limitations under the License.
 //
 // SPDX-License-Identifier: Apache-2.0
-//! # `client_credentials` access token as a bearer of Keystone's own API
+//! # OAuth2 access tokens as bearers of Keystone's own API
 //!
-//! The OAuth2 provider issues `aud: openstack-apis` access tokens on the
-//! `client_credentials` grant (ADR 0026 §4). Downstream services verify them
-//! offline; this module lets Keystone's own API accept the same token (ADR 0049
-//! section 9).
+//! The OAuth2 provider issues `aud: openstack-apis` access tokens that
+//! downstream services verify offline (ADR 0026 §4). This module lets
+//! Keystone's own API accept two kinds of them (ADR 0049 section 9): the
+//! `client_credentials` token and the token exchanged for an external
+//! assertion.
 //!
-//! The token is an anchor, not a source of authority: it names the client, the
-//! issuer and the ruleset version it was minted from. Keystone verifies it and
-//! then re-runs the client through the mapping engine, exactly as `/token`
-//! did, so a disabled client, a removed grant, a changed ruleset or a deleted
-//! scope stops the token at once. The roles in the token are never used.
+//! The token is an anchor, not a source of authority. Keystone verifies it
+//! and then checks what it was minted from against live state.
 //!
-//! Only the plain `client_credentials` token is accepted. Delegated tokens
-//! (service grant, on-behalf-of) keep their SVID-bound path
-//! ([`super::bound_bearer`]), and the OIDC access token has no OpenStack
-//! audience.
+//! - A `client_credentials` client is run through the mapping engine again,
+//!   exactly as `/token` did. The roles in the token are never used.
+//! - An external assertion is not kept, so its mapping cannot be run again.
+//!   The chain named by the token is checked live
+//!   ([`super::exchange_chain`]), and the roles are those the matched rule of
+//!   the unchanged ruleset assigns. The roles in the token are never used.
+//!
+//! Everything else is refused. Delegated tokens (service grant, on-behalf-of)
+//! keep their SVID-bound path ([`super::bound_bearer`]), and the OIDC access
+//! token has no OpenStack audience.
 
 use std::collections::HashSet;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use thiserror::Error;
 
-use openstack_keystone_core_types::auth::AuthenticationError;
-use openstack_keystone_core_types::oauth2_client::{
-    Confirmation, DelegationContext, GrantType, OpenStackAccessTokenClaims,
+use openstack_keystone_core_types::auth::{
+    AuthenticationContext, AuthenticationError, AuthenticationResultBuilder, AuthzInfoBuilder,
+    IdentityInfo, PrincipalIdentityInfoBuilder, PrincipalInfo, SecurityContext,
 };
+use openstack_keystone_core_types::mapping::MappingContext;
+use openstack_keystone_core_types::mapping::resolution::IdentitySource;
+use openstack_keystone_core_types::oauth2_client::{
+    Confirmation, DelegationContext, ExchangeChain, GrantType, OpenStackAccessTokenClaims,
+};
+use openstack_keystone_core_types::resource::Domain;
 
 use crate::auth::{ExecutionContext, ValidatedSecurityContext};
 use crate::keystone::ServiceState;
+use crate::oauth2_client::exchange_chain::{
+    EXTERNAL_ASSERTION_AMR, ExternalGrant, external_assertion_grant,
+};
 use crate::oauth2_client::hydrate_client_credentials_context;
 use crate::oauth2_client::verify::verify_openstack_access_token;
 use crate::oauth2_key::Oauth2KeyProviderError;
@@ -62,10 +75,10 @@ pub enum AccessBearerError {
     /// Malformed, expired, revoked or signed by another party.
     #[error("the access token is not valid: {0}")]
     InvalidToken(String),
-    /// A valid token that is not a plain `client_credentials` token.
-    #[error("the access token is not a plain client_credentials token")]
+    /// A valid token of a kind the API does not accept.
+    #[error("this kind of access token is not accepted by the API")]
     NotSupported,
-    /// The client or the mapping behind the token is gone or changed.
+    /// The client, mapping or chain behind the token is gone or changed.
     #[error("the client behind the access token is no longer usable: {0}")]
     ClientGone(String),
     /// A storage or provider failure.
@@ -110,7 +123,7 @@ pub fn looks_like_access_token(credential: &str) -> bool {
     peek(payload, "token_use").as_deref() == Some(ACCESS_TOKEN_USE)
 }
 
-/// Authenticate a `client_credentials` access token presented to the API.
+/// Authenticate an OAuth2 access token presented to the API.
 ///
 /// Returns the freshly resolved context together with the token's `cnf`, which
 /// the caller must enforce against the request's DPoP proof.
@@ -177,7 +190,15 @@ pub async fn authenticate_access_bearer(
     if claims.act.is_some() || !matches!(claims.delegation_context, DelegationContext::Plain) {
         return Err(AccessBearerError::NotSupported);
     }
-    let vsc = rehydrate(state, &domain_id, &claims).await?;
+    let external = matches!(
+        claims.exchange_chain,
+        Some(ExchangeChain::ExternalAssertion { .. })
+    ) || claims.amr.iter().any(|m| m == EXTERNAL_ASSERTION_AMR);
+    let vsc = if external {
+        rehydrate_external(state, &domain_id, &claims).await?
+    } else {
+        rehydrate(state, &domain_id, &claims).await?
+    };
     Ok((vsc, claims.cnf))
 }
 
@@ -223,6 +244,82 @@ async fn rehydrate(
     Ok(vsc)
 }
 
+/// Rebuild the context of a token exchanged for an external assertion, after
+/// its chain has been checked against live state.
+async fn rehydrate_external(
+    state: &ServiceState,
+    domain_id: &str,
+    claims: &OpenStackAccessTokenClaims,
+) -> Result<ValidatedSecurityContext, AccessBearerError> {
+    let provider_error = |e: &dyn std::fmt::Display| AccessBearerError::Provider(e.to_string());
+
+    let Some(ExchangeChain::ExternalAssertion {
+        issuer,
+        matched_rule_name,
+        ..
+    }) = &claims.exchange_chain
+    else {
+        return Err(AccessBearerError::ClientGone(
+            "the token does not name its chain".into(),
+        ));
+    };
+    let ExternalGrant { user, scope, roles } = external_assertion_grant(state, domain_id, claims)
+        .await
+        .map_err(|e| provider_error(&e))?
+        .ok_or_else(|| {
+            AccessBearerError::ClientGone("the exchange chain no longer holds".into())
+        })?;
+
+    let source = IdentitySource::TokenExchange {
+        issuer: issuer.clone(),
+    };
+    let mut principal = PrincipalIdentityInfoBuilder::default();
+    principal
+        .id(&claims.sub)
+        .resolved_user_name(&claims.openstack_context.user_name)
+        .issuer(source.to_string_key());
+    if let Some(domain_id) = &user.domain_id {
+        principal.domain(Domain {
+            id: domain_id.clone(),
+            description: None,
+            enabled: true,
+            name: String::new(),
+            extra: Default::default(),
+            options: Default::default(),
+        });
+    }
+    let expires_at = chrono::DateTime::from_timestamp(claims.exp, 0)
+        .ok_or_else(|| AccessBearerError::InvalidToken("invalid expiry".into()))?;
+    let auth_result = AuthenticationResultBuilder::default()
+        .context(AuthenticationContext::Mapping(MappingContext {
+            mapping_id: user.mapping_id,
+            matched_rule_name: matched_rule_name.clone(),
+            virtual_user_id: claims.sub.clone(),
+            is_system: user.is_system,
+        }))
+        .principal(PrincipalInfo {
+            identity: IdentityInfo::Principal(principal.build().map_err(|e| provider_error(&e))?),
+        })
+        .authorization(
+            AuthzInfoBuilder::default()
+                .scope(scope.clone())
+                .roles(roles)
+                .build()
+                .map_err(|e| provider_error(&e))?,
+        )
+        .expires_at(expires_at)
+        .build()
+        .map_err(|e| provider_error(&e))?;
+
+    let ctx = SecurityContext::try_from(auth_result).map_err(|e| provider_error(&e))?;
+    ValidatedSecurityContext::new_for_scope(ctx, scope, state)
+        .await
+        .map_err(|e| match e {
+            AuthenticationError::Provider { .. } => provider_error(&e),
+            e => AccessBearerError::ClientGone(e.to_string()),
+        })
+}
+
 /// A string claim of a JWT payload segment, read without verifying anything.
 fn peek(payload: &str, claim: &str) -> Option<String> {
     let bytes = URL_SAFE_NO_PAD.decode(payload).ok()?;
@@ -244,6 +341,9 @@ mod tests {
     };
 
     use crate::mocks::MockOauth2KeyProvider;
+    use crate::oauth2_client::exchange_chain::tests::{
+        External, exchange_client, external_claims, external_provider,
+    };
     use crate::provider::Provider;
     use crate::tests::get_mocked_state;
 
@@ -252,6 +352,7 @@ mod tests {
     fn claims() -> OpenStackAccessTokenClaims {
         let now = chrono::Utc::now().timestamp();
         OpenStackAccessTokenClaims {
+            exchange_chain: None,
             iss: ISSUER.to_string(),
             sub: "shadow-user".to_string(),
             aud: Audience::control_plane(),
@@ -581,5 +682,95 @@ mod tests {
         assert!(!looks_like_access_token("gAAAAABk"));
         assert!(!looks_like_access_token("a.b"));
         assert!(!looks_like_access_token("a.!!!.c"));
+    }
+
+    /// Present an external assertion exchange token to the API.
+    async fn run_external(
+        setup: External,
+        token_claims: &OpenStackAccessTokenClaims,
+    ) -> Result<(ValidatedSecurityContext, Option<Confirmation>), AccessBearerError> {
+        let (token, jwks) = sign(token_claims);
+        let mut keys = MockOauth2KeyProvider::new();
+        keys.expect_jwks().returning(move |_, _| Ok(jwks.clone()));
+        keys.expect_is_jti_revoked().returning(|_, _, _| Ok(false));
+        let mut config = openstack_keystone_config::Config::default();
+        config.default.public_endpoint = Some("https://ks.example".parse().unwrap());
+        let state = get_mocked_state(
+            Some(config),
+            Some(external_provider(setup, exchange_client()).mock_oauth2_key(keys)),
+        )
+        .await;
+        authenticate_access_bearer(&state, &token).await
+    }
+
+    #[tokio::test]
+    async fn test_external_exchange_token_is_accepted() {
+        let mut token_claims = external_claims();
+        // Roles the rule does not assign.
+        if let OpenStackScope::Project { roles, .. } = &mut token_claims.openstack_context.scope {
+            roles[0].id = "admin".into();
+            roles[0].name = Some("admin".into());
+        }
+        token_claims.openstack_context.roles = vec!["admin".into()];
+        let (vsc, cnf) = run_external(External::default(), &token_claims)
+            .await
+            .unwrap();
+        assert!(cnf.is_none());
+        let ctx = vsc.inner();
+        assert!(matches!(
+            ctx.authentication_context(),
+            AuthenticationContext::Mapping(mc) if mc.virtual_user_id == "u1"
+        ));
+        let authz = ctx.authorization().unwrap();
+        let names: Vec<_> = authz
+            .effective_roles()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r.name.as_deref())
+            .collect();
+        // The rule's role, not the one in the token.
+        assert_eq!(names, ["member"]);
+        assert_eq!(
+            ctx.expires_at().map(|e| e.timestamp()),
+            Some(token_claims.exp)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_external_exchange_token_ends_with_its_chain() {
+        for setup in [
+            External {
+                idp_id: None,
+                ..Default::default()
+            },
+            External {
+                ruleset_version: 8,
+                ..Default::default()
+            },
+            External {
+                user_enabled: false,
+                ..Default::default()
+            },
+            External {
+                role_exists: false,
+                ..Default::default()
+            },
+        ] {
+            let res = run_external(setup, &external_claims()).await.map(|_| ());
+            assert!(
+                matches!(res, Err(AccessBearerError::ClientGone(_))),
+                "{res:?}"
+            );
+        }
+        // Without its chain the token cannot be checked.
+        let mut token_claims = external_claims();
+        token_claims.exchange_chain = None;
+        let res = run_external(External::default(), &token_claims)
+            .await
+            .map(|_| ());
+        assert!(
+            matches!(res, Err(AccessBearerError::ClientGone(_))),
+            "{res:?}"
+        );
     }
 }

@@ -255,6 +255,11 @@ pub struct OpenStackAccessTokenClaims {
     /// 0026 §12) will populate.
     pub delegation_context: DelegationContext,
 
+    /// What a token-exchange token was derived from, so that Keystone can
+    /// evaluate the chain live (ADR 0026 §12). Absent on every other token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exchange_chain: Option<ExchangeChain>,
+
     /// RFC 8693 `act`: the service acting for `sub`, on tokens a service
     /// obtained by redeeming a delegation (ADR 0036 §5.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,6 +333,27 @@ pub enum DelegationContext {
         /// it had one. Every hop checks it still exists and is unexpired.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         application_credential_id: Option<String>,
+    },
+}
+
+/// The authentication chain behind an exchanged token (ADR 0026 §12). It names
+/// every link Keystone re-checks; no record of issued tokens exists.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ExchangeChain {
+    /// An external IdP JWT run through the mapping engine.
+    ExternalAssertion {
+        /// The Keystone identity provider bound to the issuer.
+        identity_provider_id: String,
+        /// `iss` of the assertion.
+        issuer: String,
+        /// `sub` of the assertion.
+        subject: String,
+        /// `jti` of the assertion, for audit.
+        assertion_jti: String,
+        /// The mapping rule that matched. Keystone takes the roles from this
+        /// rule of the live ruleset, never from the token.
+        matched_rule_name: String,
     },
 }
 
@@ -428,6 +454,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_exchange_chain_roundtrips_next_to_flattened_context() {
+        let claims = OpenStackAccessTokenClaims {
+            iss: "i".into(),
+            sub: "s".into(),
+            aud: Audience::control_plane(),
+            client_id: "c".into(),
+            exp: 2,
+            iat: 1,
+            nbf: 1,
+            jti: "j".into(),
+            // A real ruleset hash does not fit in 64 bits.
+            keystone_ruleset_version: u128::MAX,
+            amr: vec!["external_jwt".into()],
+            token_use: "access".into(),
+            delegation_context: DelegationContext::Plain,
+            exchange_chain: Some(ExchangeChain::ExternalAssertion {
+                identity_provider_id: "idp".into(),
+                issuer: "https://idp.example".into(),
+                subject: "external".into(),
+                assertion_jti: "a".into(),
+                matched_rule_name: "rule".into(),
+            }),
+            act: None,
+            openstack_context: OpenStackContext {
+                user_id: "s".into(),
+                user_name: "n".into(),
+                user_domain_id: None,
+                scope: OpenStackScope::Unscoped,
+                roles: vec![],
+            },
+            cnf: None,
+        };
+        let wire = serde_json::to_string(&claims).unwrap();
+        let back: OpenStackAccessTokenClaims = serde_json::from_str(&wire).unwrap();
+        assert_eq!(back.exchange_chain, claims.exchange_chain);
+        assert_eq!(back.keystone_ruleset_version, u128::MAX);
+    }
+
+    #[test]
     fn test_confirmation_matches_constant_time_semantics() {
         let cnf = Confirmation { jkt: "abc".into() };
         assert!(cnf.matches("abc"));
@@ -482,6 +547,7 @@ mod tests {
     #[test]
     fn test_openstack_access_token_claims_flattens_context() {
         let claims = OpenStackAccessTokenClaims {
+            exchange_chain: None,
             iss: "https://ks.example/v4/oauth2/d1".to_string(),
             sub: "shadow-user".to_string(),
             aud: Audience::control_plane(),

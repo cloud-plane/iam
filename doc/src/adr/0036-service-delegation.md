@@ -760,6 +760,12 @@ mints a native JWT through a standards-compliant grant rather than trading an
 external JWT for a Fernet token. Nothing in this ADR touches that boundary —
 every subject here is Keystone-native.
 
+The same revocation rule covers the other exchange paths. Every exchanged token
+carries its authentication chain and Keystone evaluates it live, without a
+record of issued tokens, as §6.3 does for on-behalf-of. See
+[ADR 0026 §12](0026-oauth2-oidc-provider.md) for the decision and the checks per
+chain (issue #1357).
+
 ### 7. Token content and runtime authorization
 
 Every fact a policy needs to bound a delegated caller lives in
@@ -785,7 +791,7 @@ time as a projection of the grant for the benefit of today's
 
 #### 7.1 `audience` narrowing
 
-The application-credential exchange already implements this
+The token exchange endpoint implements this
 (`requested_audience()` in
 `crates/keystone/src/api/v4/oauth2/token/token_exchange.rs`, whose doc comment
 cites this section). The rules below ratify that behavior and extend it to the
@@ -1265,8 +1271,8 @@ How phase 2 implements §6, and where it refines the text above.
 - **Client authentication.** An on-behalf-of exchange is authenticated with
   `tls_client_auth` on the internal interface, like redemption: the request
   names the `client_id`, the SVID must match its `spiffe_ids`, and its
-  `delegation.on_behalf_of` must be set. The existing secret-authenticated
-  exchange of an application-credential token keeps working unchanged.
+  `delegation.on_behalf_of` must be set. A client authenticating with
+  its secret can exchange an external IdP JWT only (ADR 0026 §12).
 - **Context shape.** `AuthenticationContext::OnBehalfOf` carries
   `actor`, `delegated_project_id: Option<String>`,
   `delegated_role_ids: Option<Vec<String>>`, the subject's `methods`,
