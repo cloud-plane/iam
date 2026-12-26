@@ -742,6 +742,7 @@ pub fn build_on_behalf_of_claims(
     };
 
     Ok(OpenStackAccessTokenClaims {
+        exchange_chain: None,
         iss: issuer.to_string(),
         sub: user.user_id.clone(),
         aud,

@@ -70,6 +70,18 @@ again. The token is refused when the client is disabled, lost the grant, the
 ruleset changed since issuance, or the mapping no longer yields the same
 principal. The roles in the token are ignored.
 
+## External JWT exchange tokens as bearers
+
+The access token of an external JWT [token exchange](../features/oauth2.md) is
+accepted the same way, so a workload or CI job can call the Keystone API with it.
+Keystone checks on every request that the client, identity provider, mapped user,
+roles and scope still exist and are enabled, and that the mapping ruleset has not
+changed since issuance. The roles are those the matched mapping rule assigns on
+the one project or domain the token is scoped to; the roles listed in the token
+are ignored. The token expires with the assertion (at
+most about five minutes later). Its `aud` must include `identity` or
+`openstack-apis`.
+
 ## Token size
 
 A JWT is larger than a Fernet token. Check the header size limits of the

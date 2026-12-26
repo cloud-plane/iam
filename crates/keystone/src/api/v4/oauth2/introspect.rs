@@ -57,6 +57,7 @@ use serde_json::{Map, Value, json};
 use cadf::{Initiator, sanitize::sanitize_audit_id};
 use cadf::{Outcome, OutcomeReason};
 use openstack_keystone_core::auth::ExecutionContext;
+use openstack_keystone_core::oauth2_client::exchange_chain::is_exchange_chain_live;
 use openstack_keystone_core::oauth2_client::on_behalf_of::is_chain_live;
 use openstack_keystone_core::oauth2_client::{
     IntrospectedAccessToken, verify_introspectable_access_token,
@@ -290,8 +291,9 @@ impl IntrospectContext<'_> {
         })))
     }
 
-    /// Whether the service grant or on-behalf-of chain a token was issued
-    /// under still exists. An ended delegation is `Ok(false)`; a lookup
+    /// Whether the chain or grant a token was issued under still holds: a
+    /// service grant, an on-behalf-of chain or a token-exchange chain. An
+    /// ended one is `Ok(false)`; a lookup
     /// failure is an error, never an inactive token.
     ///
     /// A service grant is checked for existence, `enabled` and expiry only.
@@ -321,7 +323,11 @@ impl IntrospectContext<'_> {
                     .await
                     .map_err(|e| e.to_string())
             }
-            _ => Ok(true),
+            // Application-credential and external-assertion exchanges; any
+            // other token has no chain to check (ADR 0026 §12).
+            _ => is_exchange_chain_live(self.state, self.domain_id, claims)
+                .await
+                .map_err(|e| e.to_string()),
         };
         live.map_err(|e| {
             // Reporting inactive would make a resource server treat a
@@ -732,6 +738,20 @@ mod tests {
         assert_eq!(body["openstack_context"]["roles"], json!(["member"]));
         assert_eq!(body["openstack_context"]["user_id"], "shadow");
         assert_eq!(body["delegation_context"]["auth_method"], "plain");
+    }
+
+    #[tokio::test]
+    async fn test_exchanged_token_without_its_chain_is_inactive() {
+        let mut claims = openstack_claims();
+        claims["amr"] = json!(["external_jwt"]);
+        let (token, key_mock) = signed(claims, &[]);
+        let provider = Provider::mocked_builder()
+            .mock_oauth2_client(client_mock().await)
+            .mock_oauth2_session(session_with(None))
+            .mock_oauth2_key(key_mock);
+        let (status, body) = call(provider, &form(&token)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"active": false}));
     }
 
     fn service_grant_claims() -> Value {

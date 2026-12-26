@@ -11,10 +11,11 @@
 // limitations under the License.
 //
 // SPDX-License-Identifier: Apache-2.0
-//! Live-server RFC 8693 token exchange: trade a delegated Keystone token
-//! (application credential) for an OAuth2 access token.
+//! Live-server RFC 8693 token exchange: the request rules of the grant for a
+//! client authenticating with its secret. A successful external JWT exchange
+//! needs an identity provider and is tested in `tests/federation`.
 
-use eyre::{Result, eyre};
+use eyre::Result;
 use openstack_keystone_api_types::v3::domain::Domain;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -24,14 +25,14 @@ use tracing_test::traced_test;
 use test_api::oauth2_browser::*;
 
 const GRANT: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
-const SUBJECT_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
+const JWT_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:jwt";
+const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
+const SUBJECT_TOKEN: &str = "not-a-token";
 
 struct Fixture {
     domain_id_guard: AsyncResourceGuard<Domain>,
     domain_id: String,
     client: BrowserClient,
-    /// A delegated (application credential) token of a user in the domain.
-    subject_token: String,
 }
 
 async fn exchange_client(domain_id: &str, grants: Value) -> Result<BrowserClient> {
@@ -50,22 +51,14 @@ async fn exchange_client(domain_id: &str, grants: Value) -> Result<BrowserClient
     .await
 }
 
-async fn delegated_token(domain_id: &str) -> Result<String> {
-    let (user_id, username, project_id) = project_role_user(domain_id, "member").await?;
-    let scoped = project_token(domain_id, &username, &project_id).await?;
-    app_cred_token(&user_id, &scoped).await
-}
-
 async fn fixture() -> Result<Fixture> {
     let domain_id_guard = create_ready_domain("xchg").await?;
     let domain_id = domain_id_guard.id.clone();
     let client = exchange_client(&domain_id, json!([GRANT])).await?;
-    let subject_token = delegated_token(&domain_id).await?;
     Ok(Fixture {
         domain_id_guard,
         domain_id,
         client,
-        subject_token,
     })
 }
 
@@ -92,64 +85,13 @@ async fn exchange(
 
 #[tokio::test]
 #[traced_test]
-async fn test_token_exchange_success() -> Result<()> {
-    assert_successful_exchange(SUBJECT_TOKEN_TYPE).await
-}
-
-#[tokio::test]
-#[traced_test]
-async fn test_token_exchange_success_with_jwt_type() -> Result<()> {
-    assert_successful_exchange("urn:ietf:params:oauth:token-type:jwt").await
-}
-
-#[tokio::test]
-#[traced_test]
-async fn test_token_exchange_success_with_keystone_type() -> Result<()> {
-    assert_successful_exchange("urn:openstack:params:oauth:token-type:keystone").await
-}
-
-async fn assert_successful_exchange(subject_type: &str) -> Result<()> {
-    let f = fixture().await?;
-    let (status, body) = exchange(
-        &f.domain_id,
-        &f.client,
-        None,
-        &[
-            ("subject_token", &f.subject_token),
-            ("subject_token_type", subject_type),
-        ],
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["token_type"], "Bearer");
-    assert_eq!(body["issued_token_type"], SUBJECT_TOKEN_TYPE);
-    assert_eq!(body["scope"], "openstack:api");
-    assert!(body["expires_in"].as_i64().is_some_and(|e| e > 0), "{body}");
-    let access = body["access_token"]
-        .as_str()
-        .ok_or_else(|| eyre!("no access_token in {body}"))?;
-    let claims = jwt_claims(access)?;
-    assert!(
-        claims["iss"]
-            .as_str()
-            .is_some_and(|i| i.ends_with(&format!("/v4/oauth2/{}", f.domain_id))),
-        "{claims}"
-    );
-    assert!(claims["sub"].is_string(), "{claims}");
-    assert!(claims["exp"].is_i64(), "{claims}");
-    f.domain_id_guard.delete().await?;
-    Ok(())
-}
-
-#[tokio::test]
-#[traced_test]
 async fn test_token_exchange_requires_subject_token_type() -> Result<()> {
     let f = fixture().await?;
     let (status, body) = exchange(
         &f.domain_id,
         &f.client,
         None,
-        &[("subject_token", &f.subject_token)],
+        &[("subject_token", SUBJECT_TOKEN)],
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -171,7 +113,7 @@ async fn test_token_exchange_rejects_unsupported_subject_token_type() -> Result<
         &f.client,
         None,
         &[
-            ("subject_token", &f.subject_token),
+            ("subject_token", SUBJECT_TOKEN),
             ("subject_token_type", "urn:example:token-type:unsupported"),
         ],
     )
@@ -206,36 +148,44 @@ async fn test_token_exchange_rejects_garbage_subject_token() -> Result<()> {
         &f.client,
         None,
         &[
-            ("subject_token", "not-a-token"),
-            ("subject_token_type", SUBJECT_TOKEN_TYPE),
+            ("subject_token", SUBJECT_TOKEN),
+            ("subject_token_type", JWT_TOKEN_TYPE),
         ],
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["error"], "invalid_request");
+    assert_eq!(body["error"], "invalid_grant");
     f.domain_id_guard.delete().await?;
     Ok(())
 }
 
+/// A client cannot exchange a Keystone token for itself, not even a delegated
+/// one.
 #[tokio::test]
 #[traced_test]
-async fn test_token_exchange_rejects_non_delegated_subject_token() -> Result<()> {
+async fn test_token_exchange_rejects_keystone_subject_token() -> Result<()> {
     let f = fixture().await?;
-    // A plain password-scoped token carries no exchangeable delegation.
-    let (_, username, project_id) = project_role_user(&f.domain_id, "member").await?;
-    let plain = project_token(&f.domain_id, &username, &project_id).await?;
-    let (status, body) = exchange(
-        &f.domain_id,
-        &f.client,
-        None,
-        &[
-            ("subject_token", &plain),
-            ("subject_token_type", SUBJECT_TOKEN_TYPE),
-        ],
-    )
-    .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["error"], "invalid_request");
+    let (user_id, username, project_id) = project_role_user(&f.domain_id, "member").await?;
+    let scoped = project_token(&f.domain_id, &username, &project_id).await?;
+    let delegated = app_cred_token(&user_id, &scoped).await?;
+    for subject_type in [
+        ACCESS_TOKEN_TYPE,
+        "urn:openstack:params:oauth:token-type:keystone",
+        JWT_TOKEN_TYPE,
+    ] {
+        let (status, body) = exchange(
+            &f.domain_id,
+            &f.client,
+            None,
+            &[
+                ("subject_token", &delegated),
+                ("subject_token_type", subject_type),
+            ],
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{subject_type}: {body}");
+        assert!(body.get("access_token").is_none(), "{body}");
+    }
     f.domain_id_guard.delete().await?;
     Ok(())
 }
@@ -249,8 +199,8 @@ async fn test_token_exchange_wrong_secret_is_invalid_client() -> Result<()> {
         &f.client,
         Some("wrong-secret"),
         &[
-            ("subject_token", &f.subject_token),
-            ("subject_token_type", SUBJECT_TOKEN_TYPE),
+            ("subject_token", SUBJECT_TOKEN),
+            ("subject_token_type", JWT_TOKEN_TYPE),
         ],
     )
     .await?;
@@ -270,58 +220,13 @@ async fn test_token_exchange_requires_grant_on_client() -> Result<()> {
         &client,
         None,
         &[
-            ("subject_token", &f.subject_token),
-            ("subject_token_type", SUBJECT_TOKEN_TYPE),
+            ("subject_token", SUBJECT_TOKEN),
+            ("subject_token_type", JWT_TOKEN_TYPE),
         ],
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "unauthorized_client");
-    f.domain_id_guard.delete().await?;
-    Ok(())
-}
-
-#[tokio::test]
-#[traced_test]
-async fn test_token_exchange_subject_token_of_other_domain_is_rejected() -> Result<()> {
-    let f = fixture().await?;
-    let other_domain_guard = create_ready_domain("xchg-other").await?;
-    let other_domain = other_domain_guard.id.clone();
-    let foreign_subject = delegated_token(&other_domain).await?;
-    let (status, body) = exchange(
-        &f.domain_id,
-        &f.client,
-        None,
-        &[
-            ("subject_token", &foreign_subject),
-            ("subject_token_type", SUBJECT_TOKEN_TYPE),
-        ],
-    )
-    .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["error"], "invalid_request");
-    other_domain_guard.delete().await?;
-    f.domain_id_guard.delete().await?;
-    Ok(())
-}
-
-#[tokio::test]
-#[traced_test]
-async fn test_token_exchange_unknown_audience_is_invalid_target() -> Result<()> {
-    let f = fixture().await?;
-    let (status, body) = exchange(
-        &f.domain_id,
-        &f.client,
-        None,
-        &[
-            ("subject_token", &f.subject_token),
-            ("subject_token_type", SUBJECT_TOKEN_TYPE),
-            ("audience", "no-such-service-type"),
-        ],
-    )
-    .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["error"], "invalid_target");
     f.domain_id_guard.delete().await?;
     Ok(())
 }
@@ -348,9 +253,9 @@ async fn test_token_exchange_rejects_unsupported_rfc8693_parameters() -> Result<
         ("scope", "openid", "invalid_scope"),
         ("subject_token_type", "", "invalid_request"),
     ] {
-        let mut form = vec![("subject_token", f.subject_token.as_str())];
+        let mut form = vec![("subject_token", SUBJECT_TOKEN)];
         if name != "subject_token_type" {
-            form.push(("subject_token_type", SUBJECT_TOKEN_TYPE));
+            form.push(("subject_token_type", JWT_TOKEN_TYPE));
         }
         form.push((name, value));
         let (status, body) = exchange(&f.domain_id, &f.client, None, &form).await?;
@@ -358,29 +263,6 @@ async fn test_token_exchange_rejects_unsupported_rfc8693_parameters() -> Result<
         assert_eq!(body["error"], code, "{name}: {body}");
         assert!(body.get("access_token").is_none(), "{body}");
     }
-    f.domain_id_guard.delete().await?;
-    Ok(())
-}
-
-#[tokio::test]
-#[traced_test]
-async fn test_token_exchange_accepts_requested_output_type_and_scope() -> Result<()> {
-    let f = fixture().await?;
-    let (status, body) = exchange(
-        &f.domain_id,
-        &f.client,
-        None,
-        &[
-            ("subject_token", &f.subject_token),
-            ("subject_token_type", SUBJECT_TOKEN_TYPE),
-            ("requested_token_type", SUBJECT_TOKEN_TYPE),
-            ("scope", "openstack:api"),
-        ],
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["issued_token_type"], SUBJECT_TOKEN_TYPE);
-    assert_eq!(body["scope"], "openstack:api");
     f.domain_id_guard.delete().await?;
     Ok(())
 }

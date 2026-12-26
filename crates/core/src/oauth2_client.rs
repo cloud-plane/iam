@@ -30,6 +30,7 @@ pub mod dpop_required;
 pub mod dpop_resource;
 pub mod dpop_runtime;
 pub mod error;
+pub mod exchange_chain;
 pub mod hook;
 pub mod id_token;
 pub mod jwt_svid_auth;
@@ -38,7 +39,6 @@ pub mod pkce;
 mod provider_api;
 pub mod service;
 pub mod token;
-pub mod token_exchange;
 pub mod verify;
 
 #[cfg(any(test, feature = "mock"))]
@@ -52,7 +52,6 @@ pub use token::{
     build_access_token_claims, build_external_assertion_claims, hydrate_client_credentials_context,
     hydrate_external_assertion_context, prepare_external_assertion_context,
 };
-pub use token_exchange::{TokenExchangeError, build_token_exchange_claims, validate_subject_token};
 pub use verify::{
     IntrospectedAccessToken, RevocableAccessToken, SubjectTokenValidationProfile,
     TokenPresentation, TokenVerificationError, enforce_token_binding, ensure_openid_scope,

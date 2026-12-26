@@ -272,8 +272,7 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 `urn:openstack:params:oauth:token-type:keystone` for a Fernet or JWS token the
 user presented, and `urn:ietf:params:oauth:token-type:access_token` for the
 token a previous exchange returned. The caller sends no secret; a request that
-carries one is the older secret-authenticated exchange of an application
-credential token and is unchanged.
+carries one is an external JWT exchange and takes no Keystone token.
 
 The subject must be a plain login or an application credential. A trust, a
 service grant, a restricted token, or a token another service obtained by
