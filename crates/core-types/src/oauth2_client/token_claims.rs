@@ -16,9 +16,8 @@
 //!
 //! [`OpenStackAccessTokenClaims`] is the authorization claim set consumed by
 //! downstream OpenStack services: issued unconditionally on the
-//! `client_credentials` grant (Phase 3), and on `authorization_code`/
-//! `refresh_token` grants (Phase 4) only when `openstack:api` was requested
-//! and granted. [`IdTokenClaims`] (identity for the relying party) and
+//! `client_credentials` grant (Phase 3), and on the human grants only when
+//! `openstack:api` was requested and granted, then unscoped and without roles. [`IdTokenClaims`] (identity for the relying party) and
 //! [`OidcAccessTokenClaims`] (the minimal RP-facing access token issued when
 //! `openstack:api` was not granted) are Phase 4's `authorization_code`
 //! deliverable.
@@ -216,8 +215,14 @@ impl Audience {
     }
 }
 
+/// The scope value by which an RP asks for an OpenStack access token on behalf
+/// of a user (ADR 0026 §4).
+pub const OPENSTACK_API_SCOPE: &str = "openstack:api";
+
 /// Authorization claims consumed by downstream OpenStack services (ADR 0026
-/// §4). Issued as the `access_token` on `client_credentials` grants.
+/// §4). Issued as the `access_token` on `client_credentials` grants, and,
+/// unscoped and without roles, on the human grants when `openstack:api` was
+/// granted.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenStackAccessTokenClaims {
     /// Issuer URL bound to the domain: `/v4/oauth2/{domain_id}`.
@@ -240,7 +245,8 @@ pub struct OpenStackAccessTokenClaims {
     pub nbf: i64,
     /// Unique token UUID for revocation mapping / audit trail.
     pub jti: String,
-    /// Policy rule state anchor: the matched `MappingRuleSet.ruleset_version`.
+    /// Policy rule state anchor: the matched `MappingRuleSet.ruleset_version`,
+    /// or `0` on a user's own token, which no ruleset produced.
     pub keystone_ruleset_version: u128,
     /// Authentication methods references (mirrors `id_token` for
     /// downstream). Always `["client_credentials"]` for this grant.
@@ -269,8 +275,26 @@ pub struct OpenStackAccessTokenClaims {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cnf: Option<Confirmation>,
 
+    /// Refresh family minted alongside the token, as
+    /// [`OidcAccessTokenClaims::family_id`]: revoking the token ends it.
+    #[serde(default, rename = "fid", skip_serializing_if = "Option::is_none")]
+    pub family_id: Option<String>,
+
     #[serde(flatten)]
     pub openstack_context: OpenStackContext,
+}
+
+impl OpenStackAccessTokenClaims {
+    /// Whether this is a user's own token from a human grant: it says who,
+    /// with no scope, roles, delegation or exchange behind it.
+    pub fn is_user_token(&self) -> bool {
+        self.openstack_context.scope == OpenStackScope::Unscoped
+            && self.openstack_context.roles.is_empty()
+            && self.delegation_context == DelegationContext::Plain
+            && self.act.is_none()
+            && self.exchange_chain.is_none()
+            && !self.amr.iter().any(|m| m == "client_credentials")
+    }
 }
 
 /// Delegated auth context: structurally enforces that a plain auth method
@@ -485,6 +509,7 @@ mod tests {
                 roles: vec![],
             },
             cnf: None,
+            family_id: None,
         };
         let wire = serde_json::to_string(&claims).unwrap();
         let back: OpenStackAccessTokenClaims = serde_json::from_str(&wire).unwrap();
@@ -572,6 +597,7 @@ mod tests {
                 roles: vec!["member".to_string()],
             },
             cnf: None,
+            family_id: None,
         };
         let value = serde_json::to_value(&claims).unwrap();
         assert_eq!(value["scope_type"], "domain");

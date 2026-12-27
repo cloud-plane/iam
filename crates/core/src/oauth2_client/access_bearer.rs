@@ -196,6 +196,10 @@ pub async fn authenticate_access_bearer(
     ) || claims.amr.iter().any(|m| m == EXTERNAL_ASSERTION_AMR);
     let vsc = if external {
         rehydrate_external(state, &domain_id, &claims).await?
+    } else if claims.amr != ["client_credentials"] {
+        // A user's own token names no target, and the API takes none per
+        // request yet.
+        return Err(AccessBearerError::NotSupported);
     } else {
         rehydrate(state, &domain_id, &claims).await?
     };
@@ -378,6 +382,7 @@ mod tests {
                 roles: Vec::new(),
             },
             cnf: None,
+            family_id: None,
         }
     }
 
@@ -468,6 +473,26 @@ mod tests {
                 "{res:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_user_token_is_not_accepted_by_the_api() {
+        let mut user = claims();
+        user.amr = vec!["pwd".into()];
+        user.openstack_context.scope = OpenStackScope::Unscoped;
+        user.openstack_context.roles = Vec::new();
+        assert!(user.is_user_token());
+        let (token, jwks) = sign(&user);
+        let mut keys = MockOauth2KeyProvider::new();
+        keys.expect_jwks().returning(move |_, _| Ok(jwks.clone()));
+        keys.expect_is_jti_revoked().returning(|_, _, _| Ok(false));
+
+        let res = run(&token, keys).await;
+
+        assert!(
+            matches!(res, Err(AccessBearerError::NotSupported)),
+            "{res:?}"
+        );
     }
 
     #[tokio::test]

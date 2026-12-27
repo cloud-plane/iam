@@ -16,12 +16,9 @@
 //! mandatory PKCE (ADR 0026 §10 Phase 4, §1, §8).
 //!
 //! Unauthenticated at the `Auth`-extractor level like `/token`: this is
-//! Keystone's first HTML surface. Only the `openid`/`profile`/`email`
-//! display scopes are supported end to end in this phase --
-//! `openstack:api` is rejected at request time (both here and defensively
-//! again in `token.rs`) since resolving a project/domain OpenStack
-//! authorization scope for a human token is not yet wired through the
-//! consent step.
+//! Keystone's first HTML surface. The display scopes are `openid`, `profile`
+//! and `email`; `openstack:api` yields an unscoped, role-free OpenStack access
+//! token (ADR 0026 §4), so the flow collects no authorization target.
 
 use axum::{
     Form,
@@ -45,6 +42,7 @@ use openstack_keystone_core_types::auth::IdentityInfo;
 use openstack_keystone_core_types::identity::{
     Domain as IdentityDomain, UserPasswordAuthRequestBuilder,
 };
+use openstack_keystone_core_types::oauth2_client::OPENSTACK_API_SCOPE;
 use openstack_keystone_core_types::oauth2_client::{GrantType, OAuth2ClientResource};
 use openstack_keystone_core_types::oauth2_session::PreAuthSession;
 
@@ -538,16 +536,12 @@ async fn authorize_inner(
         .collect();
     const DISPLAY_SCOPES: &[&str] = &["openid", "profile", "email"];
     for s in &requested_scope {
-        if s == "openstack:api" {
-            return Ok(redirect_with_error(
-                &redirect_uri,
-                &issuer,
-                &state_param,
-                "invalid_scope",
-                "openstack:api is not yet supported on the authorization_code grant",
-            ));
-        }
-        if !DISPLAY_SCOPES.contains(&s.as_str()) || !client.allowed_scopes.iter().any(|a| a == s) {
+        let allowed = if s == OPENSTACK_API_SCOPE {
+            client.may_request_openstack_api()
+        } else {
+            DISPLAY_SCOPES.contains(&s.as_str()) && client.allowed_scopes.iter().any(|a| a == s)
+        };
+        if !allowed {
             return Ok(redirect_with_error(
                 &redirect_uri,
                 &issuer,
@@ -1402,6 +1396,71 @@ mod tests {
             .unwrap();
         assert!(location.starts_with("https://rp.example.com/callback"));
         assert!(location.contains("error=invalid_request"));
+    }
+
+    #[tokio::test]
+    async fn test_authorize_openstack_api_needs_the_scope_and_consent() {
+        for (pre_authorized, accepted) in [(false, true), (true, false)] {
+            let mut client = authz_client();
+            client.allowed_scopes = vec!["openstack:api".into()];
+            client.pre_authorized = pre_authorized;
+            let mut client_mock = MockOauth2ClientProvider::default();
+            client_mock
+                .expect_get_by_client_id()
+                .returning(move |_, _| Ok(Some(client.clone())));
+            let mut session_mock = MockOauth2SessionProvider::default();
+            session_mock
+                .expect_start_pre_auth_session()
+                .returning(|_, req| {
+                    Ok(PreAuthSession {
+                        pending_upstream: None,
+                        force_consent: false,
+                        dpop_jkt: None,
+                        upstream: None,
+                        session_id: "session-1".to_string(),
+                        domain_id: req.domain_id,
+                        client_id: req.client_id,
+                        redirect_uri: req.redirect_uri,
+                        scope: req.scope,
+                        state: req.state,
+                        code_challenge: req.code_challenge,
+                        code_challenge_method: req.code_challenge_method,
+                        nonce: req.nonce,
+                        server_side_session_secret: "secret".to_string(),
+                        user_id: None,
+                        auth_time: None,
+                        consent_granted: None,
+                        created_at: 0,
+                        expires_at: 1_000_000_000,
+                        amr: vec![],
+                        pending_user_id: None,
+                        pending_factors: vec![],
+                        mfa_attempts: 0,
+                    })
+                });
+            let provider = Provider::mocked_builder()
+                .mock_oauth2_client(client_mock)
+                .mock_oauth2_session(session_mock);
+            let state = get_mocked_state(provider, true, None).await;
+            let mut api = openapi_router()
+                .layer(TraceLayer::new_for_http())
+                .with_state(state);
+
+            let response = api
+                .as_service()
+                .oneshot(get_request(
+                    "/domain-1/authorize?response_type=code&client_id=client-1&redirect_uri=https://rp.example.com/callback&scope=openstack:api&code_challenge=abc&code_challenge_method=S256",
+                ))
+                .await
+                .unwrap();
+
+            let refused = response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|l| l.to_str().ok())
+                .is_some_and(|l| l.contains("error=invalid_scope"));
+            assert_eq!(refused, !accepted, "pre_authorized: {pre_authorized}");
+        }
     }
 
     #[tokio::test]

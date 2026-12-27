@@ -17,7 +17,11 @@
 {% endif %}
 <ul>
 {% for scope in scopes %}
+{% if scope == "openstack:api" %}
+<li><strong>{{ t("scope_openstack_api") }}</strong></li>
+{% else %}
 <li>{{ scope }}</li>
+{% endif %}
 {% endfor %}
 </ul>
 <form method="post" action="{{ action }}">

@@ -21,10 +21,15 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use openstack_keystone_core::auth::ExecutionContext;
-use openstack_keystone_core::oauth2_client::crypto;
 use openstack_keystone_core::oauth2_client::service::is_spiffe_auth_method;
 use openstack_keystone_core::oauth2_client::service::{CLIENT_SECRET_BASIC, CLIENT_SECRET_POST};
-use openstack_keystone_core_types::oauth2_client::{GrantType, OAuth2ClientResource};
+use openstack_keystone_core::oauth2_client::{
+    UserAccessToken, build_user_access_token_claims, crypto,
+};
+use openstack_keystone_core_types::identity::UserResponse;
+use openstack_keystone_core_types::oauth2_client::{
+    Confirmation, GrantType, OAuth2ClientResource, OPENSTACK_API_SCOPE, OidcAccessTokenClaims,
+};
 use openstack_keystone_key_repository::asymmetric::{jwt_algorithm, to_encoding_key};
 
 use crate::keystone::ServiceState;
@@ -145,6 +150,97 @@ pub(super) async fn sign_jwt<T: Serialize>(
     claims: &T,
 ) -> Result<String, Oauth2TokenError> {
     sign_jwt_typed(state, domain_id, claims, None).await
+}
+
+/// The user a human grant issues its access token to.
+pub(super) struct UserGrant<'a> {
+    pub client: &'a OAuth2ClientResource,
+    pub issuer: &'a str,
+    pub user_id: &'a str,
+    /// Granted scope values.
+    pub scope: &'a [String],
+    pub amr: &'a [String],
+    pub iat: i64,
+    pub exp: i64,
+    /// Refresh family minted alongside, if any.
+    pub family_id: Option<String>,
+    pub cnf: Option<Confirmation>,
+    /// The user, when the caller has already loaded and validated it. A
+    /// grant that spent a credential before signing passes it, so that no
+    /// lookup can fail in between.
+    pub user: Option<&'a UserResponse>,
+}
+
+/// Refuse `openstack:api` to a client that may no longer request it: the user
+/// approved earlier, and the client may have lost the scope since.
+pub(super) fn check_openstack_api_still_allowed(
+    client: &OAuth2ClientResource,
+    scope: &[String],
+) -> Result<(), Oauth2TokenError> {
+    if scope.iter().any(|s| s == OPENSTACK_API_SCOPE) && !client.may_request_openstack_api() {
+        return Err(Oauth2TokenError::invalid_scope(
+            "the client may no longer request openstack:api",
+        ));
+    }
+    Ok(())
+}
+
+/// Sign the access token of a human grant: the user's OpenStack access token
+/// (who, no scope, no roles) when `openstack:api` was granted, otherwise the
+/// OIDC one, which no OpenStack API accepts (ADR 0026 §4).
+pub(super) async fn sign_user_access_token(
+    state: &ServiceState,
+    domain_id: &str,
+    grant: UserGrant<'_>,
+) -> Result<String, Oauth2TokenError> {
+    if !grant.scope.iter().any(|s| s == OPENSTACK_API_SCOPE) {
+        let claims = OidcAccessTokenClaims {
+            iss: grant.issuer.to_string(),
+            sub: grant.user_id.to_string(),
+            aud: grant.client.client_id.clone(),
+            exp: grant.exp,
+            iat: grant.iat,
+            nbf: grant.iat,
+            jti: uuid::Uuid::new_v4().to_string(),
+            scope: grant.scope.join(" "),
+            token_use: "access".to_string(),
+            family_id: grant.family_id,
+            cnf: grant.cnf,
+        };
+        return sign_jwt(state, domain_id, &claims).await;
+    }
+    check_openstack_api_still_allowed(grant.client, grant.scope)?;
+    let looked_up;
+    let user = match grant.user {
+        Some(user) => user,
+        None => {
+            looked_up = state
+                .provider
+                .get_identity_provider()
+                .get_user(&ExecutionContext::internal(state), grant.user_id)
+                .await
+                .map_err(|e| {
+                    tracing::warn!(error = %e, "oauth2 token user lookup failed");
+                    Oauth2TokenError::internal("token issuance failed")
+                })?
+                .filter(|u| u.enabled && u.domain_id == domain_id)
+                .ok_or_else(|| Oauth2TokenError::invalid_grant("the user is no longer usable"))?;
+            &looked_up
+        }
+    };
+    let claims = build_user_access_token_claims(UserAccessToken {
+        client_id: &grant.client.client_id,
+        issuer: grant.issuer,
+        user_id: grant.user_id,
+        user_name: &user.name,
+        user_domain_id: &user.domain_id,
+        amr: grant.amr,
+        iat: grant.iat,
+        exp: grant.exp,
+        family_id: grant.family_id,
+        cnf: grant.cnf,
+    });
+    sign_jwt(state, domain_id, &claims).await
 }
 
 /// [`sign_jwt`] with an explicit JOSE `typ` header (e.g. `logout+jwt`).

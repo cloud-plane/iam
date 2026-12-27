@@ -91,8 +91,8 @@ pub struct Consent {
     pub client_id: String,
     /// Scopes the user approved.
     pub scopes: Vec<String>,
-    /// Authorization target (`openstack:api` only). Not set today: the
-    /// browser flows reject `openstack:api`.
+    /// Authorization target of the approval. Never set: an `openstack:api`
+    /// token names no target (ADR 0026 §4).
     #[serde(default)]
     pub authorization_target: Option<String>,
     /// UTC epoch seconds the consent was first given.

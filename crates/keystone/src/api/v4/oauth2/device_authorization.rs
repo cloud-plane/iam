@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use openstack_keystone_core::auth::ExecutionContext;
 use openstack_keystone_core::oauth2_session::StartDeviceAuthorizationRequest;
+use openstack_keystone_core_types::oauth2_client::OPENSTACK_API_SCOPE;
 
 use super::html::no_store;
 use super::token::{Oauth2TokenError, validate_device_code_client};
@@ -145,15 +146,12 @@ pub(super) async fn device_authorization(
         .collect();
     const DISPLAY_SCOPES: &[&str] = &["openid", "profile", "email"];
     for s in &requested_scope {
-        // Mirrors `/authorize`'s guard: full `OpenStackAccessTokenClaims`
-        // issuance requires resolving a project/domain authorization scope,
-        // which this phase's verification page does not collect.
-        if s == "openstack:api" {
-            return Err(Oauth2TokenError::invalid_scope(
-                "openstack:api is not yet supported on the device_code grant",
-            ));
-        }
-        if !DISPLAY_SCOPES.contains(&s.as_str()) || !client.allowed_scopes.iter().any(|a| a == s) {
+        let allowed = if s == OPENSTACK_API_SCOPE {
+            client.may_request_openstack_api()
+        } else {
+            DISPLAY_SCOPES.contains(&s.as_str()) && client.allowed_scopes.iter().any(|a| a == s)
+        };
+        if !allowed {
             return Err(Oauth2TokenError::invalid_scope(
                 "requested scope exceeds the client's allowed_scopes",
             ));

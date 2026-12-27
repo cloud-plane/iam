@@ -93,6 +93,7 @@ fn claims(
             roles: vec!["member".into()],
         },
         cnf: None,
+        family_id: None,
     }
 }
 

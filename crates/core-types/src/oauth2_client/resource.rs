@@ -123,6 +123,18 @@ impl DelegationPolicy {
 }
 
 impl OAuth2ClientResource {
+    /// Whether a user may grant this client `openstack:api`: it is enabled,
+    /// lists the scope and does not skip consent (ADR 0026 §7.C).
+    pub fn may_request_openstack_api(&self) -> bool {
+        self.enabled
+            && self.deleted_at.is_none()
+            && !self.pre_authorized
+            && self
+                .allowed_scopes
+                .iter()
+                .any(|s| s == super::token_claims::OPENSTACK_API_SCOPE)
+    }
+
     /// Delegation policy, when the client is an enabled delegatable service
     /// allowed to exchange user tokens on their behalf (ADR 0036 §6).
     pub fn on_behalf_of_policy(&self) -> Option<&DelegationPolicy> {

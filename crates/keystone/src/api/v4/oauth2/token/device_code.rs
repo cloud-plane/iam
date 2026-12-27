@@ -27,7 +27,7 @@ use dashmap::DashMap;
 use governor::clock::Clock as _;
 use openstack_keystone_core::oauth2_client::{IdTokenParams, TemplateScope, build_id_token_claims};
 use openstack_keystone_core::oauth2_session::{DevicePollOutcome, IssueRefreshTokenRequest};
-use openstack_keystone_core_types::oauth2_client::{GrantType, OidcAccessTokenClaims};
+use openstack_keystone_core_types::oauth2_client::GrantType;
 use sha2::{Digest, Sha256};
 
 use crate::audit::{
@@ -255,20 +255,23 @@ pub(super) async fn handle_device_code_grant(
     };
 
     let signed = async {
-        let access_claims = OidcAccessTokenClaims {
-            iss: issuer.clone(),
-            sub: user_id.clone(),
-            aud: client_id.clone(),
-            exp: now + access_lifetime,
-            iat: now,
-            nbf: now,
-            jti: uuid::Uuid::new_v4().to_string(),
-            scope: record.scope.join(" "),
-            token_use: "access".to_string(),
-            family_id: sid.clone(),
-            cnf: confirmation.clone(),
-        };
-        let access_token = sign_jwt(state, domain_id, &access_claims).await?;
+        let access_token = sign_user_access_token(
+            state,
+            domain_id,
+            UserGrant {
+                client: &client,
+                issuer: &issuer,
+                user_id: &user_id,
+                scope: &record.scope,
+                amr: &record.amr,
+                iat: now,
+                exp: now + access_lifetime,
+                family_id: sid.clone(),
+                cnf: confirmation.clone(),
+                user: None,
+            },
+        )
+        .await?;
 
         let id_token = if record.scope.iter().any(|s| s == "openid") {
             let id_claims = build_id_token_claims(
