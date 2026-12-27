@@ -29,8 +29,8 @@ use openstack_keystone_core_types::mapping::authorization::Authorization;
 use openstack_keystone_core_types::mapping::rule::IdentityMode;
 use openstack_keystone_core_types::mapping::virtual_user::MatchResult;
 use openstack_keystone_core_types::oauth2_client::{
-    Audience, DelegationContext, ExchangeChain, OAuth2ClientResource, OpenStackAccessTokenClaims,
-    OpenStackContext, OpenStackScope,
+    Audience, Confirmation, DelegationContext, ExchangeChain, OAuth2ClientResource,
+    OpenStackAccessTokenClaims, OpenStackContext, OpenStackScope,
 };
 use openstack_keystone_core_types::resource::ResourceProviderError;
 
@@ -385,7 +385,117 @@ pub fn build_access_token_claims(
             roles: role_names,
         },
         cnf: None,
+        family_id: None,
     })
+}
+
+/// What goes into a user's own OpenStack access token.
+pub struct UserAccessToken<'a> {
+    /// The `client_id` the user granted `openstack:api` to.
+    pub client_id: &'a str,
+    /// The domain's issuer URL.
+    pub issuer: &'a str,
+    /// The authenticated user.
+    pub user_id: &'a str,
+    /// The user's name.
+    pub user_name: &'a str,
+    /// The user's home domain.
+    pub user_domain_id: &'a str,
+    /// How the user authenticated.
+    pub amr: &'a [String],
+    /// Issued-at, Unix seconds.
+    pub iat: i64,
+    /// Expiry, Unix seconds.
+    pub exp: i64,
+    /// Refresh family minted alongside, if any.
+    pub family_id: Option<String>,
+    /// DPoP binding, if any.
+    pub cnf: Option<Confirmation>,
+}
+
+/// `amr` values by which Keystone tells its other access tokens apart. A
+/// user's `amr` may come from an upstream IdP, which must not choose them.
+const RESERVED_AMR: [&str; 3] = [
+    "client_credentials",
+    EXTERNAL_ASSERTION_AMR,
+    "service_grant",
+];
+
+/// Build the access token of a human grant with `openstack:api`: it says who
+/// the user is and carries no scope and no roles. The target is named per
+/// request and authorization is decided there (vision §4.3, ADR 0045 §5).
+pub fn build_user_access_token_claims(token: UserAccessToken<'_>) -> OpenStackAccessTokenClaims {
+    OpenStackAccessTokenClaims {
+        iss: token.issuer.to_string(),
+        sub: token.user_id.to_string(),
+        aud: Audience::control_plane(),
+        client_id: token.client_id.to_string(),
+        exp: token.exp,
+        iat: token.iat,
+        nbf: token.iat,
+        jti: uuid::Uuid::new_v4().to_string(),
+        keystone_ruleset_version: 0,
+        amr: token
+            .amr
+            .iter()
+            .filter(|m| !RESERVED_AMR.contains(&m.as_str()))
+            .cloned()
+            .collect(),
+        token_use: "access".to_string(),
+        delegation_context: DelegationContext::Plain,
+        exchange_chain: None,
+        act: None,
+        cnf: token.cnf,
+        family_id: token.family_id,
+        openstack_context: OpenStackContext {
+            user_id: token.user_id.to_string(),
+            user_name: token.user_name.to_string(),
+            user_domain_id: Some(token.user_domain_id.to_string()),
+            scope: OpenStackScope::Unscoped,
+            roles: Vec::new(),
+        },
+    }
+}
+
+/// Whether what stands behind a user's own OpenStack access token still holds:
+/// the client may still ask for `openstack:api`, and the user and domain are
+/// enabled. For introspection, so a resource server is told at once.
+///
+/// # Errors
+/// [`Oauth2ClientProviderError::Dependency`] when a lookup fails, which is never
+/// reported as an ended token.
+pub async fn is_user_token_live(
+    state: &ServiceState,
+    domain_id: &str,
+    claims: &OpenStackAccessTokenClaims,
+) -> Result<bool, Oauth2ClientProviderError> {
+    let exec = ExecutionContext::internal(state);
+    let lookup = |e: &dyn std::fmt::Display| Oauth2ClientProviderError::Dependency(e.to_string());
+
+    let client = state
+        .provider
+        .get_oauth2_client_provider()
+        .get_by_client_id(&exec, &claims.client_id)
+        .await?;
+    if !client.is_some_and(|c| c.domain_id == domain_id && c.may_request_openstack_api()) {
+        return Ok(false);
+    }
+    let user = state
+        .provider
+        .get_identity_provider()
+        .get_user(&exec, &claims.sub)
+        .await
+        .map_err(|e| lookup(&e))?;
+    if !user.is_some_and(|u| u.enabled && u.domain_id == domain_id) {
+        return Ok(false);
+    }
+    let domain = state
+        .provider
+        .get_resource_provider()
+        .get_domain(&exec, domain_id)
+        .await
+        .map_err(|e| lookup(&e))?;
+    Ok(domain.is_some_and(|d| d.enabled))
 }
 
 /// Build claims for a token minted from an external assertion.
@@ -509,6 +619,7 @@ pub fn build_external_assertion_claims(
             roles: role_names,
         },
         cnf: None,
+        family_id: None,
     })
 }
 
@@ -617,5 +728,24 @@ mod tests {
             Err(Oauth2ClientProviderError::Validation(message))
                 if message.contains("system scope")
         ));
+    }
+
+    #[test]
+    fn test_user_token_drops_reserved_amr_values() {
+        let amr = ["pwd", "client_credentials", "external_jwt", "service_grant"].map(String::from);
+        let claims = super::build_user_access_token_claims(super::UserAccessToken {
+            client_id: "client",
+            issuer: "issuer",
+            user_id: "user",
+            user_name: "name",
+            user_domain_id: "domain",
+            amr: &amr,
+            iat: 1,
+            exp: 2,
+            family_id: None,
+            cnf: None,
+        });
+        assert_eq!(claims.amr, ["pwd"]);
+        assert!(claims.is_user_token());
     }
 }

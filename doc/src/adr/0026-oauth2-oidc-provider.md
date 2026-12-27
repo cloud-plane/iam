@@ -14,7 +14,7 @@ Verified against the code on 2026-10-15.
 | --- | --- | --- | --- |
 | §3 Automatic signing-key rotation | Primary key rotated every `signing_key_rotation_days` | Built | Key janitor rotates and reports `rotated`; tracked in #1282. |
 | §4 Claims template | Per-client `claims_template` shapes `id_token` | Built | `crates/core/src/oauth2_client/id_token.rs`. |
-| §4 `openstack:api` on human grants | Access token usable against OpenStack APIs | Partial | Supported for `client_credentials` and token exchange; rejected on `authorization_code` and `device_code`. |
+| §4 `openstack:api` on human grants | Access token usable against OpenStack APIs | Partial | Issued unscoped and without roles; no API acts on it until per-request targets exist. |
 | §6 Downstream middleware | `KeystoneNativeJwtMiddleware` for Nova/Neutron | Not built | Python filter lives outside this repository; only the Rust reference verifier ships. |
 | §7.C Device code rate limiting | Poll interval, quiet period, user-code backoff | Built | `device_code.rs`, `[oauth2] device_*` options. |
 | §8 `max_age` | Forces re-authentication on `/authorize` | Built | `authorize.rs` compares `max_age` with the SSO `auth_time`. |
@@ -115,16 +115,15 @@ the same machinery nearly for free.
    consuming an `id_token` or `access_token` must be structurally barred from
    leveraging that credential to access native OpenStack core APIs. This is
    achieved by enforcing strict, segregated audience (`aud`) targeting: an
-   `authorization_code`/`refresh_token` grant only ever produces an
-   OpenStack-capable access token (`aud: "openstack-apis"`, carrying
-   `openstack_context`/roles) when the client explicitly requested and was
-   granted the `openstack:api` scope (§4, "Scope Validation"; not yet
-   supported on `authorization_code`/`device_code`, see the status table). Every
-   other RP -
-   including every client that only wants "Login with OpenStack" identity
-   display - receives a minimal `OidcAccessTokenClaims` (§4) whose `aud` is its
-   own `client_id`, structurally incapable of passing downstream `aud`
-   verification (§6) against any OpenStack service.
+   `authorization_code`/`device_code`/`refresh_token` grant only produces an
+   OpenStack access token (`aud: "openstack-apis"`, carrying
+   `openstack_context`) when the client explicitly requested and was granted the
+   `openstack:api` scope (§4, "Scope Validation"), and that token is unscoped
+   and carries no roles. Every other RP - including every client that only wants
+   "Login with OpenStack" identity display - receives a minimal
+   `OidcAccessTokenClaims` (§4) whose `aud` is its own `client_id`,
+   structurally incapable of passing downstream `aud` verification (§6) against
+   any OpenStack service.
 2. **Perimeter Network Interception at Ingress Handlers:** Authorization code
    hijacking, Cross-Site Request Forgery (CSRF) on `/authorize`, and
    open-redirector phishing vectors are closed by design through mandatory PKCE
@@ -335,9 +334,9 @@ pub struct OidcAccessTokenClaims {
 /// Authorization claims consumed by downstream OpenStack services. Issued as
 /// the `access_token` on `client_credentials` grants unconditionally (the
 /// client itself is always the OpenStack-facing subject there), and on
-/// `authorization_code`/`refresh_token` grants only when `openstack:api` was
-/// requested and granted (§4, "Scope Validation") - otherwise those grants
-/// produce `OidcAccessTokenClaims` above instead.
+/// human grants only when `openstack:api` was requested and granted (§4,
+/// "Scope Validation"), then unscoped and without roles - otherwise those
+/// grants produce `OidcAccessTokenClaims` above instead.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenStackAccessTokenClaims {
     pub iss: String,            // Issuer URL bound to the domain
@@ -510,19 +509,31 @@ Three mechanisms prevent claim name collision and value manipulation through
 
 OAuth2 `scope` uses standard OIDC identifiers for display and identity control
 (`openid`, `profile`, `email`). Role and authorization _content_ is never
-requested via a scope value the RP invents, because the RP cannot know the
-user's assignments ahead of time - but whether OpenStack authorization data is
-included at all **is** gated by one explicit scope value, `openstack:api` (§4,
-"Scope Validation"). When `openstack:api` is requested and granted,
-`keystone-rs` resolves the user's actual assignments at `/authorize` time via
-`calculate_effective_roles()` and encodes the result directly into
-`openstack_context.roles` on an `OpenStackAccessTokenClaims` access token,
-bypassing parallel permission models entirely. When it is not requested (the
-default for RPs that only want identity, e.g. `openid profile email`), the
-access token issued is the minimal `OidcAccessTokenClaims` (§4) - no roles, no
-`openstack_context`, no OpenStack-facing `aud`. The `id_token` itself never
-carries roles either way; only `claims_template` output (Claim Safety, above)
-reaches it.
+requested via a scope value. One explicit scope value, `openstack:api`, gates
+whether a human grant (`authorization_code`, `device_code`, `refresh_token`)
+yields an OpenStack access token at all.
+
+That token says **who**, never where or what (vision §4.3 and §5, ADR 0045 §5):
+`iss`, `sub`, `jti`, `amr`, `client_id`, `aud = openstack-apis`,
+`scope_type = unscoped` and an empty role list. `iss` is the domain's issuer and
+carries no scope authority (§5). There is no project, domain or system target in
+the authorization request, on the consent page or in the token; the target is
+named per request and authorization is decided there. `keystone_ruleset_version`
+is `0`, as no mapping ruleset produced the token.
+
+Until per-request targets exist, no API acts on this token: Keystone's own API,
+the SVID-bound bearer path (ADR 0036 §8.1) and the on-behalf-of exchange refuse
+it. It can be verified and introspected. Introspection re-checks the client's
+right to the scope, the user and the domain; RFC 7009 revocation ends its
+refresh family (`fid`). Accepting it anywhere is gated on vision §5.4: the
+`restrictions` claim, audience narrowing and sender constraint.
+
+When `openstack:api` is not requested (the default for RPs that only want
+identity, e.g. `openid profile email`), the access token is the minimal
+`OidcAccessTokenClaims` (§4): no `openstack_context`, no OpenStack-facing
+`aud`. The `id_token` never carries roles either way; only `claims_template`
+output (Claim Safety, above) reaches it. A token issued with `openstack:api` is
+not accepted at `/userinfo`.
 
 ### Scope Validation and `allowed_scopes` Enforcement
 

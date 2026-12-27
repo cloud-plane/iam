@@ -526,6 +526,7 @@ pub fn build_service_grant_claims(
             roles: role_names,
         },
         cnf: None,
+        family_id: None,
     })
 }
 

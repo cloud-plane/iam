@@ -22,6 +22,7 @@ use secrecy::ExposeSecret;
 
 use openstack_keystone_config::Config;
 use openstack_keystone_core_types::events::{Event, EventPayload, Operation};
+use openstack_keystone_core_types::oauth2_client::OPENSTACK_API_SCOPE;
 use openstack_keystone_core_types::oauth2_client::*;
 use openstack_keystone_core_types::oauth2_session::RefreshTokenRevocationReason;
 
@@ -323,6 +324,20 @@ fn validate_require_pkce(
         return Err(Oauth2ClientProviderError::Validation(
             "require_pkce must be true for a public client (no client_secret)".to_string(),
         ));
+    }
+    Ok(())
+}
+
+/// A `pre_authorized` client skips consent, so it can never ask a user for
+/// `openstack:api` (ADR 0026 §7.C).
+fn validate_pre_authorized_scopes(
+    pre_authorized: bool,
+    allowed_scopes: &[String],
+) -> Result<(), Oauth2ClientProviderError> {
+    if pre_authorized && allowed_scopes.iter().any(|s| s == OPENSTACK_API_SCOPE) {
+        return Err(Oauth2ClientProviderError::Validation(format!(
+            "a pre_authorized client cannot have `{OPENSTACK_API_SCOPE}` in allowed_scopes"
+        )));
     }
     Ok(())
 }
@@ -657,6 +672,7 @@ impl Oauth2ClientApi for Oauth2ClientService {
             data.frontchannel_logout_session_required,
         )?;
         validate_claims_template(&data.claims_template)?;
+        validate_pre_authorized_scopes(data.pre_authorized, &data.allowed_scopes)?;
         validate_display(
             Some(&data.name),
             data.description.as_deref(),
@@ -973,6 +989,16 @@ impl Oauth2ClientApi for Oauth2ClientService {
         )?;
         if let Some(uris) = &data.post_logout_redirect_uris {
             validate_post_logout_redirect_uris(uris, confidential)?;
+        }
+        // Only when the patch touches either side, so that a client stored
+        // before this rule can still be disabled or renamed.
+        if data.pre_authorized.is_some() || data.allowed_scopes.is_some() {
+            validate_pre_authorized_scopes(
+                data.pre_authorized.unwrap_or(current.pre_authorized),
+                data.allowed_scopes
+                    .as_deref()
+                    .unwrap_or(&current.allowed_scopes),
+            )?;
         }
         let effective_pkce = data.require_pkce.unwrap_or(current.require_pkce);
         if mtls {
@@ -1992,6 +2018,22 @@ mod tests {
         let mut req = sample_create();
         req.require_pkce = false;
         let result = service.create(&ctx, req, false).await;
+        assert!(matches!(
+            result,
+            Err(Oauth2ClientProviderError::Validation(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_create_rejects_openstack_api_for_pre_authorized_client() {
+        let service = service_with(MockOauth2ClientBackend::new());
+        let state = get_mocked_state(None, None).await;
+        let ctx = ExecutionContext::internal(&state);
+
+        let mut req = sample_create();
+        req.pre_authorized = true;
+        req.allowed_scopes = vec!["openstack:api".to_string()];
+        let result = service.create(&ctx, req, true).await;
         assert!(matches!(
             result,
             Err(Oauth2ClientProviderError::Validation(_))

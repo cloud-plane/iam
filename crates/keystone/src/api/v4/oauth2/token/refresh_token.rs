@@ -24,7 +24,8 @@ use governor::clock::Clock as _;
 
 use openstack_keystone_core::auth::ExecutionContext;
 use openstack_keystone_core::oauth2_session::RefreshTokenRedemption;
-use openstack_keystone_core_types::oauth2_client::{GrantType, OidcAccessTokenClaims};
+use openstack_keystone_core_types::identity::UserResponse;
+use openstack_keystone_core_types::oauth2_client::GrantType;
 use openstack_keystone_core_types::oauth2_session::{RefreshToken, RefreshTokenRevocationReason};
 
 use crate::audit::{
@@ -115,6 +116,7 @@ pub(super) async fn handle_refresh_token_grant(
             Oauth2TokenError::from_session_err(&e, "oauth2 refresh token lookup failed")
         })?;
     let family_jkt = peeked.as_ref().and_then(|r| r.dpop_jkt.clone());
+    let mut user = None;
     if let Some(record) = &peeked {
         // Never act on (or reveal anything about) another client's family.
         if record.client_id != client_id || record.domain_id != domain_id {
@@ -136,16 +138,23 @@ pub(super) async fn handle_refresh_token_grant(
         }
         // Already-revoked families fall through to redemption, which
         // rejects them without further side effects.
-        if record.revoked_at.is_none()
-            && let Some(reason) = refresh_principal_invalid_reason(state, record).await?
-        {
-            return Err(revoke_family_invalid_grant(
-                state,
-                correlation_id,
-                &record.family_id,
-                reason,
-            )
-            .await);
+        if record.revoked_at.is_none() {
+            match check_refresh_principal(state, record).await? {
+                Ok(valid) => user = Some(valid),
+                Err(reason) => {
+                    return Err(revoke_family_invalid_grant(
+                        state,
+                        correlation_id,
+                        &record.family_id,
+                        reason,
+                    )
+                    .await);
+                }
+            }
+            // A spent token goes on to redemption, which must see the reuse.
+            if record.spent_at.is_none() {
+                check_openstack_api_still_allowed(&client, &record.scope)?;
+            }
         }
     }
 
@@ -265,7 +274,7 @@ pub(super) async fn handle_refresh_token_grant(
     // acts here; a lookup error is ignored because the pre-check just
     // succeeded and failing now would strand the client with a lost
     // bearer (the next refresh re-validates anyway).
-    if let Ok(Some(reason)) = refresh_principal_invalid_reason(state, &record).await {
+    if let Ok(Err(reason)) = check_refresh_principal(state, &record).await {
         return Err(
             revoke_family_invalid_grant(state, correlation_id, &record.family_id, reason).await,
         );
@@ -276,20 +285,23 @@ pub(super) async fn handle_refresh_token_grant(
     let now = chrono::Utc::now().timestamp();
     let access_lifetime = i64::from(oauth2_cfg.access_token_lifetime_minutes) * 60;
 
-    let access_claims = OidcAccessTokenClaims {
-        iss: issuer,
-        sub: record.user_id.clone(),
-        aud: client_id.clone(),
-        exp: now + access_lifetime,
-        iat: now,
-        nbf: now,
-        jti: uuid::Uuid::new_v4().to_string(),
-        scope: record.scope.join(" "),
-        token_use: "access".to_string(),
-        family_id: Some(record.family_id.clone()),
-        cnf: confirmation.clone(),
-    };
-    let access_token = sign_jwt(state, domain_id, &access_claims).await?;
+    let access_token = sign_user_access_token(
+        state,
+        domain_id,
+        UserGrant {
+            client: &client,
+            issuer: &issuer,
+            user_id: &record.user_id,
+            scope: &record.scope,
+            amr: &record.amr,
+            iat: now,
+            exp: now + access_lifetime,
+            family_id: Some(record.family_id.clone()),
+            cnf: confirmation.clone(),
+            user: user.as_ref(),
+        },
+    )
+    .await?;
 
     emit_oauth2_grant_event(
         &state.audit_dispatcher,
@@ -351,17 +363,17 @@ pub(super) async fn revoke_family_invalid_grant(
 
 /// Re-validate the user and domain a refresh token belongs to.
 ///
-/// Returns the revocation reason when the principal is no longer valid
-/// (user deleted, user disabled or moved out of the family's domain,
-/// domain disabled/deleted), `None` when the rotation may proceed. A
+/// Returns the user when the rotation may proceed, or the revocation reason
+/// when the principal is no longer valid (user deleted, user disabled or
+/// moved out of the family's domain, domain disabled/deleted). A
 /// failed lookup is an `Err` (fail closed: no token is minted and the
 /// family is not revoked, since a lookup error is no evidence the
 /// principal is invalid). Called before redemption, so the presented
 /// token is still unspent and the client can simply retry.
-pub(super) async fn refresh_principal_invalid_reason(
+async fn check_refresh_principal(
     state: &ServiceState,
     record: &RefreshToken,
-) -> Result<Option<RefreshTokenRevocationReason>, Oauth2TokenError> {
+) -> Result<Result<UserResponse, RefreshTokenRevocationReason>, Oauth2TokenError> {
     let exec = ExecutionContext::internal(state);
     let user = state
         .provider
@@ -372,16 +384,16 @@ pub(super) async fn refresh_principal_invalid_reason(
             tracing::warn!(error = %e, "oauth2 refresh token user lookup failed");
             Oauth2TokenError::internal("token issuance failed")
         })?;
-    match user {
-        None => return Ok(Some(RefreshTokenRevocationReason::UserDeleted)),
+    let user = match user {
+        None => return Ok(Err(RefreshTokenRevocationReason::UserDeleted)),
         Some(user) if !user.enabled => {
-            return Ok(Some(RefreshTokenRevocationReason::UserDisabled));
+            return Ok(Err(RefreshTokenRevocationReason::UserDisabled));
         }
         Some(user) if user.domain_id != record.domain_id => {
-            return Ok(Some(RefreshTokenRevocationReason::UserDomainChanged));
+            return Ok(Err(RefreshTokenRevocationReason::UserDomainChanged));
         }
-        Some(_) => {}
-    }
+        Some(user) => user,
+    };
 
     let domain = state
         .provider
@@ -393,9 +405,9 @@ pub(super) async fn refresh_principal_invalid_reason(
             Oauth2TokenError::internal("token issuance failed")
         })?;
     if !domain.is_some_and(|d| d.enabled) {
-        return Ok(Some(RefreshTokenRevocationReason::DomainDisabled));
+        return Ok(Err(RefreshTokenRevocationReason::DomainDisabled));
     }
-    Ok(None)
+    Ok(Ok(user))
 }
 
 #[cfg(test)]
@@ -691,6 +703,123 @@ mod tests {
             .unwrap();
         let status = response.status();
         (status, json_body(response).await)
+    }
+
+    /// Refresh an `openid openstack:api` family. `may_request` controls the
+    /// client's `allowed_scopes`, `spent_at` the peeked record.
+    async fn run_openstack_api_refresh(
+        may_request: bool,
+        spent_at: Option<i64>,
+        identity_mock: MockIdentityProvider,
+    ) -> (StatusCode, Value) {
+        let mut client = public_authz_code_client().await;
+        client.grant_types = vec![
+            provider_types::GrantType::AuthorizationCode,
+            provider_types::GrantType::RefreshToken,
+        ];
+        client.allowed_scopes = vec!["openid".into()];
+        client.pre_authorized = false;
+        if may_request {
+            client.allowed_scopes.push("openstack:api".into());
+        }
+        let mut client_mock = MockOauth2ClientProvider::default();
+        client_mock
+            .expect_effective_dpop_mode()
+            .returning(|_, _, _| Ok(openstack_keystone_config::DpopMode::Disabled));
+        client_mock
+            .expect_get_by_client_id()
+            .returning(move |_, _| Ok(Some(client.clone())));
+
+        let record = move || {
+            let mut record = sample_refresh_record(spent_at);
+            record.scope = vec!["openid".into(), "openstack:api".into()];
+            record
+        };
+        let mut session_mock = MockOauth2SessionProvider::default();
+        session_mock
+            .expect_peek_refresh_token()
+            .returning(move |_, _| Ok(Some(record())));
+        // Redemption only when the token may be rotated, or is already
+        // spent (reuse must be seen); mockall panics otherwise.
+        if spent_at.is_some() {
+            session_mock
+                .expect_redeem_refresh_token()
+                .times(1)
+                .returning(|_, _, _, _, _| Ok(RefreshTokenRedemption::Invalid));
+        } else if may_request {
+            session_mock
+                .expect_redeem_refresh_token()
+                .times(1)
+                .returning(move |_, _, _, _, _| {
+                    Ok(RefreshTokenRedemption::Rotated {
+                        record: Box::new(record()),
+                        bearer: "new-bearer-token".to_string(),
+                    })
+                });
+        }
+
+        let provider = Provider::mocked_builder()
+            .mock_oauth2_client(client_mock)
+            .mock_oauth2_session(session_mock)
+            .mock_identity(identity_mock)
+            .mock_resource(refresh_resource_mock(Some(true)))
+            .mock_oauth2_key(ok_key_mock());
+        let state = get_mocked_state(provider, true, None).await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(request(&refresh_token_form("old-bearer-token")))
+            .await
+            .unwrap();
+        let status = response.status();
+        (status, json_body(response).await)
+    }
+
+    #[tokio::test]
+    async fn test_refresh_token_lost_openstack_api_leaves_token_unspent() {
+        let (status, body) = run_openstack_api_refresh(
+            false,
+            None,
+            refresh_identity_mock(Some(refresh_user(true, "domain-1"))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"], "invalid_scope");
+    }
+
+    #[tokio::test]
+    async fn test_refresh_token_lost_openstack_api_does_not_hide_reuse() {
+        let (status, body) = run_openstack_api_refresh(
+            false,
+            Some(1),
+            refresh_identity_mock(Some(refresh_user(true, "domain-1"))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"], "invalid_grant");
+    }
+
+    #[tokio::test]
+    async fn test_refresh_token_user_lookup_error_after_rotation_delivers_tokens() {
+        // Only the pre-redemption lookup succeeds.
+        let mut identity_mock = MockIdentityProvider::default();
+        let mut calls = 0;
+        identity_mock.expect_get_user().returning(move |_, _| {
+            calls += 1;
+            if calls == 1 {
+                Ok(Some(refresh_user(true, "domain-1")))
+            } else {
+                Err(crate::identity::IdentityProviderError::UserNotFound(
+                    "boom".to_string(),
+                ))
+            }
+        });
+        let (status, body) = run_openstack_api_refresh(true, None, identity_mock).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["refresh_token"], "new-bearer-token");
     }
 
     #[tokio::test]

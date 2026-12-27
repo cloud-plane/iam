@@ -60,7 +60,7 @@ use openstack_keystone_core::auth::ExecutionContext;
 use openstack_keystone_core::oauth2_client::exchange_chain::is_exchange_chain_live;
 use openstack_keystone_core::oauth2_client::on_behalf_of::is_chain_live;
 use openstack_keystone_core::oauth2_client::{
-    IntrospectedAccessToken, verify_introspectable_access_token,
+    IntrospectedAccessToken, is_user_token_live, verify_introspectable_access_token,
 };
 use openstack_keystone_core_types::oauth2_client::{DelegationContext, OpenStackAccessTokenClaims};
 use openstack_keystone_core_types::oauth2_key::Oauth2KeyProviderError;
@@ -323,6 +323,9 @@ impl IntrospectContext<'_> {
                     .await
                     .map_err(|e| e.to_string())
             }
+            _ if claims.is_user_token() => is_user_token_live(self.state, self.domain_id, claims)
+                .await
+                .map_err(|e| e.to_string()),
             // Application-credential and external-assertion exchanges; any
             // other token has no chain to check (ADR 0026 §12).
             _ => is_exchange_chain_live(self.state, self.domain_id, claims)
@@ -738,6 +741,24 @@ mod tests {
         assert_eq!(body["openstack_context"]["roles"], json!(["member"]));
         assert_eq!(body["openstack_context"]["user_id"], "shadow");
         assert_eq!(body["delegation_context"]["auth_method"], "plain");
+    }
+
+    #[tokio::test]
+    async fn test_user_openstack_token_ends_with_its_user() {
+        let mut claims = openstack_claims();
+        claims["amr"] = json!(["pwd"]);
+        claims["roles"] = json!([]);
+        let (token, key_mock) = signed(claims, &[]);
+        let mut identity = openstack_keystone_core::identity::MockIdentityProvider::default();
+        identity.expect_get_user().returning(|_, _| Ok(None));
+        let provider = Provider::mocked_builder()
+            .mock_identity(identity)
+            .mock_oauth2_client(client_mock().await)
+            .mock_oauth2_session(session_with(None))
+            .mock_oauth2_key(key_mock);
+        let (status, body) = call(provider, &form(&token)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"active": false}));
     }
 
     #[tokio::test]

@@ -724,9 +724,9 @@ page (`oauth2/consent.rs`). Threats and controls:
 | Management through a delegated credential | `identity/oauth2/consent/{list,delete}` allow the user themselves only when `credentials.is_delegated` is false (decided on the authentication chain, not the token scope), or an administrator. |
 | Lookup failure turns into a silent grant | Any storage error counts as "not covered": the user is asked. |
 
-Residual: the authorization target of `openstack:api` is stored as `None`
-because the browser flows do not allow `openstack:api` yet; when they do, the
-skip check must compare the target as well.
+Residual: a remembered approval of `openstack:api` covers the whole identity of
+the user, as the token names no target. It is never pre-ticked (the user has to
+choose to remember it), and `pre_authorized` clients cannot have the scope.
 
 ### V9 — Secret leakage into policy input, logs, and audit (P2, mitigated)
 

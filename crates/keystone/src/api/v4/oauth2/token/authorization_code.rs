@@ -25,7 +25,7 @@ use openstack_keystone_core::oauth2_client::{
     IdTokenParams, TemplateScope, build_id_token_claims, pkce,
 };
 use openstack_keystone_core::oauth2_session::{IssueRefreshTokenRequest, derive_sid, sso_ref};
-use openstack_keystone_core_types::oauth2_client::{GrantType, OidcAccessTokenClaims};
+use openstack_keystone_core_types::oauth2_client::GrantType;
 
 use crate::audit::{Oauth2Grant, build_initiator_from_user_id, emit_oauth2_grant_event};
 use crate::keystone::ServiceState;
@@ -134,20 +134,6 @@ pub(super) async fn handle_authorization_code_grant(
         super::dpop::reconcile_code_binding(record.dpop_jkt.as_deref(), confirmation)?;
     let jkt = confirmation.as_ref().map(|c| c.jkt.clone());
 
-    if record.scope.iter().any(|s| s == "openstack:api") {
-        // Full `OpenStackAccessTokenClaims` issuance on this grant requires
-        // resolving a project/domain authorization scope for the token,
-        // which the `/authorize` consent step does not yet collect in this
-        // phase (its own scope validation already rejects `openstack:api`
-        // outright for the same reason -- this is the token-minting side
-        // of that same guard, defense in depth against ever silently
-        // downgrading a client that explicitly asked for OpenStack
-        // authorization data to a bare identity token).
-        return Err(Oauth2TokenError::invalid_scope(
-            "openstack:api on the authorization_code grant is not yet supported",
-        ));
-    }
-
     let base = base_url(state, headers).await;
     let issuer = format!("{base}/v4/oauth2/{domain_id}");
     let now = chrono::Utc::now().timestamp();
@@ -182,20 +168,23 @@ pub(super) async fn handle_authorization_code_grant(
     };
 
     let signed = async {
-        let access_claims = OidcAccessTokenClaims {
-            iss: issuer.clone(),
-            sub: record.user_id.clone(),
-            aud: client_id.clone(),
-            exp: now + access_lifetime,
-            iat: now,
-            nbf: now,
-            jti: uuid::Uuid::new_v4().to_string(),
-            scope: record.scope.join(" "),
-            token_use: "access".to_string(),
-            family_id: sid.clone(),
-            cnf: confirmation.clone(),
-        };
-        let access_token = sign_jwt(state, domain_id, &access_claims).await?;
+        let access_token = sign_user_access_token(
+            state,
+            domain_id,
+            UserGrant {
+                client: &client,
+                issuer: &issuer,
+                user_id: &record.user_id,
+                scope: &record.scope,
+                amr: &record.amr,
+                iat: now,
+                exp: now + access_lifetime,
+                family_id: sid.clone(),
+                cnf: confirmation.clone(),
+                user: None,
+            },
+        )
+        .await?;
 
         let id_claims = build_id_token_claims(
             state,
@@ -398,7 +387,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_authorization_code_openstack_api_scope_is_rejected() {
+    async fn test_authorization_code_openstack_api_scope_the_client_lost_is_refused() {
         let client = public_authz_code_client().await;
         let mut client_mock = MockOauth2ClientProvider::default();
         client_mock
@@ -435,6 +424,57 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert_eq!(json_body(response).await["error"], "invalid_scope");
+    }
+
+    #[tokio::test]
+    async fn test_authorization_code_openstack_api_issues_unscoped_token() {
+        let mut client = public_authz_code_client().await;
+        client.allowed_scopes = vec!["openid".into(), "openstack:api".into()];
+        let mut client_mock = MockOauth2ClientProvider::default();
+        client_mock
+            .expect_effective_dpop_mode()
+            .returning(|_, _, _| Ok(openstack_keystone_config::DpopMode::Disabled));
+        client_mock
+            .expect_get_by_client_id()
+            .returning(move |_, _| Ok(Some(client.clone())));
+        let mut session_mock = MockOauth2SessionProvider::default();
+        session_mock
+            .expect_redeem_authorization_code()
+            .returning(|_, _| {
+                Ok(Some(sample_authz_code(vec![
+                    "openid".to_string(),
+                    "openstack:api".to_string(),
+                ])))
+            });
+        let provider = Provider::mocked_builder()
+            .mock_oauth2_client(client_mock)
+            .mock_oauth2_session(session_mock)
+            .mock_identity(refresh_identity_mock(Some(refresh_user(true, "domain-1"))))
+            .mock_resource(refresh_resource_mock(Some(true)))
+            .mock_oauth2_key(ok_key_mock());
+        let state = get_mocked_state(provider, true, None).await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(request(&authz_code_form(PKCE_VERIFIER)))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        let claims = jwt_claims(body["access_token"].as_str().unwrap());
+        assert_eq!(claims["aud"], "openstack-apis");
+        assert_eq!(claims["sub"], "user-1");
+        assert_eq!(claims["client_id"], "client-1");
+        assert_eq!(claims["scope_type"], "unscoped");
+        assert_eq!(claims["roles"], serde_json::json!([]));
+        assert_eq!(claims["delegation_context"]["auth_method"], "plain");
+        for absent in ["project_id", "domain_id", "system_id", "scope_roles"] {
+            assert!(claims.get(absent).is_none(), "{absent}");
+        }
     }
 
     #[tokio::test]

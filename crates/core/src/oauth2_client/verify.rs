@@ -1323,6 +1323,7 @@ mod tests {
                 roles: vec!["member".to_string()],
             },
             cnf: None,
+            family_id: None,
         }
     }
 

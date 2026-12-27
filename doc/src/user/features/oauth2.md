@@ -36,15 +36,20 @@ document and it will find `authorization_endpoint`, `token_endpoint`,
 ## Scopes
 
 - `openid`, `profile`, `email` — standard OIDC identity scopes.
-- `openstack:api` — a distinct, explicit scope. Only when this is requested
-  **and** granted does the returned `access_token` carry OpenStack authorization
-  data (`openstack_context`: scope + effective roles) and an `aud` that
-  OpenStack services will accept (`openstack-apis`). Without it, you get a
-  minimal identity token good only for calling Keystone's own
-  [`/userinfo`](#userinfo-endpoint) — not usable against Nova/Neutron/etc.
-  **Not yet supported on the `authorization_code` and `device_code` grants:**
-  requesting it there is rejected with `invalid_scope`. Use `client_credentials`
-  or token exchange to obtain an OpenStack-capable token.
+- `openstack:api` — a distinct, explicit scope. On the `authorization_code`,
+  `device_code` and `refresh_token` grants it gives you an OpenStack access
+  token that says **who** you are and nothing else: `aud: "openstack-apis"`,
+  `scope_type: "unscoped"` and no roles. There is no project, domain or system
+  to choose, at login or on the consent page; the target is named per request
+  ([vision §4.3](../../vision.md#public-api-jwt)). **No OpenStack API, Keystone
+  included, acts on such a token yet**: it can be introspected and verified, but
+  grants nothing by itself until per-request targets exist. The client needs
+  `openstack:api` in its `allowed_scopes`, and `pre_authorized` clients cannot
+  have it. Without this scope you get a minimal identity token good only for
+  calling Keystone's own [`/userinfo`](#userinfo-endpoint). The OpenStack token
+  replaces that one, and [`/userinfo`](#userinfo-endpoint) rejects it with
+  `401`: a relying party whose OIDC library calls UserInfo after login must not
+  request `openstack:api`.
 - Scope defaults depend on the grant. Human login and refresh never imply
   `openstack:api`; it must be requested explicitly. `client_credentials`
   defaults to the client's allowed scopes. Token exchange retains its existing
@@ -292,15 +297,19 @@ neither a remembered consent nor a live refresh token for that application.
 - **`id_token`** — identity only, `aud` is your `client_id`. Never carries roles
   or OpenStack scope; only your client's configured `claims_template` output is
   added.
-- **`access_token` (`openstack:api` granted on a supported grant, or any
-  `client_credentials` grant)** — carries `openstack_context` (scope + effective roles at issuance
-  time) and `aud: "openstack-apis"`, valid against every OpenStack service
-  that trusts the token's issuer (the token's domain). On the token-exchange
-  grant you can narrow it with the RFC 8693 `audience` parameter (repeatable,
-  one OpenStack service type per value, e.g. `audience=compute`), which yields
+- **`access_token` (`openstack:api` on a human grant)** — `aud:
+  "openstack-apis"`, `openstack_context` with your identity,
+  `scope_type: "unscoped"` and an empty role list. Not accepted by any API yet.
+  Revoking it also ends its refresh token family. Introspection reports it
+  inactive once you or your domain are disabled or the client loses the scope.
+- **`access_token` (`client_credentials` or token exchange)** — carries
+  `openstack_context` (scope + effective roles at issuance time) and `aud:
+  "openstack-apis"`, valid against every OpenStack service that trusts the
+  token's issuer (the token's domain). On the token-exchange grant you can
+  narrow it with the RFC 8693 `audience` parameter (repeatable, one OpenStack
+  service type per value, e.g. `audience=compute`), which yields
   `aud: ["openstack-apis:compute", ...]` accepted only by those service types.
-  An unknown service type is rejected with `invalid_target`. This is what
-  OpenStack services accept.
+  An unknown service type is rejected with `invalid_target`.
 - **`access_token` (`openstack:api` not granted)** — minimal, `aud` is your own
   `client_id`, not usable against any OpenStack service. Good only for
   `/userinfo` (and for revocation).
