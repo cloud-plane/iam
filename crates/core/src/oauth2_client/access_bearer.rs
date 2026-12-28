@@ -15,9 +15,9 @@
 //!
 //! The OAuth2 provider issues `aud: openstack-apis` access tokens that
 //! downstream services verify offline (ADR 0026 §4). This module lets
-//! Keystone's own API accept two kinds of them (ADR 0049 section 9): the
-//! `client_credentials` token and the token exchanged for an external
-//! assertion.
+//! Keystone's own API accept three kinds of them (ADR 0049 section 9): the
+//! `client_credentials` token, the token exchanged for an external
+//! assertion and a user's own unscoped token.
 //!
 //! The token is an anchor, not a source of authority. Keystone verifies it
 //! and then checks what it was minted from against live state.
@@ -28,6 +28,9 @@
 //!   The chain named by the token is checked live
 //!   ([`super::exchange_chain`]), and the roles are those the matched rule of
 //!   the unchanged ruleset assigns. The roles in the token are never used.
+//!
+//! - A user's own `openstack:api` token is unscoped and role-free. The client
+//!   and the user are checked live, and the context holds no roles.
 //!
 //! Everything else is refused. Delegated tokens (service grant, on-behalf-of)
 //! keep their SVID-bound path ([`super::bound_bearer`]), and the OIDC access
@@ -40,7 +43,8 @@ use thiserror::Error;
 
 use openstack_keystone_core_types::auth::{
     AuthenticationContext, AuthenticationError, AuthenticationResultBuilder, AuthzInfoBuilder,
-    IdentityInfo, PrincipalIdentityInfoBuilder, PrincipalInfo, SecurityContext,
+    IdentityInfo, PrincipalIdentityInfoBuilder, PrincipalInfo, ScopeInfo, SecurityContext,
+    UserIdentityInfoBuilder,
 };
 use openstack_keystone_core_types::mapping::MappingContext;
 use openstack_keystone_core_types::mapping::resolution::IdentitySource;
@@ -81,6 +85,9 @@ pub enum AccessBearerError {
     /// The client, mapping or chain behind the token is gone or changed.
     #[error("the client behind the access token is no longer usable: {0}")]
     ClientGone(String),
+    /// The user or domain behind the token is gone or disabled.
+    #[error("the subject of the access token is no longer usable: {0}")]
+    SubjectGone(String),
     /// A storage or provider failure.
     #[error("{0}")]
     Provider(String),
@@ -95,6 +102,7 @@ impl AccessBearerError {
             Self::InvalidToken(_) => "InvalidToken",
             Self::NotSupported => "NotSupported",
             Self::ClientGone(_) => "ClientGone",
+            Self::SubjectGone(_) => "SubjectGone",
             Self::Provider(_) => "ProviderError",
         }
     }
@@ -196,14 +204,102 @@ pub async fn authenticate_access_bearer(
     ) || claims.amr.iter().any(|m| m == EXTERNAL_ASSERTION_AMR);
     let vsc = if external {
         rehydrate_external(state, &domain_id, &claims).await?
+    } else if claims.is_user_token() {
+        // Unscoped and role-free: the API takes no target per request yet.
+        rehydrate_user(state, &domain_id, &claims).await?
     } else if claims.amr != ["client_credentials"] {
-        // A user's own token names no target, and the API takes none per
-        // request yet.
         return Err(AccessBearerError::NotSupported);
     } else {
         rehydrate(state, &domain_id, &claims).await?
     };
     Ok((vsc, claims.cnf))
+}
+
+/// Build the context of a user's own `openstack:api` token, after checking
+/// that what stands behind it still holds: the client may still ask for the
+/// scope, the refresh family it was issued with (if any) is not revoked, and
+/// the user and their domain are enabled.
+///
+/// The context is unscoped and holds no roles, whatever the token says.
+async fn rehydrate_user(
+    state: &ServiceState,
+    domain_id: &str,
+    claims: &OpenStackAccessTokenClaims,
+) -> Result<ValidatedSecurityContext, AccessBearerError> {
+    let exec = ExecutionContext::internal(state);
+    let provider_error = |e: &dyn std::fmt::Display| AccessBearerError::Provider(e.to_string());
+    let gone = |what: &str| AccessBearerError::SubjectGone(what.to_string());
+
+    state
+        .provider
+        .get_oauth2_client_provider()
+        .get_by_client_id(&exec, &claims.client_id)
+        .await
+        .map_err(|e| provider_error(&e))?
+        .filter(|c| c.domain_id == domain_id && c.may_request_openstack_api())
+        .ok_or_else(|| {
+            AccessBearerError::ClientGone(
+                "unknown client, or one that may not request openstack:api".into(),
+            )
+        })?;
+    if let Some(family_id) = &claims.family_id
+        && !state
+            .provider
+            .get_oauth2_session_provider()
+            .is_refresh_token_family_live(state, family_id)
+            .await
+            .map_err(|e| provider_error(&e))?
+    {
+        return Err(AccessBearerError::InvalidToken(
+            "the refresh token family has been revoked".into(),
+        ));
+    }
+    let user = state
+        .provider
+        .get_identity_provider()
+        .get_user(&exec, &claims.sub)
+        .await
+        .map_err(|e| provider_error(&e))?
+        .filter(|u| u.enabled && u.domain_id == domain_id)
+        .ok_or_else(|| gone("unknown or disabled user"))?;
+    state
+        .provider
+        .get_resource_provider()
+        .get_domain(&exec, domain_id)
+        .await
+        .map_err(|e| provider_error(&e))?
+        .filter(|d| d.enabled)
+        .ok_or_else(|| gone("unknown or disabled domain"))?;
+
+    let expires_at = chrono::DateTime::from_timestamp(claims.exp, 0)
+        .ok_or_else(|| AccessBearerError::InvalidToken("invalid expiry".into()))?;
+    let auth_result = AuthenticationResultBuilder::default()
+        .context(AuthenticationContext::OAuth2AccessToken)
+        .principal(PrincipalInfo {
+            identity: IdentityInfo::User(
+                UserIdentityInfoBuilder::default()
+                    .user_id(&claims.sub)
+                    .user(user)
+                    .build()
+                    .map_err(|e| provider_error(&e))?,
+            ),
+        })
+        .authorization(
+            AuthzInfoBuilder::default()
+                .scope(ScopeInfo::Unscoped)
+                .build()
+                .map_err(|e| provider_error(&e))?,
+        )
+        .expires_at(expires_at)
+        .build()
+        .map_err(|e| provider_error(&e))?;
+    let ctx = SecurityContext::try_from(auth_result).map_err(|e| provider_error(&e))?;
+    ValidatedSecurityContext::new_for_scope(ctx, ScopeInfo::Unscoped, state)
+        .await
+        .map_err(|e| match e {
+            AuthenticationError::Provider { .. } => provider_error(&e),
+            e => AccessBearerError::SubjectGone(e.to_string()),
+        })
 }
 
 /// Run the client named by the token through the mapping engine again and
@@ -475,23 +571,273 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn test_user_token_is_not_accepted_by_the_api() {
+    /// A user's own token, as the human grants mint it.
+    fn user_claims() -> OpenStackAccessTokenClaims {
         let mut user = claims();
+        user.sub = "user-1".into();
         user.amr = vec!["pwd".into()];
+        user.openstack_context.user_id = "user-1".into();
         user.openstack_context.scope = OpenStackScope::Unscoped;
         user.openstack_context.roles = Vec::new();
         assert!(user.is_user_token());
-        let (token, jwks) = sign(&user);
+        user
+    }
+
+    /// What stands behind a user's token, each part optionally gone.
+    struct UserSetup {
+        may_request: bool,
+        user: Option<bool>,
+        domain_enabled: bool,
+        /// Of the refresh family a token with `fid` names.
+        family_live: bool,
+    }
+
+    impl Default for UserSetup {
+        fn default() -> Self {
+            Self {
+                may_request: true,
+                user: Some(true),
+                domain_enabled: true,
+                family_live: true,
+            }
+        }
+    }
+
+    async fn run_user(
+        token_claims: &OpenStackAccessTokenClaims,
+        setup: UserSetup,
+    ) -> Result<(ValidatedSecurityContext, Option<Confirmation>), AccessBearerError> {
+        use openstack_keystone_core_types::identity::UserResponseBuilder;
+        use openstack_keystone_core_types::resource::{DomainBuilder, DomainRef};
+
+        let (token, jwks) = sign(token_claims);
         let mut keys = MockOauth2KeyProvider::new();
         keys.expect_jwks().returning(move |_, _| Ok(jwks.clone()));
         keys.expect_is_jti_revoked().returning(|_, _, _| Ok(false));
+        let mut clients = crate::mocks::MockOauth2ClientProvider::new();
+        let mut registered = client(true, "domain-1", Vec::new());
+        if setup.may_request {
+            registered.allowed_scopes = vec!["openstack:api".into()];
+        }
+        clients
+            .expect_get_by_client_id()
+            .returning(move |_, _| Ok(Some(registered.clone())));
+        let mut sessions = crate::mocks::MockOauth2SessionProvider::default();
+        let family_live = setup.family_live;
+        sessions
+            .expect_is_refresh_token_family_live()
+            .returning(move |_, id: &'_ str| {
+                assert_eq!(id, "family-1");
+                Ok(family_live)
+            });
+        let mut identity = crate::mocks::MockIdentityProvider::default();
+        identity.expect_get_user().returning(move |_, id: &'_ str| {
+            Ok(setup.user.map(|enabled| {
+                UserResponseBuilder::default()
+                    .id(id)
+                    .domain_id("domain-1")
+                    .enabled(enabled)
+                    .name(id)
+                    .build()
+                    .unwrap()
+            }))
+        });
+        let mut resource = crate::mocks::MockResourceProvider::default();
+        let enabled = setup.domain_enabled;
+        resource
+            .expect_get_domain()
+            .returning(move |_, id: &'_ str| {
+                Ok(Some(
+                    DomainBuilder::default()
+                        .id(id)
+                        .name(id)
+                        .enabled(enabled)
+                        .build()
+                        .unwrap(),
+                ))
+            });
+        resource
+            .expect_get_domain_ref()
+            .returning(|_, id: &'_ str| {
+                Ok(Some(DomainRef {
+                    id: id.to_string(),
+                    name: id.to_string(),
+                    enabled: true,
+                    ..Default::default()
+                }))
+            });
+        let mut config = openstack_keystone_config::Config::default();
+        config.default.public_endpoint = Some("https://ks.example".parse().unwrap());
+        let state = get_mocked_state(
+            Some(config),
+            Some(
+                Provider::mocked_builder()
+                    .mock_oauth2_key(keys)
+                    .mock_oauth2_client(clients)
+                    .mock_identity(identity)
+                    .mock_resource(resource)
+                    .mock_oauth2_session(sessions),
+            ),
+        )
+        .await;
+        authenticate_access_bearer(&state, &token).await
+    }
 
-        let res = run(&token, keys).await;
-
+    #[tokio::test]
+    async fn test_user_token_ends_with_its_refresh_family() {
+        let mut token_claims = user_claims();
+        token_claims.family_id = Some("family-1".into());
         assert!(
-            matches!(res, Err(AccessBearerError::NotSupported)),
-            "{res:?}"
+            run_user(&token_claims, UserSetup::default()).await.is_ok(),
+            "a live family keeps the token"
+        );
+        let res = run_user(
+            &token_claims,
+            UserSetup {
+                family_live: false,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(
+            matches!(&res, Err(AccessBearerError::InvalidToken(m)) if m.contains("revoked")),
+            "{:?}",
+            res.err()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_user_token_is_accepted_unscoped_and_role_free() {
+        let token_claims = user_claims();
+        let (vsc, cnf) = run_user(&token_claims, UserSetup::default()).await.unwrap();
+        assert!(cnf.is_none());
+        let ctx = vsc.inner();
+        assert!(matches!(
+            ctx.authentication_context(),
+            AuthenticationContext::OAuth2AccessToken
+        ));
+        assert_eq!(ctx.principal().get_user_id(), "user-1");
+        let authz = ctx.authorization().unwrap();
+        assert_eq!(authz.scope, ScopeInfo::Unscoped);
+        assert!(authz.effective_roles().is_none_or(|r| r.is_empty()));
+        assert_eq!(
+            ctx.expires_at().map(|e| e.timestamp()),
+            Some(token_claims.exp)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_token_with_roles_or_scope_is_not_a_user_token() {
+        let mut with_roles = user_claims();
+        with_roles.openstack_context.roles = vec!["admin".into()];
+        let mut with_scope = user_claims();
+        with_scope.openstack_context.scope = OpenStackScope::Project {
+            project_id: "project-1".into(),
+            project_domain_id: "domain-1".into(),
+            roles: Vec::new(),
+        };
+        for token_claims in [with_roles, with_scope] {
+            let res = run_user(&token_claims, UserSetup::default()).await;
+            assert!(
+                matches!(res, Err(AccessBearerError::NotSupported)),
+                "{:?}",
+                res.map(|_| ())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_user_token_ends_with_what_stands_behind_it() {
+        for (what, setup) in [
+            (
+                "client",
+                UserSetup {
+                    may_request: false,
+                    ..Default::default()
+                },
+            ),
+            (
+                "user gone",
+                UserSetup {
+                    user: None,
+                    ..Default::default()
+                },
+            ),
+            (
+                "user disabled",
+                UserSetup {
+                    user: Some(false),
+                    ..Default::default()
+                },
+            ),
+            (
+                "domain disabled",
+                UserSetup {
+                    domain_enabled: false,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let res = run_user(&user_claims(), setup).await;
+            let reason = res.as_ref().err().map(AccessBearerError::metric_reason);
+            let expected = if what == "client" {
+                "ClientGone"
+            } else {
+                "SubjectGone"
+            };
+            assert_eq!(reason, Some(expected), "{what}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_user_context_cannot_take_any_scope() {
+        use openstack_keystone_core_types::resource::{DomainRef, ProjectRef};
+
+        let (vsc, _) = run_user(&user_claims(), UserSetup::default())
+            .await
+            .unwrap();
+        let mut ctx = vsc.inner().clone();
+        let domain = DomainRef {
+            id: "domain-1".into(),
+            name: "domain-1".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        let project = ScopeInfo::Project {
+            project: ProjectRef {
+                id: "project-1".into(),
+                name: "project-1".into(),
+                domain_id: "domain-1".into(),
+                enabled: true,
+                ..Default::default()
+            },
+            project_domain: domain.clone(),
+        };
+        for scope in [
+            ScopeInfo::Domain(domain),
+            project,
+            ScopeInfo::System("all".into()),
+        ] {
+            assert!(
+                matches!(
+                    ctx.set_authorization_scope(scope.clone()),
+                    Err(AuthenticationError::ScopeNotAllowed)
+                ),
+                "{scope:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_reserved_amr_user_token_is_not_a_user_token() {
+        let mut token_claims = user_claims();
+        token_claims.amr = vec!["client_credentials".into()];
+        let res = run_user(&token_claims, UserSetup::default()).await;
+        // Treated as the client's token, which this client is not.
+        assert!(
+            matches!(res, Err(AccessBearerError::ClientGone(_))),
+            "{:?}",
+            res.map(|_| ())
         );
     }
 

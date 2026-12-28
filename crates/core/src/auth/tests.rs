@@ -2896,6 +2896,9 @@ fn is_delegating_auth_context(ctx: &AuthenticationContext) -> bool {
         // The service acting as itself delegates nothing and holds no
         // roles (unscoped only).
         AuthenticationContext::ServiceClient { .. }
+        // A user's own access token delegates nothing and holds no roles
+        // (unscoped only).
+        | AuthenticationContext::OAuth2AccessToken
         | AuthenticationContext::Oidc { .. }
         | AuthenticationContext::K8s(_)
         | AuthenticationContext::Password

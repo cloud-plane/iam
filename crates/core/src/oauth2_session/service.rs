@@ -974,6 +974,19 @@ impl Oauth2SessionApi for Oauth2SessionService {
             .await
     }
 
+    #[tracing::instrument(name = "provider.oauth2_session.is_refresh_token_family_live", level = "debug", skip_all, fields(family_id = %family_id))]
+    async fn is_refresh_token_family_live(
+        &self,
+        state: &ServiceState,
+        family_id: &str,
+    ) -> Result<bool, Oauth2SessionProviderError> {
+        let members = self
+            .backend_driver
+            .list_refresh_token_family(state, family_id)
+            .await?;
+        Ok(!members.is_empty() && members.iter().all(|m| m.revoked_at.is_none()))
+    }
+
     #[tracing::instrument(name = "provider.oauth2_session.revoke_refresh_token_family", level = "debug", skip_all, fields(family_id = %family_id))]
     async fn revoke_refresh_token_family(
         &self,
@@ -3133,5 +3146,47 @@ mod tests {
         let service = service_with(mock);
         service.delete_sso_session(&state, "gone").await.unwrap();
         assert!(recorded(&hook).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_refresh_family_is_live_only_without_a_revocation() {
+        for (what, revoked, expected) in [
+            ("no records", None, false),
+            ("untouched", Some(vec![None, None]), true),
+            ("revoked", Some(vec![Some(1), Some(1)]), false),
+            ("partly revoked", Some(vec![None, Some(1)]), false),
+        ] {
+            let members: Vec<RefreshToken> = revoked
+                .unwrap_or_default()
+                .into_iter()
+                .map(|revoked_at| RefreshToken {
+                    upstream: None,
+                    token_id: "token".into(),
+                    family_id: "family-1".into(),
+                    parent_token_id: None,
+                    domain_id: "domain-1".into(),
+                    client_id: "client-1".into(),
+                    user_id: "user-1".into(),
+                    scope: Vec::new(),
+                    issued_at: 1,
+                    spent_at: Some(1),
+                    expires_at: 2,
+                    revoked_at,
+                    revocation_reason: None,
+                    family_expires_at: 2,
+                    amr: Vec::new(),
+                    dpop_jkt: None,
+                })
+                .collect();
+            let mut mock = MockOauth2SessionBackend::default();
+            mock.expect_list_refresh_token_family()
+                .returning(move |_, _| Ok(members.clone()));
+            let state = get_mocked_state(None, None).await;
+            let live = service_with(mock)
+                .is_refresh_token_family_live(&state, "family-1")
+                .await
+                .unwrap();
+            assert_eq!(live, expected, "{what}");
+        }
     }
 }

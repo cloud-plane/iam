@@ -201,6 +201,15 @@ of Fernet are preserved on Keystone's own API, and no revocation window is
 introduced there. The window of ADR 0026 section 11 applies to downstream
 services that verify offline, as before.
 
+A user's own `openstack:api` token (section 9) has no roles to resolve; what it
+rests on is checked on each request and on introspection. Revoking its `jti`,
+disabling the user or domain, or withdrawing `openstack:api` from the client
+ends it at once. So does revoking the refresh family it names (`fid`), and with
+it whatever revokes families: withdrawing consent, changing the password,
+revocation by an administrator and refresh token reuse detection. A token of a
+client without the `refresh_token` grant names no family, and for it consent
+withdrawal and a password change take effect only at `exp`.
+
 ### 8. Deprecation of JWS and Fernet
 
 Neither format is converted: they stay as separate drivers behind the
@@ -210,36 +219,72 @@ more.
 
 ### 9. Access tokens of the OAuth2 provider as bearers
 
-Two access tokens of the OAuth2 provider (`aud: openstack-apis`, `token_use:
-access`) are accepted as `Authorization: Bearer` (or `DPoP`) on Keystone's own
-API: the plain `client_credentials` token and the token exchanged for an
-external assertion (#1266). Neither is a Keystone token and neither goes through
-the token provider; the extractor recognises them by `token_use: access` and
-verifies them as ADR 0026 section 5 does (issuer, per-domain keys, algorithm,
-`aud`, `exp`, revoked `jti`).
+Three access tokens of the OAuth2 provider (`aud: openstack-apis`,
+`token_use: access`) are accepted as `Authorization: Bearer` (or `DPoP`) on
+Keystone's own API: the plain `client_credentials` token, the token exchanged
+for an external assertion (#1266) and a user's own `openstack:api` token
+(#1265). None is a Keystone token and none goes through the token
+provider; the extractor recognises them by `token_use: access` and verifies them
+as ADR 0026 section 5 does (issuer, per-domain keys, algorithm, `aud`, `exp`,
+revoked `jti`).
 
 The token is an anchor, checked against live state on every request. Keystone
 never grants the roles it carries (`roles`, `scope_roles`); those claims are for
 services that verify the token offline.
 
-- `client_credentials`: Keystone re-runs the
-  client through the mapping engine, as `/token` did. The request is refused
-  when the client is disabled, no longer has the `client_credentials` grant or
-  lives in another domain than the issuer, when the ruleset version differs
-  from `keystone_ruleset_version`, or when `sub` is not the principal the
-  mapping now yields.
+- `client_credentials`: Keystone re-runs the client through the mapping engine,
+  as `/token` did. The request is refused when the client is disabled, no longer
+  has the `client_credentials` grant or lives in another domain than the issuer,
+  when the ruleset version differs from `keystone_ruleset_version`, or when
+  `sub` is not the principal the mapping now yields.
 - External assertion exchange: the assertion is not kept, so the mapping cannot
   run again. The chain the token names is evaluated as `/introspect` does (ADR
-  0026 section 12): client and grant, identity provider, ruleset version,
-  mapped user, roles and scope. The token names the rule that matched, and the
-  roles are those this rule of the live ruleset assigns on the token's scope,
-  with names read from the role store. The context does not outlive the token.
+  0026 section 12): client and grant, identity provider, ruleset version, mapped
+  user, roles and scope. The token names the rule that matched, and the roles
+  are those this rule of the live ruleset assigns on the token's scope, with
+  names read from the role store. The context does not outlive the token.
+- A user's own token (unscoped, no roles, no delegation or exchange chain): the
+  client must still be allowed to request `openstack:api`, the refresh family
+  the token names (`fid`) must not be revoked, and the user and their domain
+  must be enabled, as `/introspect` checks. The context is
+  `AuthenticationContext::OAuth2AccessToken`, unscoped and without roles. No
+  request names a target yet, so every scope other than the unscoped one is
+  refused by the context itself; project, domain and system scope stay out of
+  reach until a per-request target exists (vision section 5.1).
 
 A sender-constrained token (`cnf`) needs a proof like any other.
 
-Not accepted: delegated tokens (service grant, on-behalf-of), which
-keep the SVID-bound path of ADR 0036 section 8.1, and the OIDC access token,
-whose audience is a `client_id`.
+Not accepted: delegated tokens (service grant, on-behalf-of), which keep the
+SVID-bound path of ADR 0036 section 8.1, and the OIDC access token, whose
+audience is a `client_id`.
+
+#### Authority of a user's token
+
+Keystone does not distinguish a human from an application acting for the human.
+Every client, the `openstack` CLI included, is an application that holds a token
+for a user, and a scope-less token is meant to carry the subject's full authority
+(vision section 5.4). What must be distinguished is:
+
+- **What was granted.** A client may hold a token narrowed to certain targets and
+  operations (`restrictions`, vision section 5.4). The consent screen shows what
+  is asked for.
+- **Operations that create lasting authority**, such as registering a passkey,
+  changing a password or TOTP seed, reading credential secrets, and creating a
+  trust or another delegation. They require a fresh, direct authentication at
+  Keystone, whoever holds the token. `amr` alone does not meet this: it says how
+  the user once logged in, not that they approved this operation.
+- **Who acted.** `client_id` stays in the authentication context and in audit
+  records, so that two clients are never indistinguishable.
+
+The vision gates scope-less tokens on sender constraint, audience narrowing and
+restrictions. Until those and the fresh-authentication requirement exist, the
+`OAuth2AccessToken` context is to be denied by default at policy enforcement,
+in both enforcers, with only these actions allowed: `identity/auth/catalog/show`,
+`identity/auth/domain/list`, `identity/auth/project/list`,
+`identity/delegatable_service/list`, `identity/region/list` and
+`identity/region/show`. Being unscoped and role-free is not enough, because
+owner-only policy rules ask for neither a scope nor a role. This gate is interim
+(`preflight_denial`). It covers only what goes through policy enforcement.
 
 ## Implementation plan
 
@@ -294,3 +339,5 @@ whose audience is a `client_id`.
 3. Re-scoping of a DPoP-bound token (the `token` method refuses it).
 4. Server-side session reference for federated logins with many groups.
 5. Mesh: the issuer registry for foreign `iss` (ADR 0045 section 5).
+6. How a client asks for, and Keystone verifies, a fresh authentication for an
+   operation that creates lasting authority.

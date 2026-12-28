@@ -762,6 +762,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_user_openstack_token_ends_with_its_refresh_family() {
+        let mut claims = openstack_claims();
+        claims["amr"] = json!(["pwd"]);
+        claims["roles"] = json!([]);
+        claims["fid"] = json!("family-1");
+        let (token, key_mock) = signed(claims, &[]);
+        let mut session = session_with(None);
+        session
+            .expect_is_refresh_token_family_live()
+            .returning(|_, _| Ok(false));
+        let mut identity = openstack_keystone_core::identity::MockIdentityProvider::default();
+        identity.expect_get_user().returning(|_, id: &'_ str| {
+            Ok(Some(
+                openstack_keystone_core_types::identity::UserResponseBuilder::default()
+                    .id(id)
+                    .domain_id("domain-1")
+                    .enabled(true)
+                    .name(id)
+                    .build()
+                    .unwrap(),
+            ))
+        });
+        let mut resource = openstack_keystone_core::resource::MockResourceProvider::default();
+        resource.expect_get_domain().returning(|_, id: &'_ str| {
+            Ok(Some(
+                openstack_keystone_core_types::resource::DomainBuilder::default()
+                    .id(id)
+                    .name(id)
+                    .enabled(true)
+                    .build()
+                    .unwrap(),
+            ))
+        });
+        let provider = Provider::mocked_builder()
+            .mock_identity(identity)
+            .mock_resource(resource)
+            .mock_oauth2_client(client_mock().await)
+            .mock_oauth2_session(session)
+            .mock_oauth2_key(key_mock);
+        let (status, body) = call(provider, &form(&token)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"active": false}));
+    }
+
+    #[tokio::test]
     async fn test_exchanged_token_without_its_chain_is_inactive() {
         let mut claims = openstack_claims();
         claims["amr"] = json!(["external_jwt"]);

@@ -146,6 +146,7 @@ pub fn issue_method_label(ctx: &AuthenticationContext) -> Option<&'static str> {
         | AuthenticationContext::WasmPlugin { .. }
         | AuthenticationContext::ServiceGrant { .. }
         | AuthenticationContext::ServiceClient { .. }
+        | AuthenticationContext::OAuth2AccessToken
         | AuthenticationContext::OnBehalfOf { .. } => None,
     }
 }

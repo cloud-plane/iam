@@ -5830,6 +5830,7 @@ dependencies = [
  "erased-serde",
  "eyre",
  "openstack-keystone-core",
+ "openstack-keystone-core-types",
  "regorus",
  "serde_json",
  "tempfile",

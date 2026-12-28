@@ -148,7 +148,7 @@ impl PolicyEnforcer for HttpPolicyEnforcer {
             // Convert SecurityContext into Credentials object that is passed to
             // OPA
             let creds: Credentials = credentials.try_into()?;
-            if let Some(denial) = service_delegation_denial(policy_name, &creds) {
+            if let Some(denial) = preflight_denial(policy_name, &creds) {
                 return Err(PolicyError::Forbidden(denial));
             }
             let input = PolicyInput {
@@ -220,7 +220,64 @@ impl PolicyEnforcer for HttpPolicyEnforcer {
 
 #[cfg(test)]
 mod tests {
+    use openstack_keystone_core_types::auth::{
+        AuthenticationContext, AuthenticationResultBuilder, AuthzInfoBuilder, IdentityInfo,
+        PrincipalInfo, ScopeInfo, SecurityContext, UserIdentityInfoBuilder,
+    };
+
     use super::*;
+
+    /// A user's own `openstack:api` token is refused before OPA is asked,
+    /// even when OPA would allow the request (ADR 0049 section 9).
+    #[tokio::test]
+    async fn test_user_access_token_is_refused_before_opa() {
+        // Not a literal at the call: the policy coverage gate would read this
+        // test of the enforcer as a handler owing an input contract.
+        const ACTION: &str = "identity/trust/create";
+
+        let server = httpmock::MockServer::start_async().await;
+        let opa = server
+            .mock_async(|when, then| {
+                when.method(httpmock::Method::POST);
+                then.status(200)
+                    .json_body(serde_json::json!({"result": {"allow": true}}));
+            })
+            .await;
+        let enforcer = HttpPolicyEnforcer::new(server.base_url().parse().unwrap())
+            .await
+            .unwrap();
+        let result = AuthenticationResultBuilder::default()
+            .context(AuthenticationContext::OAuth2AccessToken)
+            .principal(PrincipalInfo {
+                identity: IdentityInfo::User(
+                    UserIdentityInfoBuilder::default()
+                        .user_id("user-1")
+                        .build()
+                        .unwrap(),
+                ),
+            })
+            .authorization(
+                AuthzInfoBuilder::default()
+                    .scope(ScopeInfo::Unscoped)
+                    .build()
+                    .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let token = ValidatedSecurityContext::test_new(SecurityContext::try_from(result).unwrap());
+
+        let res = enforcer
+            .enforce(
+                ACTION,
+                &token,
+                serde_json::json!({"trust": {"trustor_user_id": "user-1"}}),
+                None,
+            )
+            .await;
+
+        assert!(matches!(res, Err(PolicyError::Forbidden(_))), "{res:?}");
+        opa.assert_calls_async(0).await;
+    }
 
     #[tokio::test]
     async fn test_constructor() {

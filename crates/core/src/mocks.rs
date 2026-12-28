@@ -739,6 +739,12 @@ mod oauth2_session {
                 presented_bearer: &str,
             ) -> Result<Option<RefreshToken>, Oauth2SessionProviderError>;
 
+            async fn is_refresh_token_family_live(
+                &self,
+                state: &ServiceState,
+                family_id: &str,
+            ) -> Result<bool, Oauth2SessionProviderError>;
+
             async fn revoke_refresh_token_family(
                 &self,
                 state: &ServiceState,
