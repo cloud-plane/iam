@@ -4126,3 +4126,148 @@ async fn test_on_behalf_of_new_for_scope_projects_the_chain() {
         Err(AuthenticationError::ScopeNotAllowed)
     ));
 }
+
+// --- Mapping: roles never follow the context onto another scope ---
+
+fn mapping_context_with_project_roles(
+    virtual_user_id: &str,
+    is_system: bool,
+    project_id: &str,
+) -> SecurityContext {
+    SecurityContextTestingBuilder::default()
+        .authentication_context(AuthenticationContext::Mapping(MappingContext {
+            mapping_id: "map-1".to_string(),
+            matched_rule_name: "rule-1".to_string(),
+            virtual_user_id: virtual_user_id.to_string(),
+            is_system,
+        }))
+        .principal(make_user_identity(virtual_user_id))
+        .authorization(
+            AuthzInfoBuilder::default()
+                .scope(make_project_scope(project_id))
+                .roles(vec![role_ref("admin", "admin")])
+                .build()
+                .unwrap(),
+        )
+        .build()
+}
+
+/// State whose virtual user holds `authorizations` and no role assignments.
+async fn mapping_state(virtual_user_id: &str, authorizations: Vec<Authorization>) -> ServiceState {
+    let vu = VirtualUser {
+        user_id: virtual_user_id.to_string(),
+        unique_workload_id: "workload".to_string(),
+        mapping_id: "map-1".to_string(),
+        matched_rule_name: "rule-1".to_string(),
+        domain_id: Some("d1".to_string()),
+        resolved_user_name: "mapped_user".to_string(),
+        is_system: false,
+        resolved_group_bindings: vec![],
+        authorizations,
+        ruleset_version: 1,
+        enabled: true,
+        created_at: 0,
+        last_authenticated_at: 0,
+    };
+    let mut mapping_mock = MockMappingProvider::new();
+    mapping_mock
+        .expect_get_virtual_user()
+        .returning(move |_e, _id| Ok(Some(vu.clone())));
+    let mut assignment_mock = MockAssignmentProvider::default();
+    assignment_mock
+        .expect_list_role_assignments()
+        .returning(|_, _| Ok(Vec::<Assignment>::new()));
+    get_mocked_state(
+        None,
+        Some(
+            Provider::mocked_builder()
+                .mock_mapping(mapping_mock)
+                .mock_assignment(assignment_mock),
+        ),
+    )
+    .await
+}
+
+fn project_authorization(project_id: &str, role: &str) -> Authorization {
+    Authorization::Project {
+        project_id: project_id.to_string(),
+        project_domain_id: "d1".to_string(),
+        roles: vec![role_ref(role, role)],
+    }
+}
+
+fn effective_role_ids(vsc: &ValidatedSecurityContext) -> Vec<String> {
+    vsc.authorization()
+        .and_then(|authz| authz.effective_roles())
+        .unwrap_or_default()
+        .iter()
+        .map(|role| role.id.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn test_new_for_scope_mapping_roles_do_not_follow_to_other_project() {
+    let vu = "vu-other-scope";
+    let ctx = mapping_context_with_project_roles(vu, false, "project-a");
+    let state = mapping_state(vu, vec![project_authorization("project-a", "admin")]).await;
+
+    let result =
+        ValidatedSecurityContext::new_for_scope(ctx, make_project_scope("project-b"), &state).await;
+
+    assert!(
+        matches!(result, Err(AuthenticationError::ActorHasNoRolesOnTarget)),
+        "got {result:?}"
+    );
+}
+
+/// The `issue_token_context` sequence: set the scope, then validate.
+#[tokio::test]
+async fn test_new_for_scope_stored_mapping_roles_do_not_follow_to_other_project() {
+    let vu = "vu-other-scope-stored";
+    let mut ctx = mapping_context_with_project_roles(vu, false, "project-a");
+    let state = mapping_state(vu, vec![project_authorization("project-a", "admin")]).await;
+    ctx.set_authorization_scope(make_project_scope("project-b"))
+        .unwrap();
+
+    let result = ValidatedSecurityContext::new_for_scope_stored(ctx, &state).await;
+
+    assert!(
+        matches!(result, Err(AuthenticationError::ActorHasNoRolesOnTarget)),
+        "got {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_new_for_scope_mapping_other_authorization_gets_its_own_roles() {
+    let vu = "vu-second-authorization";
+    let ctx = mapping_context_with_project_roles(vu, false, "project-a");
+    let state = mapping_state(
+        vu,
+        vec![
+            project_authorization("project-a", "admin"),
+            project_authorization("project-b", "reader"),
+        ],
+    )
+    .await;
+
+    let validated =
+        ValidatedSecurityContext::new_for_scope(ctx, make_project_scope("project-b"), &state)
+            .await
+            .unwrap();
+
+    assert_eq!(effective_role_ids(&validated), vec!["reader".to_string()]);
+}
+
+#[tokio::test]
+async fn test_new_for_scope_mapping_is_system_does_not_promote_project_roles() {
+    let vu = "vu-system-promotion";
+    let ctx = mapping_context_with_project_roles(vu, true, "project-a");
+    let state = mapping_state(vu, vec![project_authorization("project-a", "admin")]).await;
+
+    let result = ValidatedSecurityContext::new_for_scope(ctx, ScopeInfo::Unscoped, &state).await;
+
+    assert!(
+        matches!(result, Err(AuthenticationError::ActorHasNoRolesOnTarget)),
+        "got {result:?}"
+    );
+}

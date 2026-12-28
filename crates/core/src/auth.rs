@@ -131,13 +131,23 @@ impl ValidatedSecurityContext {
         mut requested: Option<ScopeInfo>,
         state: &ServiceState,
     ) -> Result<Self, AuthenticationError> {
+        // A system principal asking for no scope means system scope.
+        if matches!(
+            ctx.authentication_context(),
+            AuthenticationContext::Mapping(mc) if mc.is_system
+        ) && matches!(requested, Some(ScopeInfo::Unscoped))
+        {
+            requested = Some(ScopeInfo::System("all".into()));
+        }
+
         if let Some(existing_authz) = ctx.authorization() {
             // A stored-scope context requests exactly what it carries, so
             // nothing to compare or bound-check.
             if let Some(scope) = &requested
                 && existing_authz.scope != *scope
             {
-                ctx.validate_scope_boundaries(scope)?;
+                // Bound-checks the override and drops roles of another target.
+                ctx.set_authorization_scope(scope.clone())?;
             }
         } else {
             let scope = requested
