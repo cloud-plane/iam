@@ -1638,3 +1638,109 @@ fn test_presented_as_dpop() {
     );
     assert!(!presented_as_dpop(&headers));
 }
+
+/// `X-Auth-Token` request of a password token with `scope`, plus `headers`.
+async fn run_token_request_with_target(
+    scope: ScopeInfo,
+    target_headers: &[&str],
+) -> Result<Auth, KeystoneApiError> {
+    use crate::token::MockTokenProvider;
+
+    let mut token_mock = MockTokenProvider::new();
+    token_mock
+        .expect_authorize_request_token()
+        .once()
+        .returning(move |_exec, _token| {
+            let mut security_context = SecurityContextTestingBuilder::default()
+                .authentication_context(AuthenticationContext::Password)
+                .principal(
+                    PrincipalInfoBuilder::default()
+                        .identity(IdentityInfo::Principal(
+                            PrincipalIdentityInfoBuilder::default()
+                                .id("token-user")
+                                .issuer("test.domain")
+                                .build()
+                                .unwrap(),
+                        ))
+                        .build()
+                        .unwrap(),
+                )
+                .build();
+            security_context.set_authorization_scope(scope.clone())?;
+            if !matches!(scope, ScopeInfo::Unscoped) {
+                security_context.set_effective_roles(vec![
+                    openstack_keystone_core_types::role::RoleRef {
+                        domain_id: None,
+                        id: "role".to_string(),
+                        name: Some("reader".to_string()),
+                    },
+                ]);
+            }
+            Ok(ValidatedSecurityContext::test_new(security_context))
+        });
+    let state = create_test_state_with_config(
+        MockMappingProvider::new(),
+        Config::default(),
+        Some(token_mock),
+    )
+    .await;
+    let mut builder = axum::http::Request::builder().header("X-Auth-Token", "gAAAAABtoken");
+    for value in target_headers {
+        builder = builder.header("OpenStack-Target", *value);
+    }
+    let (mut parts, _) = builder.body(()).unwrap().into_parts();
+    Auth::from_request_parts(&mut parts, &state).await
+}
+
+/// The `OpenStack-Target` header never moves a credential that carries its own
+/// scope, and a malformed or repeated one is refused before anything is looked
+/// up.
+#[tokio::test]
+async fn test_target_header_on_token_credentials() {
+    // The spelling a system-scoped token carries.
+    let system = || ScopeInfo::System("system".into());
+
+    // No header: unchanged.
+    assert!(
+        run_token_request_with_target(ScopeInfo::Unscoped, &[])
+            .await
+            .is_ok()
+    );
+    // The same target the token already has.
+    let res = run_token_request_with_target(system(), &[r#"system-scope="all""#]).await;
+    assert!(res.is_ok(), "{res:?}");
+    // Another target than the token's own scope.
+    let res = run_token_request_with_target(ScopeInfo::Unscoped, &[r#"system-scope="all""#]).await;
+    assert!(
+        matches!(res, Err(KeystoneApiError::BadRequest(_))),
+        "{res:?}"
+    );
+    // Malformed, unsupported, repeated.
+    for headers in [
+        vec!["project=p1"],
+        vec![r#"project-name="p""#],
+        vec![r#"system-scope="all""#, r#"system-scope="all""#],
+    ] {
+        let res = run_token_request_with_target(system(), &headers).await;
+        assert!(
+            matches!(res, Err(KeystoneApiError::BadRequest(_))),
+            "{headers:?}: {res:?}"
+        );
+    }
+}
+
+/// A backend failing while the target is bound says nothing about the token: a
+/// 401 would make the client discard it.
+#[tokio::test]
+async fn test_target_backend_failure_is_not_unauthorized() {
+    use crate::auth::request_target::TargetError;
+
+    let error = target_error(TargetError::Authentication(AuthenticationError::Provider {
+        source: Box::new(std::io::Error::other("backend down")),
+        context: None,
+    }));
+    assert!(
+        matches!(error, KeystoneApiError::ServiceUnavailable(_)),
+        "{error:?}"
+    );
+}

@@ -402,6 +402,48 @@ fn unscoped_user(context: AuthenticationContext) -> ValidatedSecurityContext {
     ValidatedSecurityContext::test_new(SecurityContext::try_from(result).unwrap())
 }
 
+/// The same token, bound to a domain by `OpenStack-Target` with the live
+/// roles of `admin` (which implies `reader`) on it.
+fn domain_bound_admin_user() -> ValidatedSecurityContext {
+    let result = AuthenticationResultBuilder::default()
+        .context(AuthenticationContext::OAuth2AccessToken)
+        .principal(PrincipalInfo {
+            identity: IdentityInfo::User(
+                UserIdentityInfoBuilder::default()
+                    .user_id("user-1")
+                    .build()
+                    .unwrap(),
+            ),
+        })
+        .authorization(
+            AuthzInfoBuilder::default()
+                .scope(ScopeInfo::Domain(
+                    openstack_keystone_core_types::resource::DomainRef {
+                        id: "d".into(),
+                        name: "d".into(),
+                        enabled: true,
+                    },
+                ))
+                .roles(vec![
+                    openstack_keystone_core_types::role::RoleRefBuilder::default()
+                        .id("r-admin")
+                        .name("admin")
+                        .build()
+                        .unwrap(),
+                    openstack_keystone_core_types::role::RoleRefBuilder::default()
+                        .id("r-reader")
+                        .name("reader")
+                        .build()
+                        .unwrap(),
+                ])
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    ValidatedSecurityContext::test_new(SecurityContext::try_from(result).unwrap())
+}
+
 /// A user's own `openstack:api` token must not reach what only ownership
 /// protects (ADR 0049 section 9).
 #[tokio::test]
@@ -486,6 +528,50 @@ async fn test_user_access_token_reaches_only_discovery_reads() {
             "identity/delegatable_service/list",
             "identity/region/list",
             "identity/region/show",
+        ]
+    );
+}
+
+/// Bound to a target, the token gains only the reviewed reads, even when its
+/// live role on the target is `admin`.
+#[tokio::test]
+async fn test_bound_user_access_token_reaches_only_reviewed_reads() {
+    let e = enforcer();
+    let token = domain_bound_admin_user();
+    let own = json!({
+        "id": "user-1",
+        "user_id": "user-1",
+        "domain_id": "d",
+        "user": {"id": "user-1", "domain_id": "d"},
+        "project": {"id": "p", "domain_id": "d"},
+        "credential": {"user_id": "user-1"},
+        "trust": {"trustor_user_id": "user-1", "project_id": "p"},
+    });
+    let mut allowed = Vec::new();
+    for f in scan(&policy_dir()).unwrap() {
+        if f.is_test || !f.is_entrypoint {
+            continue;
+        }
+        let name: &'static str = f.package.replace('.', "/").leak();
+        if e.enforce(name, &token, own.clone(), Some(own.clone()))
+            .await
+            .is_ok()
+        {
+            allowed.push(name);
+        }
+    }
+    allowed.sort_unstable();
+    assert_eq!(
+        allowed,
+        [
+            "identity/auth/catalog/show",
+            "identity/auth/domain/list",
+            "identity/auth/project/list",
+            "identity/delegatable_service/list",
+            "identity/region/list",
+            "identity/region/show",
+            "identity/resource/project/list",
+            "identity/resource/project/show",
         ]
     );
 }

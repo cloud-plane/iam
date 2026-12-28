@@ -626,17 +626,32 @@ const USER_ACCESS_TOKEN_ACTIONS: [&str; 6] = [
     "identity/region/show",
 ];
 
+/// Policy actions open to that token once the request named a target
+/// (`OpenStack-Target`) and it was bound to it with live roles: reads of
+/// resources whose policy decides on the roles held on the target. Each entry
+/// is added after its policy was reviewed for a client acting as the user, and
+/// none may create or reveal a credential.
+const USER_ACCESS_TOKEN_TARGET_ACTIONS: [&str; 2] = [
+    "identity/resource/project/list",
+    "identity/resource/project/show",
+];
+
 /// Pre-flight gate for a user's own `openstack:api` token (ADR 0049 §9).
 ///
 /// Such a token is held by a client, and being unscoped and role-free does not
 /// stop it at owner-only policy rules. So it is denied everything outside
-/// [`USER_ACCESS_TOKEN_ACTIONS`].
+/// [`USER_ACCESS_TOKEN_ACTIONS`], and, when bound to a target, outside
+/// [`USER_ACCESS_TOKEN_TARGET_ACTIONS`] as well.
 fn user_access_token_denial(
     policy_name: &str,
     credentials: &Credentials,
 ) -> Option<PolicyEvaluationResult> {
+    let bound = credentials.project_id.is_some()
+        || credentials.domain_id.is_some()
+        || credentials.system.is_some();
     if credentials.auth_type != "oauth2_access_token"
         || USER_ACCESS_TOKEN_ACTIONS.contains(&policy_name)
+        || (bound && USER_ACCESS_TOKEN_TARGET_ACTIONS.contains(&policy_name))
     {
         return None;
     }

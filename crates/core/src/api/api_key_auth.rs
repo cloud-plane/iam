@@ -35,6 +35,7 @@ use openstack_keystone_core_types::mapping::resolution::IdentitySource;
 use openstack_keystone_core_types::mapping::virtual_user::MatchResult;
 
 use crate::api::KeystoneApiError;
+use crate::api::auth::apply_requested_target;
 use crate::api_key::{crypto, token};
 use crate::auth::{ExecutionContext, ValidatedSecurityContext};
 use crate::keystone::ServiceState;
@@ -74,7 +75,11 @@ where
         let result: Result<Self, KeystoneApiError> = async {
             let (_domain_id, resource) = resolve_verified_api_client(parts, &state).await?;
             // Step 4: ephemeral context hydration (anti-bleed scoping).
-            hydrate_ephemeral_context(&state, &resource).await
+            let ApiKeyAuth(ctx) = hydrate_ephemeral_context(&state, &resource).await?;
+            // A key keeps its own scope: a header naming another is refused.
+            apply_requested_target(&state, parts, ctx)
+                .await
+                .map(ApiKeyAuth)
         }
         .await;
         let reason = result.as_ref().err().map(api_key_failure_reason);
@@ -180,6 +185,7 @@ where
         let provider_id = resource.provider_id.clone();
 
         let ApiKeyAuth(ctx) = hydrate_ephemeral_context(&state, &resource).await?;
+        let ctx = apply_requested_target(&state, parts, ctx).await?;
 
         // Invariant 1: Domain-only scope (ADR 0024 §2.C).
         if !is_domain_scoped(&ctx, &domain_id) {
@@ -584,10 +590,175 @@ async fn hydrate_ephemeral_context(
 mod tests {
     use super::*;
 
+    use axum::http::StatusCode;
+    use openstack_keystone_config::Config;
+    use secrecy::ExposeSecret;
+    use tower::ServiceExt;
+
+    use openstack_keystone_core_types::assignment::{Assignment, AssignmentType};
+    use openstack_keystone_core_types::auth::{
+        AuthenticationResultBuilder, PrincipalIdentityInfoBuilder,
+    };
+    use openstack_keystone_core_types::mapping::ruleset::MappingRuleSet;
+    use openstack_keystone_core_types::resource::DomainRef;
+
+    use crate::api_key::MockApiKeyProvider;
+    use crate::assignment::MockAssignmentProvider;
+    use crate::mapping::MockMappingProvider;
+    use crate::provider::Provider;
+    use crate::resource::MockResourceProvider;
+    use crate::tests::get_mocked_state;
+
+    fn ruleset() -> MappingRuleSet {
+        serde_json::from_value(serde_json::json!({
+            "mapping_id": "m",
+            "domain_id": "did",
+            "source": serde_json::to_value(IdentitySource::ApiClient {
+                provider_id: "pid".into(),
+            })
+            .unwrap(),
+            "domain_resolution_mode": serde_json::to_value(
+                openstack_keystone_core_types::mapping::DomainResolutionMode::Fixed,
+            )
+            .unwrap(),
+            "enabled": true,
+            "ruleset_version": 1,
+            "rules": [{
+                "name": "r",
+                "description": null,
+                "match": {"all_of": []},
+                "identity": {"user_name": "key", "user_id": null, "user_domain_id": null},
+                "authorizations": [serde_json::to_value(Authorization::Domain {
+                    domain_id: "did".into(),
+                    roles: Vec::new(),
+                })
+                .unwrap()],
+                "groups": []
+            }]
+        }))
+        .unwrap()
+    }
+
     use openstack_keystone_core_types::auth::{
         AuthenticationContext, AuthzInfoBuilder, IdentityInfo, PrincipalInfo, ScopeInfo,
         SecurityContext, UserIdentityInfoBuilder,
     };
+
+    /// `GET /{domain_id}` with a valid API key of domain `did`, answered by an
+    /// [`ApiKeyAuth`] handler.
+    async fn run_api_key_request(target: Option<&str>) -> StatusCode {
+        let config = Config::default();
+        let key = token::generate();
+        let now = chrono::Utc::now().timestamp();
+        let resource = ApiClientResource {
+            domain_id: "did".into(),
+            provider_id: "pid".into(),
+            client_id: "cid".into(),
+            lookup_hash: key.lookup_hash.clone(),
+            secret_hash: crypto::hash_secret(key.entropy.expose_secret(), &config.api_key)
+                .await
+                .unwrap(),
+            allowed_ips: None,
+            description: None,
+            enabled: true,
+            created_at: now,
+            expires_at: now + 3600,
+            last_used_at: None,
+            revoked_at: None,
+            revoked_by: None,
+        };
+
+        let mut api_key = MockApiKeyProvider::default();
+        api_key
+            .expect_get_by_lookup_hash()
+            .returning(move |_, _, _| Ok(Some(resource.clone())));
+        api_key
+            .expect_update_last_used()
+            .returning(|_, _, _, _| Ok(()));
+        let mut mapping = MockMappingProvider::new();
+        mapping
+            .expect_get_ruleset_by_source()
+            .returning(|_, _, _| Ok(Some(ruleset())));
+        mapping.expect_authenticate_by_mapping().returning(|_, _| {
+            Ok(AuthenticationResultBuilder::default()
+                .context(AuthenticationContext::Password)
+                .principal(PrincipalInfo {
+                    identity: IdentityInfo::Principal(
+                        PrincipalIdentityInfoBuilder::default()
+                            .id("cid")
+                            .issuer("test")
+                            .build()
+                            .unwrap(),
+                    ),
+                })
+                .build()
+                .unwrap())
+        });
+        let mut resources = MockResourceProvider::default();
+        resources.expect_get_domain_ref().returning(|_, id| {
+            Ok(Some(DomainRef {
+                id: id.to_string(),
+                name: "domain".into(),
+                enabled: true,
+            }))
+        });
+        let mut assignments = MockAssignmentProvider::default();
+        assignments
+            .expect_list_role_assignments()
+            .returning(|_, _| {
+                Ok(vec![Assignment {
+                    role_id: "rid".into(),
+                    role_name: Some("reader".into()),
+                    actor_id: "cid".into(),
+                    target_id: "did".into(),
+                    r#type: AssignmentType::UserDomain,
+                    inherited: false,
+                    implied_via: None,
+                }])
+            });
+        let state = get_mocked_state(
+            None,
+            Some(
+                Provider::mocked_builder()
+                    .mock_api_key(api_key)
+                    .mock_assignment(assignments)
+                    .mock_mapping(mapping)
+                    .mock_resource(resources),
+            ),
+        )
+        .await;
+
+        let mut request = axum::http::Request::builder().uri("/did").header(
+            "Authorization",
+            format!("Bearer {}", key.token.expose_secret()),
+        );
+        if let Some(target) = target {
+            request = request.header("OpenStack-Target", target);
+        }
+        axum::Router::new()
+            .route("/{domain_id}", axum::routing::get(|_: ApiKeyAuth| async {}))
+            .with_state(state)
+            .oneshot(request.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[tokio::test]
+    async fn target_header_cannot_move_an_api_key() {
+        assert_eq!(run_api_key_request(None).await, StatusCode::OK);
+        assert_eq!(
+            run_api_key_request(Some(r#"domain="did""#)).await,
+            StatusCode::OK
+        );
+        for target in [r#"domain="other""#, r#"project="p""#, "domain=did"] {
+            assert_eq!(
+                run_api_key_request(Some(target)).await,
+                StatusCode::BAD_REQUEST,
+                "{target}"
+            );
+        }
+    }
 
     fn vsc_with_scope(scope: ScopeInfo) -> ValidatedSecurityContext {
         let user = UserIdentityInfoBuilder::default()

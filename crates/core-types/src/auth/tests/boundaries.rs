@@ -592,7 +592,7 @@ fn test_scope_boundaries_matrix() {
             },
             "NNNNNY",
         ),
-        (A::OAuth2AccessToken, "NNNNNY"),
+        (A::OAuth2AccessToken, "YYYNYY"),
         (make_on_behalf_of(None, &["password"]), "YYYNNN"),
         (make_on_behalf_of(Some(own), &["password"]), "NYNNNN"),
     ];

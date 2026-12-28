@@ -147,6 +147,7 @@ where
             if let Some(addr) = peer_addr {
                 vsc.set_peer_addr(addr.to_string());
             }
+            let vsc = apply_requested_target(&state, parts, vsc).await?;
             enforce_access_rules(&vsc, parts)?;
             crate::audit_context::record_initiator(crate::cadf_hook::build_initiator_from_vsc(
                 &vsc,
@@ -196,6 +197,7 @@ where
                 if let Some(addr) = peer_addr {
                     vsc.set_peer_addr(addr.to_string());
                 }
+                let vsc = apply_requested_target(&state, parts, vsc).await?;
                 enforce_access_rules(&vsc, parts)?;
                 crate::audit_context::record_initiator(crate::cadf_hook::build_initiator_from_vsc(
                     &vsc,
@@ -219,6 +221,7 @@ where
             if let Some(addr) = peer_addr {
                 vsc.set_peer_addr(addr.to_string());
             }
+            let vsc = apply_requested_target(&state, parts, vsc).await?;
             enforce_access_rules(&vsc, parts)?;
             crate::audit_context::record_initiator(crate::cadf_hook::build_initiator_from_vsc(
                 &vsc,
@@ -275,6 +278,7 @@ where
             if let Some(addr) = peer_addr {
                 vsc.set_peer_addr(addr.to_string());
             }
+            let vsc = apply_requested_target(&state, parts, vsc).await?;
             enforce_access_rules(&vsc, parts)?;
             crate::audit_context::record_initiator(crate::cadf_hook::build_initiator_from_vsc(
                 &vsc,
@@ -318,6 +322,7 @@ where
             if let Some(addr) = peer_addr {
                 vsc.set_peer_addr(addr.to_string());
             }
+            let vsc = apply_requested_target(&state, parts, vsc).await?;
             enforce_access_rules(&vsc, parts)?;
             crate::audit_context::record_initiator(crate::cadf_hook::build_initiator_from_vsc(
                 &vsc,
@@ -327,6 +332,65 @@ where
 
         debug!("No supported information has been provided.");
         Err(KeystoneApiError::UnauthorizedNoContext)
+    }
+}
+
+/// Apply the `OpenStack-Target` header of the request, if any.
+///
+/// The header is a client assertion naming the target the request acts on.
+/// A user's own `openstack:api` token takes it: the subject is bound to the
+/// target with the roles resolved live ([`crate::auth::request_target::bind_target`]).
+/// Every other credential keeps the scope it authenticated with, and a header
+/// naming another target is refused. A target that does not exist and one the
+/// subject holds no roles on are indistinguishable to the caller.
+///
+/// The bound target selects the roles. The policies reachable with the access
+/// token also keep it within that target: none of them allows it on a role name
+/// alone.
+pub(crate) async fn apply_requested_target(
+    state: &ServiceState,
+    parts: &Parts,
+    vsc: ValidatedSecurityContext,
+) -> Result<ValidatedSecurityContext, KeystoneApiError> {
+    use crate::auth::request_target::bind_target;
+
+    let mut values = parts.headers.get_all(OPENSTACK_TARGET_HEADER).iter();
+    let Some(value) = values.next() else {
+        return Ok(vsc);
+    };
+    if values.next().is_some() {
+        return Err(KeystoneApiError::BadRequest(
+            "OpenStack-Target must be sent once".into(),
+        ));
+    }
+    let target = value
+        .to_str()
+        .map_err(|_| KeystoneApiError::BadRequest("malformed OpenStack-Target header".into()))
+        .and_then(|v| {
+            RequestTarget::parse(v).map_err(|e| KeystoneApiError::BadRequest(e.to_string()))
+        })?;
+    bind_target(state, &vsc, &target)
+        .await
+        .map_err(target_error)
+}
+
+/// The API answer to a target that could not be bound.
+fn target_error(error: crate::auth::request_target::TargetError) -> KeystoneApiError {
+    use crate::auth::request_target::TargetError;
+
+    match error {
+        TargetError::Conflict => KeystoneApiError::BadRequest(
+            "OpenStack-Target conflicts with the scope of the credential".into(),
+        ),
+        TargetError::NotFound | TargetError::Forbidden | TargetError::Denied => {
+            KeystoneApiError::forbidden(TargetError::Forbidden)
+        }
+        // A failing backend is not a verdict on the credential.
+        TargetError::Authentication(AuthenticationError::Provider { .. }) => {
+            KeystoneApiError::ServiceUnavailable("the request target could not be resolved".into())
+        }
+        TargetError::Authentication(e) => e.into(),
+        TargetError::Policy(e) => KeystoneApiError::internal(e),
     }
 }
 

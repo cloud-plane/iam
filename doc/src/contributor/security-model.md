@@ -555,6 +555,21 @@ denies it every policy action except the discovery reads listed there, in both
 enforcers. A handler that authenticates a caller but enforces no policy is not
 covered. See ADR 0049 §9.
 
+The request names its target in `OpenStack-Target`. `bind_target`
+(`crates/core/src/auth/request_target.rs`) binds a copy of the context to it with live
+roles; `validate_scope_boundaries` lets `OAuth2AccessToken` take a domain,
+project or system scope for that, never a trust scope. Only this context
+accepts the header. Every other context keeps its scope and a different target
+is refused, so a header can never move a delegated or scoped credential. Bound,
+the token reaches `USER_ACCESS_TOKEN_TARGET_ACTIONS` in addition to the
+discovery reads, and, as it now has a scope, passes the scope check of
+`/v3/auth/catalog` for a project. A policy joins the target action
+list after a review that it is safe for a client acting as the user (nothing
+that creates or reveals a credential). The review also checks that the policy
+keeps the token within the bound target: a rule allowing on a role name alone
+(`"admin" in input.credentials.roles`) must add
+`not user_access_token.presented` (`policy/oauth2_access_token/common.rego`).
+
 What stands behind that token is checked twice, in `rehydrate_user` for
 Keystone's API and in `is_user_token_live` for `/introspect`: client, refresh
 family (`fid`), user and domain. A new condition belongs in both.

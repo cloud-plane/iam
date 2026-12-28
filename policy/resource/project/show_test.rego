@@ -46,3 +46,18 @@ test_hierarchy_relatives_system_reader_sees_all if {
 	show.allow with input as {"credentials": creds, "existing": {"project": {"id": "foo", "domain_id": "<<keystone.domain.root>>"}}}
 	show.allow with input as {"credentials": creds, "existing": {"project": {"id": "p1", "domain_id": "bar"}}}
 }
+
+# The `admin` role name alone gives a user's own OAuth2 access token nothing
+# beyond its bound target.
+test_user_access_token_admin_bound_to_target if {
+	creds := {"roles": ["admin", "reader"], "auth_type": "oauth2_access_token"}
+	foreign := {"project": {"id": "p2", "domain_id": "bar"}}
+	not show.allow with input as {"credentials": object.union(creds, {"project_id": "p1"}), "existing": foreign}
+	not show.allow with input as {"credentials": object.union(creds, {"domain_id": "foo"}), "existing": foreign}
+	show.allow with input as {"credentials": object.union(creds, {"project_id": "p2"}), "existing": foreign}
+	show.allow with input as {"credentials": object.union(creds, {"domain_id": "bar"}), "existing": foreign}
+	show.allow with input as {"credentials": object.union(creds, {"system": "all"}), "existing": foreign}
+
+	# Other credentials keep the reach of `admin`.
+	show.allow with input as {"credentials": {"roles": ["admin"], "auth_type": "password", "project_id": "p1"}, "existing": foreign}
+}

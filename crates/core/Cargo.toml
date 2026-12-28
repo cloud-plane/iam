@@ -80,6 +80,7 @@ sea-orm = { workspace = true, features = ["sqlx-sqlite", "runtime-tokio"] }
 tempfile.workspace = true
 temp-env.workspace = true
 tokio = { workspace = true, features = ["process"] }
+tower.workspace = true
 tracing-test = { workspace = true, features = ["no-env-filter"] }
 url.workspace = true
 
