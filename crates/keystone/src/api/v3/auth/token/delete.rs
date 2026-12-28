@@ -417,7 +417,7 @@ mod tests {
         #[tokio::test]
         async fn owner_revoking_own_token_is_allowed() {
             let status = revoke_request(
-                member_vsc("u1", "p1", &[]),
+                member_vsc("u1", "p1", &["unrelated"]),
                 provider_with_subject_token("u1"),
             )
             .await;
@@ -427,7 +427,7 @@ mod tests {
         #[tokio::test]
         async fn non_owner_revoking_someone_elses_token_is_denied() {
             let status = revoke_request(
-                member_vsc("u2", "p1", &[]),
+                member_vsc("u2", "p1", &["unrelated"]),
                 provider_with_subject_token("u1"),
             )
             .await;

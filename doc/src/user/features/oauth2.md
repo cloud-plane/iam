@@ -95,22 +95,22 @@ additional delegation rights from request parameters.
 A client cannot exchange a Keystone token or application credential for itself.
 Use the credential directly, or register a client and use `client_credentials`.
 
-| Parameter | Supported behavior |
-| --- | --- |
-| `subject_token` | Required and non-empty. |
-| `subject_token_type` | Required. With a client secret only `urn:ietf:params:oauth:token-type:jwt` (an external JWT) is accepted. The SVID path also takes `urn:openstack:params:oauth:token-type:keystone` and `urn:ietf:params:oauth:token-type:access_token`. |
-| `requested_token_type` | Omit or use `urn:ietf:params:oauth:token-type:access_token`. Other values, including an empty value, return `invalid_request`. |
-| `scope` | Only `openstack:api` is implemented by exchange. Explicit requests must also be allowed by the client. Other values, including empty and mixed scopes, return `invalid_scope`; they are never silently ignored. Omission retains the existing `openstack:api` exchange default. OAuth scope does not select projects or grant extra roles. |
-| `audience` | Optional, repeatable service types from the catalog. Requests narrow the audience; unknown or empty values and excessive lists return `invalid_target`. On-behalf-of renewal also preserves the subject's audience boundary. |
-| `resource` | Not implemented. Any occurrence, including empty or repeated values, returns `invalid_target`. |
-| `actor_token`, `actor_token_type` | Not implemented as request parameters. Supplying either, even empty, returns `invalid_request`. SVID-based actor authentication remains part of the on-behalf-of flow. |
+| Parameter                         | Supported behavior                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `subject_token`                   | Required and non-empty.                                                                                                                                                                                                                                                                                                                    |
+| `subject_token_type`              | Required. With a client secret only `urn:ietf:params:oauth:token-type:jwt` (an external JWT) is accepted. The SVID path also takes `urn:openstack:params:oauth:token-type:keystone` and `urn:ietf:params:oauth:token-type:access_token`.                                                                                                   |
+| `requested_token_type`            | Omit or use `urn:ietf:params:oauth:token-type:access_token`. Other values, including an empty value, return `invalid_request`.                                                                                                                                                                                                             |
+| `scope`                           | Only `openstack:api` is implemented by exchange. Explicit requests must also be allowed by the client. Other values, including empty and mixed scopes, return `invalid_scope`; they are never silently ignored. Omission retains the existing `openstack:api` exchange default. OAuth scope does not select projects or grant extra roles. |
+| `audience`                        | Optional, repeatable service types from the catalog. Requests narrow the audience; unknown or empty values and excessive lists return `invalid_target`. On-behalf-of renewal also preserves the subject's audience boundary.                                                                                                               |
+| `resource`                        | Not implemented. Any occurrence, including empty or repeated values, returns `invalid_target`.                                                                                                                                                                                                                                             |
+| `actor_token`, `actor_token_type` | Not implemented as request parameters. Supplying either, even empty, returns `invalid_request`. SVID-based actor authentication remains part of the on-behalf-of flow.                                                                                                                                                                     |
 
-Send the client secret the way the client is registered: in an HTTP Basic
-header for `client_secret_basic`, or in the body for `client_secret_post`. The
-token endpoint refuses the other way with `invalid_client`.
+Send the client secret the way the client is registered: in an HTTP Basic header
+for `client_secret_basic`, or in the body for `client_secret_post`. The token
+endpoint refuses the other way with `invalid_client`.
 
-For example, a `client_secret_post` exchange uses this form body (values must
-be form-encoded by the client):
+For example, a `client_secret_post` exchange uses this form body (values must be
+form-encoded by the client):
 
 ```text
 grant_type=urn:ietf:params:oauth:grant-type:token-exchange
@@ -138,25 +138,26 @@ Other grant responses omit `issued_token_type`.
 An external assertion must have a trusted issuer, a valid signature, the
 domain's exact token endpoint URL as its audience, a future expiry and a
 non-empty `jti` of at most 256 bytes. When `iat` is present, its age must not
-exceed 300 seconds and the assertion lifetime must not exceed 300 seconds.
-The age limit is strict; a future `iat` is allowed up to 60 seconds of clock
-skew. Without `iat`, the assertion must expire within 300 seconds. RS256 and
-ES256 signatures are accepted; the trusted identity provider must supply a
-JWKS URL or OIDC discovery URL (static keys alone are not supported for this
-exchange). Its claims must match that issuer's token-exchange mapping ruleset.
-Only ephemeral identity mappings are supported; local identity mappings are
-rejected. The issued token cannot outlive the assertion. It is also accepted as
-`Authorization: Bearer` on the Keystone API. A replay is rejected
-with `invalid_grant`; an unavailable or full replay store returns `503` with
+exceed 300 seconds and the assertion lifetime must not exceed 300 seconds. The
+age limit is strict; a future `iat` is allowed up to 60 seconds of clock skew.
+Without `iat`, the assertion must expire within 300 seconds. RS256 and ES256
+signatures are accepted; the trusted identity provider must supply a JWKS URL or
+OIDC discovery URL (static keys alone are not supported for this exchange). Its
+claims must match that issuer's token-exchange mapping ruleset. Only ephemeral
+identity mappings are supported; local identity mappings are rejected. The
+issued token cannot outlive the assertion. It is also accepted as
+`Authorization: Bearer` on the Keystone API. A replay is rejected with
+`invalid_grant`; an unavailable or full replay store returns `503` with
 `Retry-After`. Currently the store is node-local and must be explicitly enabled
 by the operator; it does not prevent replay across nodes or restarts.
 
 Malformed or unsupported request parameters use `invalid_request`, unsupported
 scope uses `invalid_scope`, and unsupported targets use `invalid_target`.
-Invalid external assertions use `invalid_grant`. Client credentials and grant authorization use `invalid_client` and
-`unauthorized_client`. A provider failure is a server error, not evidence of an
-invalid subject token. Rate limiting runs before exchange parameter
-validation, and existing nonce and DPoP checks still apply.
+Invalid external assertions use `invalid_grant`. Client credentials and grant
+authorization use `invalid_client` and `unauthorized_client`. A provider failure
+is a server error, not evidence of an invalid subject token. Rate limiting runs
+before exchange parameter validation, and existing nonce and DPoP checks still
+apply.
 
 ## Human login: Authorization Code + PKCE
 
@@ -180,13 +181,12 @@ For browser-based apps and CLIs that can open a browser.
 
    `redirect_uri` must equal a registered one. A public client that registers a
    loopback URI may use any port with it (RFC 8252), for example registered
-   `http://127.0.0.1/callback` and requested
-   `http://127.0.0.1:49152/callback`. Prefer `127.0.0.1` or `[::1]` over
-   `localhost`.
+   `http://127.0.0.1/callback` and requested `http://127.0.0.1:49152/callback`.
+   Prefer `127.0.0.1` or `[::1]` over `localhost`.
 
-2. On success, your `redirect_uri` receives `?code=...&state=...&iss=...`.
-   Check that `iss` is the issuer you sent the request to (RFC 9207). Error
-   responses carry it too. Exchange the code:
+2. On success, your `redirect_uri` receives `?code=...&state=...&iss=...`. Check
+   that `iss` is the issuer you sent the request to (RFC 9207). Error responses
+   carry it too. Exchange the code:
 
    ```
    POST /v4/oauth2/{domain_id}/token
@@ -266,8 +266,8 @@ cloud CLI (`aws sso`, `gcloud`, `az`) uses.
 
 When you approve an application and tick "Remember my decision for this
 application", it is listed as a connected application and the consent page is
-skipped next time it asks for the same or fewer scopes. Asking for an
-additional scope shows the page again, as does `prompt=consent`.
+skipped next time it asks for the same or fewer scopes. Asking for an additional
+scope shows the page again, as does `prompt=consent`.
 
 List the applications you approved:
 
@@ -287,26 +287,26 @@ $ curl -X DELETE -H "X-Auth-Token: $TOKEN" \
 ```
 
 This forgets the approval **and** revokes the application's refresh tokens for
-your account, so it cannot renew its access; access tokens it already holds
-work until they expire. You can manage your own consents with an ordinary
-token, but not with an application credential or a trust token; an
-administrator can manage anyone's. The endpoint answers `404` when there is
-neither a remembered consent nor a live refresh token for that application.
+your account, so it cannot renew its access; access tokens it already holds work
+until they expire. You can manage your own consents with an ordinary token, but
+not with an application credential or a trust token; an administrator can manage
+anyone's. The endpoint answers `404` when there is neither a remembered consent
+nor a live refresh token for that application.
 
 ## Token types you'll see
 
 - **`id_token`** — identity only, `aud` is your `client_id`. Never carries roles
   or OpenStack scope; only your client's configured `claims_template` output is
   added.
-- **`access_token` (`openstack:api` on a human grant)** — `aud:
-  "openstack-apis"`, `openstack_context` with your identity,
+- **`access_token` (`openstack:api` on a human grant)** —
+  `aud: "openstack-apis"`, `openstack_context` with your identity,
   `scope_type: "unscoped"` and an empty role list. Keystone's API accepts it for
   a few discovery reads only. Revoking it also ends its refresh token family.
   Keystone and introspection refuse it once you or your domain are disabled, the
   client loses the scope or the refresh token family is revoked.
 - **`access_token` (`client_credentials` or token exchange)** — carries
-  `openstack_context` (scope + effective roles at issuance time) and `aud:
-  "openstack-apis"`, valid against every OpenStack service that trusts the
+  `openstack_context` (scope + effective roles at issuance time) and
+  `aud: "openstack-apis"`, valid against every OpenStack service that trusts the
   token's issuer (the token's domain). On the token-exchange grant you can
   narrow it with the RFC 8693 `audience` parameter (repeatable, one OpenStack
   service type per value, e.g. `audience=compute`), which yields

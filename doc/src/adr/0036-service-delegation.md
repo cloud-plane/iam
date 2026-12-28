@@ -1186,7 +1186,7 @@ with a description and an expiry, and can delete any of them.
      `AuthenticationContext::ServiceGrant` from `service_grant_id` rather than
      falling through to `AuthenticationContext::Ec2Credential`. This mirrors the
      `Trust` / `ApplicationCredential` passthrough already documented on the
-     `Ec2Credential` variant in `crates/core-types/src/auth.rs`, and it is what
+     `Ec2Credential` variant in `crates/core-types/src/auth/method.rs`, and it is what
      makes `new_for_scope()`'s bounded-object validation, the I4 role bounding
      (`grant.role_ids ∩ grantor live roles`), and the I2/I3 scope-drift tripwire
      apply unchanged. Reconstructing it also re-runs the §5.1 checks, so a

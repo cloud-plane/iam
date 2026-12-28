@@ -52,61 +52,61 @@ header instead of a 500.
 
 ## Configuration (`[oauth2]` in `keystone.conf`)
 
-| Option                                  | Default | Purpose                                                                                                                                          |
-| --------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `enabled`                               | unset   | Serve the provider. Unset: on when `[distributed_storage]` is configured. `true` without it is a startup error.                                 |
-| `enabled_domains`                       | unset   | Allowlist of domain ids served by the provider; other domains answer 404. Unset serves every domain.                                              |
-| `signing_algorithm`                     | `ES256` | `ES256` or `RS256`. Governs both outbound signing and inbound verification — must match across a deployment.                                     |
-| `signing_key_rotation_days`             | 90      | Automatic rotation cadence. Manual rotation via `keystone-manage oauth2 signing-key rotate` is always available regardless of this value.        |
-| `argon2_memory_kib`                     | 65536   | Argon2id memory cost for confidential-client secret hashing.                                                                                     |
-| `argon2_time_cost`                      | 3       | Argon2id iterations.                                                                                                                             |
-| `argon2_parallelism`                    | 4       | Argon2id lanes.                                                                                                                                  |
-| `access_token_lifetime_minutes`         | 15      | TTL for minted `access_token`s; it does not set service-grant expiry ([service grants](./service-grants.md#managing-grants)).                    |
-| `id_token_lifetime_minutes`             | 15      | `id_token` TTL.                                                                                                                                  |
-| `authorization_code_lifetime_seconds`   | 60      | Single-use authorization code TTL.                                                                                                               |
-| `refresh_token_lifetime_days`           | 30      | Idle lifetime of a refresh token family; reset on each rotation (never beyond the absolute lifetime).                                            |
-| `refresh_token_absolute_lifetime_days`  | 90      | Absolute lifetime of a refresh token family from root issuance; rotation never extends it.                                                       |
-| `refresh_token_reuse_grace_minutes`     | 10      | Grace window before a reused refresh token is treated as a breach (family revoked). `0` = tightest detection, most multi-device false positives. |
-| `pre_auth_session_lifetime_minutes`     | 10      | Pre-authentication browser session TTL for the login/consent sequence.                                                                           |
-| `device_code_lifetime_minutes`          | 10      | RFC 8628 `device_code`/`user_code` TTL.                                                                                                          |
-| `device_code_poll_interval_seconds`     | 5       | Minimum interval between `/token` polls for a `device_code`.                                                                                     |
-| `device_code_invalid_quiet_period_seconds` | 300     | Quiet period after an invalid or expired `device_code`: further polls with it get `429` + `Retry-After` before any lookup.                       |
-| `device_user_code_free_failures`        | 3       | Failed `/device` lookups of one `(user_code, client IP)` pair before exponential backoff (`429` + `Retry-After`, 1s doubling to 300s) engages.   |
-| `device_ip_free_failures`               | 10      | Failed `/device` lookups from one client IP, across all codes, before backoff engages. `0` disables it; do so if many users share one resolved IP (NAT, or a proxy missing from `[rate_limit_trusted_proxies]`). |
-| `revoked_family_retention_days`         | 30      | Days a revoked-family refresh token tombstone is kept after its own expiry (forensics only) before the session janitor purges it.            |
-| `session_janitor_interval_seconds`      | 300     | Interval of the leader-only janitor that purges expired pre-auth sessions, authorization codes, device grants and refresh tokens from Raft.      |
-| `token_rate_limit_burst_size`           | 10      | `/token` rate-limit burst, keyed on unverified `client_id`.                                                                                      |
-| `token_rate_limit_replenish_per_minute` | 60      | `/token` sustained rate after burst is exhausted.                                                                                                |
-| `dpop`                                  | `disabled` | Global DPoP enforcement (ADR 0043): `disabled`, `optional` or `required`. A floor that domains and clients can only raise. Anything but `disabled` needs `[mapping] cluster_salt`. |
-| `dpop_proof_lifetime_seconds`           | 60      | Accepted distance of a DPoP proof's `iat` from the server time, in both directions (1 to 600).                                                   |
-| `dpop_nonce_lifetime_seconds`           | 300     | Length of one DPoP nonce slot. A nonce is valid for the rest of its slot and the next one.                                                       |
-| `dpop_replay_cache_max_entries`         | 100000  | Live entries of the DPoP replay cache. When full, new proofs are rejected instead of evicting entries.                                           |
-| `dpop_replay_cache_max_entries_per_key` | 256     | Live replay cache entries one proof key may hold.                                                                                                |
-| `assertion_replay_cache_max_entries`    | 100000  | Live entries of the client assertion replay cache. When full, new assertions are rejected instead of evicting entries.                           |
-| `assertion_replay_cache_max_entries_per_domain` | 10000 | Live replay cache entries one domain may hold. Must not exceed `assertion_replay_cache_max_entries`.                                  |
-| `assertion_replay_cache_max_entries_per_issuer` | 10000 | Live replay cache entries one assertion issuer may hold. Must not exceed `assertion_replay_cache_max_entries_per_domain`.             |
-| `jwt_svid_audience`                     | unset   | Fixed audience a SPIRE JWT-SVID client assertion must contain (ADR 0036 §5.1), for example `keystone-oauth2`; the same at every domain's token endpoint. Unset disables JWT-SVID client authentication. Needs `jwt_svid_bundles`. |
-| `jwt_svid_bundles`                      | empty   | Trust-domain bundles to verify JWT-SVIDs against, as `<trust_domain>=file:<path>` or `<trust_domain>=https://<url>` entries. Each trust domain must be a lowercase name (`[a-z0-9.-_]`) and one of the internal interface's, so the internal interface must be a SPIFFE or unix-socket listener. URLs must not carry credentials. Keystone's own domain keys are never used. |
-| `jwt_svid_issuers`                      | empty   | Optional allowlist for the `iss` claim. SPIRE sets `iss` only with `jwt_issuer`; a token without `iss` is accepted, one with `iss` must be listed when this is not empty. |
-| `jwt_svid_algorithms`                   | `ES256`, `RS256` | Accepted JWT-SVID signing algorithms (asymmetric only: `RS`/`PS`/`ES` with 256, 384 or 512, no duplicates). |
-| `assertion_replay_store`                | `raft` with `[distributed_storage]`, else `local` | Where JWT-SVID client assertions are remembered (ADR 0044): `raft` is once per cluster, `local` once per node. An explicit `raft` without Raft storage fails start-up. |
-| `allow_per_node_assertion_replay`       | `false` | Explicitly permits node-local replay for JWT-SVID client authentication with a `local` replay store. |
-| `allow_per_node_external_assertion_replay` | `false` | Explicitly permits node-local replay for external JWT subject-token exchange, which currently uses a node-local cache. |
-| `jwt_svid_bundle_refresh_seconds`       | 300     | Longest time between bundle fetches (30 to 86400). Must not exceed `jwt_svid_bundle_max_staleness_seconds`. A shorter `spiffe_refresh_hint` of the bundle wins. |
-| `jwt_svid_bundle_max_staleness_seconds` | 3600    | How long a cached bundle is served while its source is unreachable (60 to 604800). After that assertions are refused. |
-| `allow_host_header_issuer`              | `false` | **Development only.** Lets the issuer and cookie `Secure` flag follow the request `Host`/`X-Forwarded-Proto` headers when `[DEFAULT] public_endpoint` is unset. |
-| `templates_dir`                         | unset   | Directory with operator-supplied page templates (see [Customising the login pages](#customising-the-login-pages)). Read once at startup. |
-| `static_dir`                            | unset   | Directory with operator static assets (stylesheets, logos) served at `/v4/oauth2/static/`.                                                       |
-| `ui_product_name`                       | `OpenStack` | Product name in page titles, logo `alt` text and the footer.                                                                               |
-| `ui_logo_url`                           | unset   | Logo at the top of every page: an absolute path such as `/v4/oauth2/static/logo.svg` (external URLs are blocked by the page CSP).                                  |
-| `ui_support_url`, `ui_privacy_url`, `ui_terms_url` | unset | Footer links (`https://` URL or absolute path).                                                                                       |
-| `ui_show_client_logos`                  | `false` | Render the `logo_uri` registered for a client on its login and consent pages. Lets the CSP load `https:` images, which leaks sign-in activity to the client's host. |
-| `ui_default_locale`                     | `en`    | Locale used when `Accept-Language` matches no available locale.                                                                                  |
-| `sso_max_sessions_per_user`             | 10      | Most SSO sessions one user may hold; a new sign-in beyond it ends the oldest. |
-| `logout_revokes_refresh_tokens`         | false   | RP-initiated logout naming a client also revokes the user's refresh tokens of that client. |
-| `upstream_logout`                       | false   | Logout of a session that came from a federated IdP also ends the IdP session (see [Upstream provider logout](#upstream-provider-logout)). |
-| `mfa_max_attempts`                      | 5       | Second-factor codes accepted for checking per login attempt before the pre-auth session is discarded and the user must start over. Best-effort and per session; the per-user rate limit (`[rate_limit_user_auth]`) is the primary brute-force control. |
-| `sso_session_lifetime_minutes`        | 480     | Lifetime of the browser SSO session started by a successful sign-in. Later authorization requests in the same browser skip the login form while it lives. `0` is not allowed. |
+| Option                                             | Default                                           | Purpose                                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`                                          | unset                                             | Serve the provider. Unset: on when `[distributed_storage]` is configured. `true` without it is a startup error.                                                                                                                                                                                                                                                              |
+| `enabled_domains`                                  | unset                                             | Allowlist of domain ids served by the provider; other domains answer 404. Unset serves every domain.                                                                                                                                                                                                                                                                         |
+| `signing_algorithm`                                | `ES256`                                           | `ES256` or `RS256`. Governs both outbound signing and inbound verification — must match across a deployment.                                                                                                                                                                                                                                                                 |
+| `signing_key_rotation_days`                        | 90                                                | Automatic rotation cadence. Manual rotation via `keystone-manage oauth2 signing-key rotate` is always available regardless of this value.                                                                                                                                                                                                                                    |
+| `argon2_memory_kib`                                | 65536                                             | Argon2id memory cost for confidential-client secret hashing.                                                                                                                                                                                                                                                                                                                 |
+| `argon2_time_cost`                                 | 3                                                 | Argon2id iterations.                                                                                                                                                                                                                                                                                                                                                         |
+| `argon2_parallelism`                               | 4                                                 | Argon2id lanes.                                                                                                                                                                                                                                                                                                                                                              |
+| `access_token_lifetime_minutes`                    | 15                                                | TTL for minted `access_token`s; it does not set service-grant expiry ([service grants](./service-grants.md#managing-grants)).                                                                                                                                                                                                                                                |
+| `id_token_lifetime_minutes`                        | 15                                                | `id_token` TTL.                                                                                                                                                                                                                                                                                                                                                              |
+| `authorization_code_lifetime_seconds`              | 60                                                | Single-use authorization code TTL.                                                                                                                                                                                                                                                                                                                                           |
+| `refresh_token_lifetime_days`                      | 30                                                | Idle lifetime of a refresh token family; reset on each rotation (never beyond the absolute lifetime).                                                                                                                                                                                                                                                                        |
+| `refresh_token_absolute_lifetime_days`             | 90                                                | Absolute lifetime of a refresh token family from root issuance; rotation never extends it.                                                                                                                                                                                                                                                                                   |
+| `refresh_token_reuse_grace_minutes`                | 10                                                | Grace window before a reused refresh token is treated as a breach (family revoked). `0` = tightest detection, most multi-device false positives.                                                                                                                                                                                                                             |
+| `pre_auth_session_lifetime_minutes`                | 10                                                | Pre-authentication browser session TTL for the login/consent sequence.                                                                                                                                                                                                                                                                                                       |
+| `device_code_lifetime_minutes`                     | 10                                                | RFC 8628 `device_code`/`user_code` TTL.                                                                                                                                                                                                                                                                                                                                      |
+| `device_code_poll_interval_seconds`                | 5                                                 | Minimum interval between `/token` polls for a `device_code`.                                                                                                                                                                                                                                                                                                                 |
+| `device_code_invalid_quiet_period_seconds`         | 300                                               | Quiet period after an invalid or expired `device_code`: further polls with it get `429` + `Retry-After` before any lookup.                                                                                                                                                                                                                                                   |
+| `device_user_code_free_failures`                   | 3                                                 | Failed `/device` lookups of one `(user_code, client IP)` pair before exponential backoff (`429` + `Retry-After`, 1s doubling to 300s) engages.                                                                                                                                                                                                                               |
+| `device_ip_free_failures`                          | 10                                                | Failed `/device` lookups from one client IP, across all codes, before backoff engages. `0` disables it; do so if many users share one resolved IP (NAT, or a proxy missing from `[rate_limit_trusted_proxies]`).                                                                                                                                                             |
+| `revoked_family_retention_days`                    | 30                                                | Days a revoked-family refresh token tombstone is kept after its own expiry (forensics only) before the session janitor purges it.                                                                                                                                                                                                                                            |
+| `session_janitor_interval_seconds`                 | 300                                               | Interval of the leader-only janitor that purges expired pre-auth sessions, authorization codes, device grants and refresh tokens from Raft.                                                                                                                                                                                                                                  |
+| `token_rate_limit_burst_size`                      | 10                                                | `/token` rate-limit burst, keyed on unverified `client_id`.                                                                                                                                                                                                                                                                                                                  |
+| `token_rate_limit_replenish_per_minute`            | 60                                                | `/token` sustained rate after burst is exhausted.                                                                                                                                                                                                                                                                                                                            |
+| `dpop`                                             | `disabled`                                        | Global DPoP enforcement (ADR 0043): `disabled`, `optional` or `required`. A floor that domains and clients can only raise. Anything but `disabled` needs `[mapping] cluster_salt`.                                                                                                                                                                                           |
+| `dpop_proof_lifetime_seconds`                      | 60                                                | Accepted distance of a DPoP proof's `iat` from the server time, in both directions (1 to 600).                                                                                                                                                                                                                                                                               |
+| `dpop_nonce_lifetime_seconds`                      | 300                                               | Length of one DPoP nonce slot. A nonce is valid for the rest of its slot and the next one.                                                                                                                                                                                                                                                                                   |
+| `dpop_replay_cache_max_entries`                    | 100000                                            | Live entries of the DPoP replay cache. When full, new proofs are rejected instead of evicting entries.                                                                                                                                                                                                                                                                       |
+| `dpop_replay_cache_max_entries_per_key`            | 256                                               | Live replay cache entries one proof key may hold.                                                                                                                                                                                                                                                                                                                            |
+| `assertion_replay_cache_max_entries`               | 100000                                            | Live entries of the client assertion replay cache. When full, new assertions are rejected instead of evicting entries.                                                                                                                                                                                                                                                       |
+| `assertion_replay_cache_max_entries_per_domain`    | 10000                                             | Live replay cache entries one domain may hold. Must not exceed `assertion_replay_cache_max_entries`.                                                                                                                                                                                                                                                                         |
+| `assertion_replay_cache_max_entries_per_issuer`    | 10000                                             | Live replay cache entries one assertion issuer may hold. Must not exceed `assertion_replay_cache_max_entries_per_domain`.                                                                                                                                                                                                                                                    |
+| `jwt_svid_audience`                                | unset                                             | Fixed audience a SPIRE JWT-SVID client assertion must contain (ADR 0036 §5.1), for example `keystone-oauth2`; the same at every domain's token endpoint. Unset disables JWT-SVID client authentication. Needs `jwt_svid_bundles`.                                                                                                                                            |
+| `jwt_svid_bundles`                                 | empty                                             | Trust-domain bundles to verify JWT-SVIDs against, as `<trust_domain>=file:<path>` or `<trust_domain>=https://<url>` entries. Each trust domain must be a lowercase name (`[a-z0-9.-_]`) and one of the internal interface's, so the internal interface must be a SPIFFE or unix-socket listener. URLs must not carry credentials. Keystone's own domain keys are never used. |
+| `jwt_svid_issuers`                                 | empty                                             | Optional allowlist for the `iss` claim. SPIRE sets `iss` only with `jwt_issuer`; a token without `iss` is accepted, one with `iss` must be listed when this is not empty.                                                                                                                                                                                                    |
+| `jwt_svid_algorithms`                              | `ES256`, `RS256`                                  | Accepted JWT-SVID signing algorithms (asymmetric only: `RS`/`PS`/`ES` with 256, 384 or 512, no duplicates).                                                                                                                                                                                                                                                                  |
+| `assertion_replay_store`                           | `raft` with `[distributed_storage]`, else `local` | Where JWT-SVID client assertions are remembered (ADR 0044): `raft` is once per cluster, `local` once per node. An explicit `raft` without Raft storage fails start-up.                                                                                                                                                                                                       |
+| `allow_per_node_assertion_replay`                  | `false`                                           | Explicitly permits node-local replay for JWT-SVID client authentication with a `local` replay store.                                                                                                                                                                                                                                                                         |
+| `allow_per_node_external_assertion_replay`         | `false`                                           | Explicitly permits node-local replay for external JWT subject-token exchange, which currently uses a node-local cache.                                                                                                                                                                                                                                                       |
+| `jwt_svid_bundle_refresh_seconds`                  | 300                                               | Longest time between bundle fetches (30 to 86400). Must not exceed `jwt_svid_bundle_max_staleness_seconds`. A shorter `spiffe_refresh_hint` of the bundle wins.                                                                                                                                                                                                              |
+| `jwt_svid_bundle_max_staleness_seconds`            | 3600                                              | How long a cached bundle is served while its source is unreachable (60 to 604800). After that assertions are refused.                                                                                                                                                                                                                                                        |
+| `allow_host_header_issuer`                         | `false`                                           | **Development only.** Lets the issuer and cookie `Secure` flag follow the request `Host`/`X-Forwarded-Proto` headers when `[DEFAULT] public_endpoint` is unset.                                                                                                                                                                                                              |
+| `templates_dir`                                    | unset                                             | Directory with operator-supplied page templates (see [Customising the login pages](#customising-the-login-pages)). Read once at startup.                                                                                                                                                                                                                                     |
+| `static_dir`                                       | unset                                             | Directory with operator static assets (stylesheets, logos) served at `/v4/oauth2/static/`.                                                                                                                                                                                                                                                                                   |
+| `ui_product_name`                                  | `OpenStack`                                       | Product name in page titles, logo `alt` text and the footer.                                                                                                                                                                                                                                                                                                                 |
+| `ui_logo_url`                                      | unset                                             | Logo at the top of every page: an absolute path such as `/v4/oauth2/static/logo.svg` (external URLs are blocked by the page CSP).                                                                                                                                                                                                                                            |
+| `ui_support_url`, `ui_privacy_url`, `ui_terms_url` | unset                                             | Footer links (`https://` URL or absolute path).                                                                                                                                                                                                                                                                                                                              |
+| `ui_show_client_logos`                             | `false`                                           | Render the `logo_uri` registered for a client on its login and consent pages. Lets the CSP load `https:` images, which leaks sign-in activity to the client's host.                                                                                                                                                                                                          |
+| `ui_default_locale`                                | `en`                                              | Locale used when `Accept-Language` matches no available locale.                                                                                                                                                                                                                                                                                                              |
+| `sso_max_sessions_per_user`                        | 10                                                | Most SSO sessions one user may hold; a new sign-in beyond it ends the oldest.                                                                                                                                                                                                                                                                                                |
+| `logout_revokes_refresh_tokens`                    | false                                             | RP-initiated logout naming a client also revokes the user's refresh tokens of that client.                                                                                                                                                                                                                                                                                   |
+| `upstream_logout`                                  | false                                             | Logout of a session that came from a federated IdP also ends the IdP session (see [Upstream provider logout](#upstream-provider-logout)).                                                                                                                                                                                                                                    |
+| `mfa_max_attempts`                                 | 5                                                 | Second-factor codes accepted for checking per login attempt before the pre-auth session is discarded and the user must start over. Best-effort and per session; the per-user rate limit (`[rate_limit_user_auth]`) is the primary brute-force control.                                                                                                                       |
+| `sso_session_lifetime_minutes`                     | 480                                               | Lifetime of the browser SSO session started by a successful sign-in. Later authorization requests in the same browser skip the login form while it lives. `0` is not allowed.                                                                                                                                                                                                |
 
 Exceeding a rate limit returns `429 Too Many Requests`.
 
@@ -127,32 +127,30 @@ accept it until it expires.
 ### External JWT exchange replay protection
 
 External JWT exchange supports ephemeral mappings only. A matching local
-identity mapping is rejected before the assertion is consumed or an identity
-is provisioned. Discovery for exchange requires `issuer` and `jwks_uri`, but
-does not require the interactive OIDC authorization and token endpoints.
-System scope cannot be obtained through external JWT exchange: only domain and
-project scopes are supported. Rulesets with a token exchange source that grant
-`is_system` or system authorizations are rejected when they are written, and an
-exchange matching such a rule is rejected at runtime.
+identity mapping is rejected before the assertion is consumed or an identity is
+provisioned. Discovery for exchange requires `issuer` and `jwks_uri`, but does
+not require the interactive OIDC authorization and token endpoints. System scope
+cannot be obtained through external JWT exchange: only domain and project scopes
+are supported. Rulesets with a token exchange source that grant `is_system` or
+system authorizations are rejected when they are written, and an exchange
+matching such a rule is rejected at runtime.
 
 The issuer's signing keys are cached per process for five minutes. A
-verification failure caused by an unknown `kid` or a signature mismatch
-triggers one refresh, to follow key rotation; other failures (expired token,
-wrong audience, invalid claims) never contact the identity provider. Fetch
-attempts, including failed ones, are limited to one every 30 seconds per
-identity provider, and concurrent requests share a single fetch. If the
-identity provider is unreachable, the last key set is served for up to 15
-minutes after it was fetched. A key revoked at the issuer can therefore remain
-accepted for up to five minutes, or up to 15 minutes while the identity
-provider is unreachable.
+verification failure caused by an unknown `kid` or a signature mismatch triggers
+one refresh, to follow key rotation; other failures (expired token, wrong
+audience, invalid claims) never contact the identity provider. Fetch attempts,
+including failed ones, are limited to one every 30 seconds per identity
+provider, and concurrent requests share a single fetch. If the identity provider
+is unreachable, the last key set is served for up to 15 minutes after it was
+fetched. A key revoked at the issuer can therefore remain accepted for up to
+five minutes, or up to 15 minutes while the identity provider is unreachable.
 
 External JWT exchange fails closed with `503` unless
 `allow_per_node_external_assertion_replay = true`. The only currently available
 store is local, even on a Raft deployment: the same assertion can be exchanged
 once on each node and again after a restart. Enable this option only if that
 risk is acceptable; a durable cluster-wide single-use store is not yet
-implemented. These settings are read at startup and require a restart to
-change.
+implemented. These settings are read at startup and require a restart to change.
 
 The local cache never evicts live entries. When full, exchange returns `503`
 with `Retry-After`. A matched assertion is consumed before identity hydration
@@ -163,18 +161,17 @@ with an `outcome` label of `capacity` or `unavailable`.
 
 ## Second factor (TOTP and passkeys)
 
-After the password step a user holding a second factor must pass it on both
-the browser flow and the device-code flow; the consent page is unreachable
-until then. Two factors are offered:
+After the password step a user holding a second factor must pass it on both the
+browser flow and the device-code flow; the consent page is unreachable until
+then. Two factors are offered:
 
-- **TOTP**: the user has an enabled `totp` credential. A verification-code
-  form is shown.
+- **TOTP**: the user has an enabled `totp` credential. A verification-code form
+  is shown.
 - **Passkey / security key**: the WebAuthn extension is enabled
-  (`[webauthn] enabled = true`) and the user has a registered passkey. The
-  page shows a "Use a passkey or security key" button that runs the browser
-  WebAuthn ceremony against the same `[webauthn]` relying party the
-  `/v4/auth/passkey` API uses. Without the extension no passkey is ever
-  offered or required.
+  (`[webauthn] enabled = true`) and the user has a registered passkey. The page
+  shows a "Use a passkey or security key" button that runs the browser WebAuthn
+  ceremony against the same `[webauthn]` relying party the `/v4/auth/passkey`
+  API uses. Without the extension no passkey is ever offered or required.
 
 A user holding both factors may pass either one. The issued `id_token` and
 refresh tokens carry `amr` of `["pwd", "otp", "mfa"]` for TOTP and
@@ -183,19 +180,19 @@ refresh tokens carry `amr` of `["pwd", "otp", "mfa"]` for TOTP and
 challenge cannot be produced the login is refused (fail closed).
 
 Each ceremony challenge is single use and bound to the user that passed the
-password step; a wrong assertion re-renders the page with a fresh challenge.
-The challenge is stored in a slot of its own, derived from the pre-auth
-session (or device code) of the login, so calls to the public
-`/v4/auth/passkey/start` endpoint and other simultaneous sign-ins of the same
-user can neither replace nor consume it.
-Attempts count against the same per-session budget (`mfa_max_attempts`) and
-the same per-user rate limit (`[rate_limit_user_auth]`) as TOTP codes.
+password step; a wrong assertion re-renders the page with a fresh challenge. The
+challenge is stored in a slot of its own, derived from the pre-auth session (or
+device code) of the login, so calls to the public `/v4/auth/passkey/start`
+endpoint and other simultaneous sign-ins of the same user can neither replace
+nor consume it. Attempts count against the same per-session budget
+(`mfa_max_attempts`) and the same per-user rate limit (`[rate_limit_user_auth]`)
+as TOTP codes.
 
-The passkey page is the only OP page with JavaScript: an inline script
-allowed through a per-response CSP `script-src 'nonce-...'`. Every other page
-(and the TOTP-only page) keeps `script-src 'none'`. A customised `mfa.html`
-template must keep the `passkey-form` markup and its script block to keep the
-passkey flow working.
+The passkey page is the only OP page with JavaScript: an inline script allowed
+through a per-response CSP `script-src 'nonce-...'`. Every other page (and the
+TOTP-only page) keeps `script-src 'none'`. A customised `mfa.html` template must
+keep the `passkey-form` markup and its script block to keep the passkey flow
+working.
 
 ## Signing in through an upstream identity provider
 
@@ -209,26 +206,26 @@ sends the browser straight to that provider; an `idp_hint` that is not one of
 those providers is ignored.
 
 The browser returns to
-`<public_endpoint>/v4/oauth2/<domain_id>/authorize/federated/callback`. Add
-that URL to the provider's `allowed_redirect_uris` when the provider restricts
-them. The upstream ID token is verified exactly as for
-`/v4/federation/oidc/callback`, the user is resolved (or shadowed) through the
-mapping engine, and the login continues to consent. Federated users skip the
-local TOTP step, even when a TOTP credential is enrolled: the upstream provider
-is the only authenticator and is responsible for strong authentication. The
-`amr` of the issued tokens is the upstream `amr` claim when it is a short list,
-otherwise `["federated"]`; those values are attested by the provider, not by
-Keystone. Set `public_endpoint` in production: without it the callback URL is
-derived from the `Host` header. The provider id and the upstream
-`sid` claim are stored with the session, the authorization code and the refresh
-token family, so logout can later chain to the upstream session.
+`<public_endpoint>/v4/oauth2/<domain_id>/authorize/federated/callback`. Add that
+URL to the provider's `allowed_redirect_uris` when the provider restricts them.
+The upstream ID token is verified exactly as for `/v4/federation/oidc/callback`,
+the user is resolved (or shadowed) through the mapping engine, and the login
+continues to consent. Federated users skip the local TOTP step, even when a TOTP
+credential is enrolled: the upstream provider is the only authenticator and is
+responsible for strong authentication. The `amr` of the issued tokens is the
+upstream `amr` claim when it is a short list, otherwise `["federated"]`; those
+values are attested by the provider, not by Keystone. Set `public_endpoint` in
+production: without it the callback URL is derived from the `Host` header. The
+provider id and the upstream `sid` claim are stored with the session, the
+authorization code and the refresh token family, so logout can later chain to
+the upstream session.
 
-The device-code verification page offers the same providers. Its browser
-returns to `<public_endpoint>/v4/oauth2/<domain_id>/device/federated/callback`,
-which also has to be allowed by a provider that restricts redirect URIs; the
-upstream `state` is bound to the device grant exactly as it is bound to the
-pre-auth session in the browser flow, and the upstream `amr`, provider id and
-`sid` are copied to the grant and the refresh token family.
+The device-code verification page offers the same providers. Its browser returns
+to `<public_endpoint>/v4/oauth2/<domain_id>/device/federated/callback`, which
+also has to be allowed by a provider that restricts redirect URIs; the upstream
+`state` is bound to the device grant exactly as it is bound to the pre-auth
+session in the browser flow, and the upstream `amr`, provider id and `sid` are
+copied to the grant and the refresh token family.
 
 Not covered yet: re-checking expiring group membership
 ([ADR 0013](../../adr/0013-federation-oidc-expiring-group-membership.md)) at
@@ -236,29 +233,29 @@ refresh-token rotation (the OP issues no group or role claims today).
 
 ## Single sign-on and logout
 
-A successful sign-in (password, TOTP or upstream provider) starts an SSO
-session stored in Raft and tied to the browser by the `keystone_oauth2_sso`
-cookie (`HttpOnly`, `SameSite=Lax`, and `Secure` when the public endpoint is
-`https`, like the pre-auth and device cookies; with a plain `http` endpoint the
-session can be replayed from the network path and Keystone logs a warning at
-startup). While it lives, `/authorize` skips the login form and resumes the
-original sign-in time and `amr`, so `auth_time` in the ID token is the real
-login time. The session is ignored when its user is disabled or belongs to
-another domain, and is deleted when the user or domain is disabled or deleted,
-or when the user's password changes.
+A successful sign-in (password, TOTP or upstream provider) starts an SSO session
+stored in Raft and tied to the browser by the `keystone_oauth2_sso` cookie
+(`HttpOnly`, `SameSite=Lax`, and `Secure` when the public endpoint is `https`,
+like the pre-auth and device cookies; with a plain `http` endpoint the session
+can be replayed from the network path and Keystone logs a warning at startup).
+While it lives, `/authorize` skips the login form and resumes the original
+sign-in time and `amr`, so `auth_time` in the ID token is the real login time.
+The session is ignored when its user is disabled or belongs to another domain,
+and is deleted when the user or domain is disabled or deleted, or when the
+user's password changes.
 
 Session hardening:
 
 - Enrolling a TOTP credential, or turning `multi_factor_auth_enabled` on for a
   user, ends that user's SSO sessions (refresh tokens are kept), so a session
   that started with a password alone cannot outlive the stronger requirement.
-- `sso_max_sessions_per_user` (default 10) caps the SSO sessions of one user;
-  a sign-in beyond the cap ends the user's oldest session.
+- `sso_max_sessions_per_user` (default 10) caps the SSO sessions of one user; a
+  sign-in beyond the cap ends the user's oldest session.
 - With `logout_revokes_refresh_tokens = true`, RP-initiated logout that names a
   client (verified `id_token_hint` or `client_id`) also revokes the user's
-  refresh tokens issued to that client. It needs the browser's own SSO
-  session, applies to that client only, and does not depend on `sid`. Access
-  tokens already issued stay valid until they expire.
+  refresh tokens issued to that client. It needs the browser's own SSO session,
+  applies to that client only, and does not depend on `sid`. Access tokens
+  already issued stay valid until they expire.
 
 The authorization endpoint honours the OIDC request parameters:
 
@@ -273,14 +270,13 @@ The authorization endpoint honours the OIDC request parameters:
 `GET`/`POST /v4/oauth2/{domain_id}/logout` implements OpenID Connect
 RP-Initiated Logout 1.0 and is advertised as `end_session_endpoint`. An
 `id_token_hint` is verified against the domain keys (expired tokens are
-accepted) and must belong to the signed-in user. A
-`post_logout_redirect_uri` is only followed when it is registered in the
-client's `post_logout_redirect_uris`. Without an `id_token_hint` the user is
-asked to confirm first, because any page could otherwise log them out. On
-success the SSO session is deleted and the cookie cleared. Logout only ends
-the browser SSO session: access tokens and refresh-token families already
-issued stay valid until they expire or are revoked (RFC 7009 revocation, user
-or domain disable/delete, password change).
+accepted) and must belong to the signed-in user. A `post_logout_redirect_uri` is
+only followed when it is registered in the client's `post_logout_redirect_uris`.
+Without an `id_token_hint` the user is asked to confirm first, because any page
+could otherwise log them out. On success the SSO session is deleted and the
+cookie cleared. Logout only ends the browser SSO session: access tokens and
+refresh-token families already issued stay valid until they expire or are
+revoked (RFC 7009 revocation, user or domain disable/delete, password change).
 
 ### Session ids (`sid`)
 
@@ -297,13 +293,12 @@ set to an empty string on update to clear it) and
 `backchannel_logout_session_required`. OIDC Back-Channel Logout 1.0 is
 advertised as `backchannel_logout_supported` and
 `backchannel_logout_session_supported`. When a user's sign-in ends, every
-enabled client that was issued an authorization code under it and has such
-a URI receives `POST logout_token=<JWT>` (form encoded, `Cache-Control:
-no-store`). The token is signed with the domain's active key, carries
-a JOSE type header of `logout+jwt`, `iss`, `aud` (the client), `sub` (the user), `iat`, a
-two-minute `exp`, a `jti`, the `sid` of the ended session and the
-`http://schemas.openid.net/event/backchannel-logout` event, and has no
-`nonce`.
+enabled client that was issued an authorization code under it and has such a URI
+receives `POST logout_token=<JWT>` (form encoded, `Cache-Control: no-store`).
+The token is signed with the domain's active key, carries a JOSE type header of
+`logout+jwt`, `iss`, `aud` (the client), `sub` (the user), `iat`, a two-minute
+`exp`, a `jti`, the `sid` of the ended session and the
+`http://schemas.openid.net/event/backchannel-logout` event, and has no `nonce`.
 
 The notification is sent when an SSO session ends:
 
@@ -313,20 +308,19 @@ The notification is sent when an SSO session ends:
 - for every session of the user, when the user is disabled, deleted or changes
   their password.
 
-A session end only reaches clients through that session: the relying parties
-are recorded per SSO session when a code is issued and removed when notified.
-A client that does not set `backchannel_logout_session_required` may treat the
+A session end only reaches clients through that session: the relying parties are
+recorded per SSO session when a code is issued and removed when notified. A
+client that does not set `backchannel_logout_session_required` may treat the
 token as "end all sessions of the user", so it is only notified about a single
 session when the user has no other SSO session left. A client that requires the
 `sid` is always notified with it, and skipped for grants that carry none.
 Replacing a session by signing in again in the same browser sends nothing: the
 relying parties stay recorded for the next logout.
 
-Delivery never blocks the request that caused it. A relying party that does
-not answer `200` or `204` (or cannot be reached within 5 seconds) is retried
-twice, after 2 s and 10 s, then given up on with a warning in the log.
-There is no persistent queue: a notification pending when the node stops is
-lost.
+Delivery never blocks the request that caused it. A relying party that does not
+answer `200` or `204` (or cannot be reached within 5 seconds) is retried twice,
+after 2 s and 10 s, then given up on with a warning in the log. There is no
+persistent queue: a notification pending when the node stops is lost.
 
 The endpoint is untrusted input. Its host is resolved by the server on every
 attempt and refused when any address is private, loopback, link-local,
@@ -339,11 +333,11 @@ A client may register a `frontchannel_logout_uri` (`https://`) and
 `frontchannel_logout_session_required`. OIDC Front-Channel Logout 1.0 is
 advertised as `frontchannel_logout_supported` and
 `frontchannel_logout_session_supported`. On RP-initiated logout the page that
-reports the sign-out loads each such URI of the ended session in a hidden
-frame; with `frontchannel_logout_session_required` the URI gets `iss` and `sid`
-query parameters. The page's `Content-Security-Policy` allows framing only the
-origins of those URIs. If a `post_logout_redirect_uri` was requested, the
-browser follows it two seconds later (the page runs no scripts, so this is a
+reports the sign-out loads each such URI of the ended session in a hidden frame;
+with `frontchannel_logout_session_required` the URI gets `iss` and `sid` query
+parameters. The page's `Content-Security-Policy` allows framing only the origins
+of those URIs. If a `post_logout_redirect_uri` was requested, the browser
+follows it two seconds later (the page runs no scripts, so this is a
 `<meta http-equiv="refresh">`). The relying party must allow being framed by the
 provider (`frame-ancestors`, `SameSite` cookies still apply). Front-channel
 logout happens only in the browser that logs out; sessions that end without a
@@ -361,22 +355,22 @@ registered at the provider. `logout/complete` then sends the browser on to the
 relying party's `post_logout_redirect_uri` (remembered in a short-lived cookie,
 checked against the client's registered URIs again) or shows the signed-out
 page. A provider without an `end_session_endpoint`, a discovery failure or a
-non-`https` endpoint leave the logout local-only, with a warning in the log.
-The setting is off by default because the provider session may be shared with
+non-`https` endpoint leave the logout local-only, with a warning in the log. The
+setting is off by default because the provider session may be shared with
 applications that must stay signed in. No `id_token_hint` is sent upstream.
 
 ## Remembered consent
 
 On the consent page (browser and device flows) the user can tick "Remember my
-decision for this application". The approved scopes are then stored per
-(domain, user, client) in Raft, and later requests asking for no more than
-those scopes skip the page. The box is ticked by default only for `openid`,
-`profile` and `email`; it is not offered for `pre_authorized` clients, which
-skip consent anyway. `prompt=consent` always shows the page.
+decision for this application". The approved scopes are then stored per (domain,
+user, client) in Raft, and later requests asking for no more than those scopes
+skip the page. The box is ticked by default only for `openid`, `profile` and
+`email`; it is not offered for `pre_authorized` clients, which skip consent
+anyway. `prompt=consent` always shows the page.
 
 A consent is removed together with its user, domain or client, and by the user
-(see the user guide, "Managing connected applications"). Administrators can
-list and withdraw any user's consents with the same endpoints; the policies are
+(see the user guide, "Managing connected applications"). Administrators can list
+and withdraw any user's consents with the same endpoints; the policies are
 `policy/oauth2/consent/list.rego` and `delete.rego`. Withdrawing a consent
 revokes the user's refresh tokens of that client and emits a `consent_revoked`
 audit event with the real user as initiator (storing one emits
@@ -384,29 +378,29 @@ audit event with the real user as initiator (storing one emits
 
 ## Customising the login pages
 
-The browser pages of the authorization-code and device flows are rendered
-from Jinja-style templates (`minijinja`, HTML autoescaping on). The built-in
-templates are in `crates/keystone/templates/oauth2/`; copy the ones you want
-to change into `[oauth2] templates_dir`. A page whose file is missing there
-falls back to the built-in one, so a single page can be rebranded on its own.
+The browser pages of the authorization-code and device flows are rendered from
+Jinja-style templates (`minijinja`, HTML autoescaping on). The built-in
+templates are in `crates/keystone/templates/oauth2/`; copy the ones you want to
+change into `[oauth2] templates_dir`. A page whose file is missing there falls
+back to the built-in one, so a single page can be rebranded on its own.
 
 Every template additionally receives `branding` (`product_name`, `logo_url`,
 `support_url`, `privacy_url`, `terms_url`), `locale` and the translation
 function `t("key", name=value)`. The page frame (viewport meta tag, `lang`
-attribute, stylesheet link, logo, footer) lives in `base.html`, which the
-other templates extend; override it to change all pages at once.
+attribute, stylesheet link, logo, footer) lives in `base.html`, which the other
+templates extend; override it to change all pages at once.
 
-| File                | Context variables                                                              |
-| ------------------- | ------------------------------------------------------------------------------ |
-| `login.html`        | `client.*`, `csrf_token`, `error` (optional), `action`                         |
-| `consent.html`      | `client.*`, `scopes` (list), `csrf_token`, `action`                             |
-| `device_entry.html` | `error` (optional), `prefill`, `action`                                         |
-| `device_result.html`| `granted` (bool), `client.*`                                                    |
-| `error.html`        | `message`                                                                       |
+| File                 | Context variables                                      |
+| -------------------- | ------------------------------------------------------ |
+| `login.html`         | `client.*`, `csrf_token`, `error` (optional), `action` |
+| `consent.html`       | `client.*`, `scopes` (list), `csrf_token`, `action`    |
+| `device_entry.html`  | `error` (optional), `prefill`, `action`                |
+| `device_result.html` | `granted` (bool), `client.*`                           |
+| `error.html`         | `message`                                              |
 
 `client` carries `id`, `name`, `description`, `logo_uri` (only with
-`ui_show_client_logos`), `policy_uri` and `tos_uri`; the optional ones are
-unset when the client has none.
+`ui_show_client_logos`), `policy_uri` and `tos_uri`; the optional ones are unset
+when the client has none.
 
 Keep the form field names (`csrf_token`, `username`, `password`, `decision`,
 `user_code`) and the `action` URL: the handlers depend on them.
@@ -416,8 +410,8 @@ syntax error stops Keystone from starting. Changes need a restart.
 
 ### Styling and languages
 
-The default pages ship with a small responsive stylesheet (system fonts,
-centred card, dark-mode aware, visible focus rings) served at
+The default pages ship with a small responsive stylesheet (system fonts, centred
+card, dark-mode aware, visible focus rings) served at
 `/v4/oauth2/static/style.css`. Put a `style.css` into `static_dir` to replace
 it, or link additional files from your templates.
 
@@ -425,18 +419,18 @@ Page texts come from per-locale TOML bundles, selected by the request's
 `Accept-Language` header (exact tag, then primary language, then
 `ui_default_locale`). Only `en` is built in
 (`crates/keystone/templates/oauth2/locales/en.toml`). To add a language copy
-that file to `<templates_dir>/locales/<lang>.toml` (for example `de.toml`)
-and translate the values; keys missing from a bundle fall back to English.
-The quoted keys at the end of the file translate the messages produced by the
-server (for example `"invalid username or password"`).
+that file to `<templates_dir>/locales/<lang>.toml` (for example `de.toml`) and
+translate the values; keys missing from a bundle fall back to English. The
+quoted keys at the end of the file translate the messages produced by the server
+(for example `"invalid username or password"`).
 
 Reference stylesheets and logos with `/v4/oauth2/static/<file>` (served from
 `[oauth2] static_dir`; the route answers `404` when it is not configured and
 refuses paths that leave the directory, symlinks included). Responses carry
 `Cache-Control: public, max-age=3600`. The pages are sent with
-`Content-Security-Policy: default-src 'self'; style-src 'self'; img-src 'self'
-data:; script-src 'none'; frame-ancestors 'none'`, so stylesheets and images
-must be served from the same origin and inline styles or scripts do not run.
+`Content-Security-Policy: default-src 'self'; style-src 'self'; img-src 'self' data:; script-src 'none'; frame-ancestors 'none'`,
+so stylesheets and images must be served from the same origin and inline styles
+or scripts do not run.
 
 ## Revoking sessions
 
@@ -465,14 +459,14 @@ token reuse and warn about stale signing keys and janitors.
 
 ## Production checklist
 
-- **Set `[DEFAULT] public_endpoint`** to the externally visible URL of
-  Keystone (for example `https://keystone.example.com`). It pins the issuer
-  (`iss` claim, discovery `issuer`, `token_endpoint`, `jwks_uri`, the device
-  flow `verification_uri`) so no request header can influence them, and its
-  scheme decides whether the pre-auth and device cookies carry `Secure`
-  (`https` → `Secure`, independent of `X-Forwarded-Proto`), and so does the SSO
-  session cookie. Use `https`: with an `http` endpoint all of them travel
-  unprotected and Keystone logs a warning at startup.
+- **Set `[DEFAULT] public_endpoint`** to the externally visible URL of Keystone
+  (for example `https://keystone.example.com`). It pins the issuer (`iss` claim,
+  discovery `issuer`, `token_endpoint`, `jwks_uri`, the device flow
+  `verification_uri`) so no request header can influence them, and its scheme
+  decides whether the pre-auth and device cookies carry `Secure` (`https` →
+  `Secure`, independent of `X-Forwarded-Proto`), and so does the SSO session
+  cookie. Use `https`: with an `http` endpoint all of them travel unprotected
+  and Keystone logs a warning at startup.
 - When `public_endpoint` is unset, Keystone logs an error at startup and
   `/authorize`, `/device_authorization`, `/token` and discovery answer `503`
   (`server_error`). `[oauth2] allow_host_header_issuer = true` restores the
@@ -514,16 +508,16 @@ DELETE /v4/oauth2/{domain_id}/clients/{provider_id}
 - `name` (required on create, 1-128 characters) is what users see on the login
   and consent pages instead of the raw `client_id`; users are otherwise asked to
   approve an opaque UUID, which is what consent phishing relies on. Clients
-  registered before names existed show their `provider_id`.
-  Optional display metadata follows the RFC 7591 names: `description` (up to
-  1024 characters), `logo_uri`, `policy_uri` and `tos_uri` (absolute `https://`
-  URLs without credentials) and `contacts` (up to 10 entries). On update, an
-  empty string clears `description`, `logo_uri`, `policy_uri` and `tos_uri`.
+  registered before names existed show their `provider_id`. Optional display
+  metadata follows the RFC 7591 names: `description` (up to 1024 characters),
+  `logo_uri`, `policy_uri` and `tos_uri` (absolute `https://` URLs without
+  credentials) and `contacts` (up to 10 entries). On update, an empty string
+  clears `description`, `logo_uri`, `policy_uri` and `tos_uri`.
   `GET .../clients?name=<text>` filters by case-insensitive name substring.
-- The consent page links `policy_uri` and `tos_uri`. `logo_uri` is only
-  rendered when `[oauth2] ui_show_client_logos = true`, because the browser then
-  loads the image from the client's host (the CSP `img-src` gains `https:`),
-  which tells that host who is signing in.
+- The consent page links `policy_uri` and `tos_uri`. `logo_uri` is only rendered
+  when `[oauth2] ui_show_client_logos = true`, because the browser then loads
+  the image from the client's host (the CSP `img-src` gains `https:`), which
+  tells that host who is signing in.
 
 ```json
 {
@@ -543,11 +537,12 @@ DELETE /v4/oauth2/{domain_id}/clients/{provider_id}
   }
 }
 ```
-- `token_endpoint_auth_method` is `client_secret_basic` or
-  `client_secret_post` for a confidential client and `none` for a public one
-  (`tls_client_auth` and `private_key_jwt` for SVID clients). The token endpoint
-  accepts the secret only the registered way and answers `invalid_client`
-  otherwise, so check what your relying party sends before registering it.
+
+- `token_endpoint_auth_method` is `client_secret_basic` or `client_secret_post`
+  for a confidential client and `none` for a public one (`tls_client_auth` and
+  `private_key_jwt` for SVID clients). The token endpoint accepts the secret
+  only the registered way and answers `invalid_client` otherwise, so check what
+  your relying party sends before registering it.
 - Setting `pre_authorized: true` (skips user consent for trusted first-party
   device-code clients) requires `SystemAdmin` regardless of the Tier 2
   self-service path otherwise available on this endpoint, and is rejected
@@ -560,9 +555,9 @@ DELETE /v4/oauth2/{domain_id}/clients/{provider_id}
   event carrying the number of revoked families. Pending device grants and
   pre-auth sessions of the client are not purged eagerly: they are rejected at
   redemption because the client is disabled and are removed by the expired
-  record janitor. Outstanding bearer access/id tokens remain valid until
-  natural `exp` — for immediate access-token invalidation on a compromised
-  client, use emergency signing-key rotation instead.
+  record janitor. Outstanding bearer access/id tokens remain valid until natural
+  `exp` — for immediate access-token invalidation on a compromised client, use
+  emergency signing-key rotation instead.
 - Every create/update/delete/rotate-secret call emits a CADF audit event.
 
 ## Signing key rotation
@@ -628,8 +623,8 @@ use the quorum-bypass path below instead.
 
 ### Emergency signing key rotation during quorum loss
 
-See [ADR 0028](../../adr/0028-oauth2-quorum-bypass-emergency-rotation.md) for the
-full node-local mechanism (guardrail, gossip, scope limits) shared with DEK
+See [ADR 0028](../../adr/0028-oauth2-quorum-bypass-emergency-rotation.md) for
+the full node-local mechanism (guardrail, gossip, scope limits) shared with DEK
 rotation. This section covers the OAuth2-specific commands.
 
 Requires `[local_emergency] enabled = true` on the responding node, and the Raft
@@ -687,49 +682,49 @@ ordinary emergency path's stage/confirm asymmetry); only reconciliation is.
   [Enabling the provider](#enabling-the-provider)).
 - `[DEFAULT] public_endpoint` is set to the external **https** URL. Without it
   the issuer cannot be pinned and the endpoints answer `503 server_error`.
-- TLS is terminated in front of Keystone and `[oslo_middleware]
-  enable_proxy_headers_parsing` is on, so the client IP and scheme are correct.
+- TLS is terminated in front of Keystone and
+  `[oslo_middleware] enable_proxy_headers_parsing` is on, so the client IP and
+  scheme are correct.
 - `[rate_limit_global_ip]` and `token_rate_limit_burst_size` /
   `token_rate_limit_replenish_per_minute` are sized for the expected traffic.
-- A signing-key rotation cadence is chosen (`signing_key_rotation_days`) and
-  the manual rotation runbook has been rehearsed.
+- A signing-key rotation cadence is chosen (`signing_key_rotation_days`) and the
+  manual rotation runbook has been rehearsed.
 - The emergency (dual-control) rotation has been drilled at least once.
 - The JWKS and revocation endpoints are monitored and kept highly available:
   downstream verifiers depend on them.
-- Raft quorum is monitored. While it is lost `/token` answers `503
-  temporarily_unavailable`.
+- Raft quorum is monitored. While it is lost `/token` answers
+  `503 temporarily_unavailable`.
 - The metrics endpoint is scraped and the alert rules in
-  `deploy/prometheus/alert_rules.yaml` (group `keystone_oauth2`) are loaded,
-  see [ADR 0031](../../adr/0031-prometheus-metrics.md).
+  `deploy/prometheus/alert_rules.yaml` (group `keystone_oauth2`) are loaded, see
+  [ADR 0031](../../adr/0031-prometheus-metrics.md).
 
 ## Sender-constrained tokens (DPoP)
 
 With DPoP ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449), ADR 0043) an
 access token, and the refresh token family behind it, is bound to a key the
-client holds. A stolen token is useless without that key. Binding is opt-in
-per deployment, domain or client; with `disabled` (the default) nothing
-changes.
+client holds. A stolen token is useless without that key. Binding is opt-in per
+deployment, domain or client; with `disabled` (the default) nothing changes.
 
 ### Modes and who sets them
 
-The effective mode of a request is the **strictest** of three levels
-(`disabled` < `optional` < `required`):
+The effective mode of a request is the **strictest** of three levels (`disabled`
+< `optional` < `required`):
 
-| Level  | Where                                             | Notes                                                                     |
-| ------ | ------------------------------------------------- | ------------------------------------------------------------------------- |
-| Global | `[oauth2] dpop` in `keystone.conf`                | A floor: a domain or client can raise it, never weaken it.                |
-| Domain | `GET`/`PUT /v4/oauth2/{domain_id}/settings`       | Stored in the cluster; an unset value inherits the global one.            |
-| Client | `dpop_bound_access_tokens: true` on the client    | Means `required` for that client only.                                    |
+| Level  | Where                                          | Notes                                                          |
+| ------ | ---------------------------------------------- | -------------------------------------------------------------- |
+| Global | `[oauth2] dpop` in `keystone.conf`             | A floor: a domain or client can raise it, never weaken it.     |
+| Domain | `GET`/`PUT /v4/oauth2/{domain_id}/settings`    | Stored in the cluster; an unset value inherits the global one. |
+| Client | `dpop_bound_access_tokens: true` on the client | Means `required` for that client only.                         |
 
-* `optional`: a token is bound whenever the client sends a proof; a client
-  without a proof keeps getting bearer tokens. Use it while clients are
-  being migrated.
-* `required`: `/token` rejects requests without a valid proof, and
-  `/userinfo` rejects unbound access tokens.
+- `optional`: a token is bound whenever the client sends a proof; a client
+  without a proof keeps getting bearer tokens. Use it while clients are being
+  migrated.
+- `required`: `/token` rejects requests without a valid proof, and `/userinfo`
+  rejects unbound access tokens.
 
 Anything but `disabled` needs `[mapping] cluster_salt` (the nonces are derived
-from it) and `[DEFAULT] public_endpoint` (the proof is bound to the external
-URL of the endpoint, not to the internal listener address).
+from it) and `[DEFAULT] public_endpoint` (the proof is bound to the external URL
+of the endpoint, not to the internal listener address).
 
 ```
 PUT /v4/oauth2/{domain_id}/settings
@@ -737,18 +732,17 @@ PUT /v4/oauth2/{domain_id}/settings
 ```
 
 A domain `manager` can **raise** the mode of the own domain. Lowering it, or
-setting it below the global mode, needs `admin`, so a compromised domain
-manager cannot switch DPoP off. Every change emits an
-`oauth2/domain_settings_changed` audit event carrying the old and the new
-mode. A change takes effect at once on the node that handled it. The other
-nodes cache the mode of a domain for up to 5 seconds, so raising it is
-enforced everywhere within that time and lowering it is as late. If the
-stored mode changed while the request was being decided, the answer is
-`409 Conflict` and nothing is written. Unknown fields in the body are
+setting it below the global mode, needs `admin`, so a compromised domain manager
+cannot switch DPoP off. Every change emits an `oauth2/domain_settings_changed`
+audit event carrying the old and the new mode. A change takes effect at once on
+the node that handled it. The other nodes cache the mode of a domain for up to 5
+seconds, so raising it is enforced everywhere within that time and lowering it
+is as late. If the stored mode changed while the request was being decided, the
+answer is `409 Conflict` and nothing is written. Unknown fields in the body are
 rejected.
 
-Switching a domain to `required` does not end existing sessions: a refresh
-token family that was issued unbound is refused at its next refresh with
+Switching a domain to `required` does not end existing sessions: a refresh token
+family that was issued unbound is refused at its next refresh with
 `invalid_grant`, with or without a proof, and the client signs in again with a
 key. (A proof cannot bind such a family: whoever holds the unbound token could
 otherwise bind it to a key of their own.) A family that **is** bound needs a
@@ -759,30 +753,29 @@ proof on every refresh whatever the mode is now.
 Every `/token` request carries a `DPoP` proof header. The server answers the
 first proof with `400 use_dpop_nonce` and a `DPoP-Nonce` header; the client
 retries once with that nonce in a new proof. A successful response with
-`token_type: DPoP` means the token is bound; `Bearer` means it is not. A
-proof is never reused, and a proof signed by a key other than the one a
-refresh token family is bound to **revokes the family** (suspected theft),
-while a missing, stale or replayed proof is only a rejected request.
+`token_type: DPoP` means the token is bound; `Bearer` means it is not. A proof
+is never reused, and a proof signed by a key other than the one a refresh token
+family is bound to **revokes the family** (suspected theft), while a missing,
+stale or replayed proof is only a rejected request.
 
 A bound token is used as `Authorization: DPoP <token>` with a new proof (that
-carries the hash of the token) in the `DPoP` header. Presenting it as
-`Bearer` is rejected, and so is a proof next to an unbound token.
+carries the hash of the token) in the `DPoP` header. Presenting it as `Bearer`
+is rejected, and so is a proof next to an unbound token.
 
 ### Resource servers
 
-* Keystone's own `/userinfo` applies the rule above and answers failures with
+- Keystone's own `/userinfo` applies the rule above and answers failures with
   `WWW-Authenticate: DPoP error="invalid_token"` or
-  `error="invalid_dpop_proof"`, listing the accepted algorithms in `algs`;
-  that includes a request made with the `DPoP` scheme and an unusable token.
-  A missing `openid` scope (`403`) is reported only to a presenter that has
-  passed the binding check, so a holder of a bound token without its key
-  learns nothing about the token. Proofs are throttled per key in a pool of
-  their own, apart from `/token`, with the same quota
-  (`token_rate_limit_*`).
-* `/introspect` reports a bound token with `token_type: DPoP` and
-  `cnf: {"jkt": ...}`; the introspecting service decides whether it saw a
-  proof from that key.
-* The discovery document advertises `dpop_signing_alg_values_supported`
+  `error="invalid_dpop_proof"`, listing the accepted algorithms in `algs`; that
+  includes a request made with the `DPoP` scheme and an unusable token. A
+  missing `openid` scope (`403`) is reported only to a presenter that has passed
+  the binding check, so a holder of a bound token without its key learns nothing
+  about the token. Proofs are throttled per key in a pool of their own, apart
+  from `/token`, with the same quota (`token_rate_limit_*`).
+- `/introspect` reports a bound token with `token_type: DPoP` and
+  `cnf: {"jkt": ...}`; the introspecting service decides whether it saw a proof
+  from that key.
+- The discovery document advertises `dpop_signing_alg_values_supported`
   (`ES256`, `RS256`) while DPoP is enabled for the domain, and `dpop_required`
   for the effective domain mode. A verifier must reject the **unbound** tokens
   of an issuer with `dpop_required: true`, or a token issued before the switch
@@ -790,30 +783,30 @@ carries the hash of the token) in the `DPoP` header. Presenting it as
   (`openstack_keystone_core::oauth2_client::dpop_required::DpopRequiredCache`)
   keeps the flag for 60 seconds and fails closed: when the value is older and
   the document cannot be fetched, the request is rejected.
-* `/revoke` of a bound token needs no proof; the client is authenticated by
-  its credentials.
+- `/revoke` of a bound token needs no proof; the client is authenticated by its
+  credentials.
 
 ### Limits
 
-* The proof replay cache is per node and in memory. A proof can be replayed
-  against another node inside its lifetime (`dpop_proof_lifetime_seconds`);
-  the method and URL binding and the short lifetime bound the damage, and the
-  nonce at `/token` closes it there.
-* The replay cache is bounded (`dpop_replay_cache_max_entries`, per key
+- The proof replay cache is per node and in memory. A proof can be replayed
+  against another node inside its lifetime (`dpop_proof_lifetime_seconds`); the
+  method and URL binding and the short lifetime bound the damage, and the nonce
+  at `/token` closes it there.
+- The replay cache is bounded (`dpop_replay_cache_max_entries`, per key
   `dpop_replay_cache_max_entries_per_key`) and never evicts a live entry,
   because evicting would let the proof be replayed. A client that gets past
   client authentication can still fill it with proofs from freshly generated
-  keys; the per-IP limiter bounds the rate, and while the cache is full
-  requests get `429` with `Retry-After` until entries age out (at most one
-  proof lifetime). Watch for the `DPoP replay cache refused a proof` warning
-  and size the cache for the expected token request rate. At `/userinfo` only
-  the key the token is bound to may use the cache.
-* Service grants and on-behalf-of tokens are authenticated by the SPIFFE ID of
-  the acting service and are not DPoP-bound; `required` does not apply to
-  them, the SPIFFE ID is their constraint. They are refused if they carry
-  a `cnf` claim, and so is a DPoP-bound `subject_token` at the token exchange
-  endpoint: a bound token cannot be traded for an unbound one.
-* Fernet tokens and Horizon cookie sessions are not covered.
+  keys; the per-IP limiter bounds the rate, and while the cache is full requests
+  get `429` with `Retry-After` until entries age out (at most one proof
+  lifetime). Watch for the `DPoP replay cache refused a proof` warning and size
+  the cache for the expected token request rate. At `/userinfo` only the key the
+  token is bound to may use the cache.
+- Service grants and on-behalf-of tokens are authenticated by the SPIFFE ID of
+  the acting service and are not DPoP-bound; `required` does not apply to them,
+  the SPIFFE ID is their constraint. They are refused if they carry a `cnf`
+  claim, and so is a DPoP-bound `subject_token` at the token exchange endpoint:
+  a bound token cannot be traded for an unbound one.
+- Fernet tokens and Horizon cookie sessions are not covered.
 
 ## Downstream control-plane enforcement (Nova/Neutron/etc.)
 
@@ -892,17 +885,19 @@ access tokens (see the user guide). Operationally:
   presenting another client's refresh token gets `200` (no oracle) but a
   `failure` audit event is recorded.
 - Access-token revocation writes the `jti` to the same per-domain revocation
-  list that emergency rotation uses (`/jwks/revocation`), so it is only
-  enforced by services that fetch that list (see "Downstream control-plane
-  enforcement"), after the list's 60s cache TTL. Entries are dropped once the
-  token's `exp` passes.
+  list that emergency rotation uses (`/jwks/revocation`), so it is only enforced
+  by services that fetch that list (see "Downstream control-plane enforcement"),
+  after the list's 60s cache TTL. Entries are dropped once the token's `exp`
+  passes.
 - The endpoint is rate limited per client (`token_rate_limit_*`) and per source
   IP (global IP limiter) before any token lookup.
-- OIDC access tokens carry a private `fid` claim (the refresh family id; tokens issued before it was renamed carry it as `sid`, which revocation still accepts). The `sid` claim of id and logout tokens is the SSO session.
-  Revoking such an access token also revokes that family. The reverse does not
-  hold: revoking a refresh token does not revoke access tokens already minted
-  from its family (the list is keyed by `jti`; the server does not track
-  access tokens per family).
+- OIDC access tokens carry a private `fid` claim (the refresh family id; tokens
+  issued before it was renamed carry it as `sid`, which revocation still
+  accepts). The `sid` claim of id and logout tokens is the SSO session. Revoking
+  such an access token also revokes that family. The reverse does not hold:
+  revoking a refresh token does not revoke access tokens already minted from its
+  family (the list is keyed by `jti`; the server does not track access tokens
+  per family).
 - Writes to the per-domain JTI list use optimistic concurrency with bounded
   retries, so concurrent revocations (or a revocation racing an emergency
   rotation) do not lose entries; under sustained contention the call fails with
@@ -911,8 +906,8 @@ access tokens (see the user guide). Operationally:
 ## Introspection for high-criticality services (RFC 7662)
 
 Offline JWT verification cannot see a revocation until the service next
-refreshes `/jwks/revocation` (and an un-listed token stays valid until `exp`).
-A service that cannot accept that window for its most sensitive operations
+refreshes `/jwks/revocation` (and an un-listed token stays valid until `exp`). A
+service that cannot accept that window for its most sensitive operations
 (deleting volumes, changing quotas, ...) should validate the presented token
 with the back-channel endpoint instead:
 
@@ -924,7 +919,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<access or refresh token>&token_type_hint=access_token
 ```
 
-- **Who may call it:** an enabled *confidential* client of the same domain,
+- **Who may call it:** an enabled _confidential_ client of the same domain,
   authenticated exactly as on `/token` (`client_secret_basic` or
   `client_secret_post`). Public clients get `401 invalid_client`. No dedicated
   capability flag is needed: register the resource server as an ordinary
@@ -937,16 +932,16 @@ token=<access or refresh token>&token_type_hint=access_token
   carries `openstack_context` (user, scope and roles) and `delegation_context`,
   the authorization data the caller will act on. Refresh tokens return
   `client_id`, `sub`, `scope`, `exp` and `iat`.
-- **Anything else** (unknown, malformed, expired, revoked, spent, bad
-  signature, token of another domain) is `200 {"active": false}`; the response
-  never says why.
-- Access tokens are checked against the live JTI revocation list (no cache),
-  so a token revoked through RFC 7009 or emergency rotation is inactive
+- **Anything else** (unknown, malformed, expired, revoked, spent, bad signature,
+  token of another domain) is `200 {"active": false}`; the response never says
+  why.
+- Access tokens are checked against the live JTI revocation list (no cache), so
+  a token revoked through RFC 7009 or emergency rotation is inactive
   immediately. Refresh tokens are active only while the record exists, is not
   spent or revoked, and neither the token nor its family has expired.
-- If the revocation list or the refresh-token store is unavailable the
-  endpoint answers `500` rather than risk reporting a revoked token as active;
-  treat that as "deny".
+- If the revocation list or the refresh-token store is unavailable the endpoint
+  answers `500` rather than risk reporting a revoked token as active; treat that
+  as "deny".
 - The endpoint is rate limited per client (`token_rate_limit_*`) and per source
   IP before any lookup, responses are `Cache-Control: no-store`, and every call
   emits a CADF `read` audit event initiated by the calling client. Discovery
@@ -963,15 +958,16 @@ format parity → OP goes live → machine identity migration → human flow mig
 → Fernet sunset). Key operational gate: a service may only prefer JWTs over
 falling through to Fernet once its operator has explicitly accepted the
 15-minute stateless revocation window (or wired back-channel introspection for
-high-criticality operations, see "Introspection for high-criticality services") — record that acceptance in your deployment's
-migration runbook.
+high-criticality operations, see "Introspection for high-criticality services")
+— record that acceptance in your deployment's migration runbook.
 
 ## Upgrading to the absolute refresh-token lifetime
 
-- **Existing refresh families** (issued before `refresh_token_absolute_lifetime_days`
-  existed) carry no cap. On their first rotation after the upgrade they are
-  backfilled with `now + refresh_token_absolute_lifetime_days`, so they are
-  capped from then on rather than staying uncapped forever.
+- **Existing refresh families** (issued before
+  `refresh_token_absolute_lifetime_days` existed) carry no cap. On their first
+  rotation after the upgrade they are backfilled with
+  `now + refresh_token_absolute_lifetime_days`, so they are capped from then on
+  rather than staying uncapped forever.
 - **Rolling upgrades of a Raft cluster:** `create_refresh_token` commands now
   carry a `family_expires_at` field. Nodes still running the old version cannot
   apply them, so upgrade all nodes before serving refresh-token traffic from the
@@ -981,11 +977,11 @@ migration runbook.
   `user_deleted`, `user_disabled`, `user_domain_changed`, `password_changed`,
   `domain_disabled`, `domain_deleted`).
 - Disabling or deleting a user, changing a user's password, or disabling or
-  deleting a domain revokes the affected refresh families right away (one
-  audit event per family) and drops pending authorization and device flows
-  for that user or domain, matching the v3 token revocation on the same
-  events. Disabling a user or domain is now audited as `disable` and a
-  password change as `password_change` instead of `update`.
+  deleting a domain revokes the affected refresh families right away (one audit
+  event per family) and drops pending authorization and device flows for that
+  user or domain, matching the v3 token revocation on the same events. Disabling
+  a user or domain is now audited as `disable` and a password change as
+  `password_change` instead of `update`.
 
 ## Known gaps
 
@@ -993,24 +989,24 @@ migration runbook.
   Auto-populating the revocation list from a time window against the audit trail
   needs a queryable audit-log store that does not exist yet.
 - Quorum-bypass local-emergency rotation
-  ([ADR 0028](../../adr/0028-oauth2-quorum-bypass-emergency-rotation.md), gap noted
-  in ADR 0026 §3) is implemented — see "Emergency signing key rotation during
-  quorum loss" above. Deliberate scope limits: no cross-node broadcast to clear
-  a superseded candidate, no unattended reconciliation sweep, per-node (not
-  cluster-wide) reconciliation.
+  ([ADR 0028](../../adr/0028-oauth2-quorum-bypass-emergency-rotation.md), gap
+  noted in ADR 0026 §3) is implemented — see "Emergency signing key rotation
+  during quorum loss" above. Deliberate scope limits: no cross-node broadcast to
+  clear a superseded candidate, no unattended reconciliation sweep, per-node
+  (not cluster-wide) reconciliation.
 
 ## Troubleshooting
 
-| Symptom                                                                       | Likely cause                                                                                                                     |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `/jwks` or `/.well-known/openid-configuration` returns 404                    | Domain has no signing key — run `keystone-manage oauth2 signing-key ensure --domain <id>`                                        |
+| Symptom                                                                                                                                      | Likely cause                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `/jwks` or `/.well-known/openid-configuration` returns 404                                                                                   | Domain has no signing key — run `keystone-manage oauth2 signing-key ensure --domain <id>`                                                 |
 | `503 server_error` on `/authorize`, `/device_authorization`, `/token` or discovery ("issuer mismatch" / issuer differs between environments) | `[DEFAULT] public_endpoint` is not set — set it to the external URL; the issuer is otherwise not pinned and the endpoints refuse to serve |
-| `429` on `/token`                                                             | Rate limit hit — see `token_rate_limit_*` config                                                                                 |
-| `429` on `/authorize`, `/device`, `/device/login`, or `/device_authorization` | Global per-IP limiter hit — see `[rate_limit_global_ip]`                                                                         |
-| `signing-key confirm-rotate` fails with "rotation not found/expired"          | The 15-minute confirmation window elapsed and the rotation auto-aborted; re-run `signing-key rotate --emergency`                 |
-| Downstream service rejects all OP tokens after Keystone/network blip          | Expected fail-closed behavior — check JWKS/revocation endpoint reachability from the service                                     |
-| `signing-key rotate --local-quorum-bypass` refused                            | `[local_emergency] enabled = false` on that node, or leader has not been unknown long enough (`leaderless_grace_period_seconds`) |
-| `signing-key local-emergency reconcile` fails with dual-control error                 | Confirming operator matches the one who staged the candidate — use a different operator                                          |
-| `400 use_dpop_nonce` on `/token`                                              | Expected on the first request; retry once with the `DPoP-Nonce` header value in a new proof                                      |
-| `401 invalid_dpop_proof` on `/token` or `/userinfo`                           | Proof has the wrong `htm`/`htu`, is stale or replayed, lacks `ath`, or `public_endpoint` differs from the URL the client signed |
-| Bound token rejected as `Bearer`                                              | Expected: send `Authorization: DPoP <token>` together with a proof                                                               |
+| `429` on `/token`                                                                                                                            | Rate limit hit — see `token_rate_limit_*` config                                                                                          |
+| `429` on `/authorize`, `/device`, `/device/login`, or `/device_authorization`                                                                | Global per-IP limiter hit — see `[rate_limit_global_ip]`                                                                                  |
+| `signing-key confirm-rotate` fails with "rotation not found/expired"                                                                         | The 15-minute confirmation window elapsed and the rotation auto-aborted; re-run `signing-key rotate --emergency`                          |
+| Downstream service rejects all OP tokens after Keystone/network blip                                                                         | Expected fail-closed behavior — check JWKS/revocation endpoint reachability from the service                                              |
+| `signing-key rotate --local-quorum-bypass` refused                                                                                           | `[local_emergency] enabled = false` on that node, or leader has not been unknown long enough (`leaderless_grace_period_seconds`)          |
+| `signing-key local-emergency reconcile` fails with dual-control error                                                                        | Confirming operator matches the one who staged the candidate — use a different operator                                                   |
+| `400 use_dpop_nonce` on `/token`                                                                                                             | Expected on the first request; retry once with the `DPoP-Nonce` header value in a new proof                                               |
+| `401 invalid_dpop_proof` on `/token` or `/userinfo`                                                                                          | Proof has the wrong `htm`/`htu`, is stale or replayed, lacks `ath`, or `public_endpoint` differs from the URL the client signed           |
+| Bound token rejected as `Bearer`                                                                                                             | Expected: send `Authorization: DPoP <token>` together with a proof                                                                        |

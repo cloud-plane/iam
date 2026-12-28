@@ -214,7 +214,7 @@ policy-gated query parameters (`role.id` alone, or no parameters at all, or
   deployment owns that. This is not limited to `GET /v3/role_assignments`:
   every scoped-token issue path
   (`resolve_project_default_roles`/`resolve_domain_roles`/`resolve_system_roles`
-  in `crates/core/src/auth.rs`) calls `list_assignments` with
+  in `crates/core/src/auth/roles.rs`) calls `list_assignments` with
   `effective = true`, which on this driver is a `batch-check` against the
   model with no Keystone-side group expansion (the SQL driver expands
   `list_groups_of_user` itself before querying). **A deployment that switches

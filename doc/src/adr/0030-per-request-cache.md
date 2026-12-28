@@ -51,7 +51,7 @@ by hand.
 
 ### Why not thread an explicit cache parameter through every call
 
-`ExecutionContext<'a>` (`crates/core/src/auth.rs:548`) is the object passed by
+`ExecutionContext<'a>` (`crates/core/src/auth/execution_context.rs`) is the object passed by
 reference into every provider trait method
 (`crates/core/src/identity/provider_api.rs` and the equivalent `provider_api.rs`
 in every other domain crate). It looks like the natural place to hang a cache

@@ -35,7 +35,7 @@ All extensibility in `keystone-rs` today is resolved at **compile time**:
   crate, a Cargo dependency edit, and a full rebuild + redeploy of the binary
   across the cluster.
 - Authentication _methods_ are a closed Rust enum, `AuthenticationContext`
-  (`crates/core-types/src/auth.rs:1169`), with variants `Password`, `Admin`,
+  (`crates/core-types/src/auth/method.rs`), with variants `Password`, `Admin`,
   `Token`, `ApplicationCredential`, `Oidc`, `K8s`, `Trust`, `WebauthN`,
   `Mapping`. `crates/core/src/api/auth.rs` matches this enum exhaustively to
   build a `SecurityContext`. The `[auth] methods` config value
@@ -388,7 +388,7 @@ the plugin's configured `valid_since` cutoff - see "Plugin Version Binding"
 below.
 
 which flows through the existing `ValidatedSecurityContext::new_for_scope()`
-pipeline (`crates/core/src/auth.rs:79-181`) unchanged - a plugin-authenticated
+pipeline (`crates/core/src/auth.rs`) unchanged - a plugin-authenticated
 principal is validated (enabled checks, expiry, effective-role calculation)
 exactly like any other `IdentityInfo::User`.
 
@@ -416,7 +416,7 @@ enum MappingResponse {
 
 `AuthenticationContext` is not extended for this mode - a successful
 `mapping`-mode login produces the existing `Mapping(MappingContext)` variant
-(`crates/core-types/src/auth.rs:1200`), because the Mapping Engine, not the
+(`crates/core-types/src/auth/method.rs`), because the Mapping Engine, not the
 plugin, made the decision. Mechanically:
 
 1. ADR 0020's `IdentitySource` enum

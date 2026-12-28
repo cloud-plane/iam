@@ -423,7 +423,7 @@ mod tests {
         #[tokio::test]
         async fn caller_with_no_roles_is_denied() {
             let status = update_request(
-                member_vsc("u1", "p1", &[]),
+                member_vsc("u1", "p1", &["unrelated"]),
                 provider_with_credential("u1", None),
             )
             .await;

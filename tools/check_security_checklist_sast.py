@@ -50,8 +50,8 @@ CRITICAL_FUNCTIONS = [
         REPO_ROOT / "crates/core/src/token/service.rs",
         "async fn build_authz_info_from_fernet_token(",
     ),
-    (REPO_ROOT / "crates/core-types/src/auth.rs", "pub fn validate_scope_boundaries("),
-    (REPO_ROOT / "crates/core/src/auth.rs", "async fn calculate_effective_roles("),
+    (REPO_ROOT / "crates/core-types/src/auth/context/boundaries.rs", "pub fn validate_scope_boundaries("),
+    (REPO_ROOT / "crates/core/src/auth/roles.rs", "async fn calculate_effective_roles("),
 ]
 
 TARGET_ENUMS = ("AuthenticationContext::", "ScopeInfo::")

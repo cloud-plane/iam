@@ -1488,6 +1488,11 @@ mod access_rules {
                 },
             })
             .unwrap();
+        security_context.set_effective_roles(vec![openstack_keystone_core_types::role::RoleRef {
+            domain_id: None,
+            id: "role".to_string(),
+            name: Some("member".to_string()),
+        }]);
         ValidatedSecurityContext::test_new(security_context)
     }
 

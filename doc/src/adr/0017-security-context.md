@@ -165,7 +165,7 @@ gate cannot be bypassed.
 
 ### `fully_resolved()` Semantics
 
-The `SecurityContext::fully_resolved()` gate at `core-types/src/auth.rs:581`
+The `SecurityContext::fully_resolved()` gate at `core-types/src/auth/context.rs`
 enforces:
 
 - `authorization` is `None` — returns `Err(SecurityContextNotResolved)`:
@@ -173,7 +173,9 @@ enforces:
 - `authorization` is `Some(AuthzInfo { scope: Unscoped, roles: None })` —
   passes: unscoped is valid with no roles
 - `authorization` is `Some(AuthzInfo { scope: Scoped, roles: None })` — returns
-  `Err(SecurityContextNotResolved)`: scoped authorization must have roles
+  `Err(SecurityContextNotResolved)`: scoped authorization must have roles. An
+  empty role list is rejected the same way. Admin-interface contexts
+  (`is_admin`) are exempt
 - `authorization` is `Some(AuthzInfo { scope: _, roles: Some(_) })` — passes:
   roles are populated
 
@@ -206,7 +208,7 @@ both propagate the authorization into the resulting context:
 
 ### Effective Role Calculation
 
-`calculate_effective_roles()` in `core/src/auth.rs` is a private, read-only
+`calculate_effective_roles()` in `core/src/auth/roles.rs` is a private, read-only
 function that queries the assignment provider for effective role assignments
 based on the scope type. It takes `&SecurityContext` (immutable reference) and
 returns `Vec<RoleRef>`. The caller then sets roles via
@@ -244,7 +246,7 @@ potentially narrow the role set.
 
 ### Scope Boundary Validation
 
-`SecurityContext::validate_scope_boundaries(scope)` at `core-types/src/auth.rs`
+`SecurityContext::validate_scope_boundaries(scope)` at `core-types/src/auth/context/boundaries.rs`
 validates whether the authentication context permits a requested scope type. It
 does NOT verify role ownership — only whether the auth method and any token
 restrictions allow the target scope. Returns `ScopeNotAllowed` on violation.

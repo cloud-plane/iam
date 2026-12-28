@@ -312,8 +312,11 @@ mod tests {
 
         #[tokio::test]
         async fn caller_with_no_roles_is_denied() {
-            let status =
-                delete_request(member_vsc("u1", "p1", &[]), provider_with_credential(None)).await;
+            let status = delete_request(
+                member_vsc("u1", "p1", &["unrelated"]),
+                provider_with_credential(None),
+            )
+            .await;
             assert_eq!(status, StatusCode::FORBIDDEN);
         }
 

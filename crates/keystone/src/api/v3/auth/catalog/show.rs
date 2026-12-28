@@ -147,7 +147,11 @@ mod tests {
         ] {
             let authz = AuthzInfoBuilder::default()
                 .scope(scope)
-                .roles(Vec::<RoleRef>::new())
+                .roles(vec![RoleRef {
+                    domain_id: None,
+                    id: "role".into(),
+                    name: Some("unrelated".into()),
+                }])
                 .build()
                 .unwrap();
             let sc = SecurityContext::test_build()
