@@ -364,7 +364,7 @@ requirement of the design.
 
 Token issuance resolves a scope's roles through the target's driver:
 `resolve_domain_roles`, `resolve_project_default_roles`, `resolve_project_roles`
-and `resolve_trust_roles` in `crates/core/src/auth.rs` all call
+and `resolve_trust_roles` under `crates/core/src/auth/roles*` all call
 `list_role_assignments` with a target and `effective: true`. A principal who can
 write a domain's `assignment/driver` moves that domain's role resolution to a
 different backend.

@@ -358,7 +358,8 @@ mod tests {
 
         #[tokio::test]
         async fn caller_with_no_roles_is_denied() {
-            let status = show_request(domain_scoped_vsc("domain-a", &[]), "domain-a").await;
+            let status =
+                show_request(domain_scoped_vsc("domain-a", &["unrelated"]), "domain-a").await;
             assert_eq!(status, StatusCode::FORBIDDEN);
         }
 

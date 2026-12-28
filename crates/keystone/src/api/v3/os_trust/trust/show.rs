@@ -305,7 +305,7 @@ mod tests {
         #[tokio::test]
         async fn trustor_viewing_own_trust_is_allowed() {
             assert_eq!(
-                show_status(member_vsc("trustor", "p1", &[])).await,
+                show_status(member_vsc("trustor", "p1", &["unrelated"])).await,
                 StatusCode::OK
             );
         }
@@ -313,7 +313,7 @@ mod tests {
         #[tokio::test]
         async fn trustee_viewing_delegated_trust_is_allowed() {
             assert_eq!(
-                show_status(member_vsc("trustee", "p1", &[])).await,
+                show_status(member_vsc("trustee", "p1", &["unrelated"])).await,
                 StatusCode::OK
             );
         }

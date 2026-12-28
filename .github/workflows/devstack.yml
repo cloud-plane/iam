@@ -743,7 +743,7 @@ jobs:
         # crates/api-types/src/error_conv.rs). No code change was needed
         # for the mapping itself:
         # ValidatedSecurityContext::new_for_scope's `AuthenticationContext::
-        # Mapping` arm (crates/core/src/auth.rs) already upgrades an
+        # Mapping` arm (crates/core/src/auth/validate/mapping.rs) already upgrades an
         # is_system rule's Unscoped scope to System("all") generically, for
         # any mapping-authenticated source. This just wires up a minimal
         # global ruleset: nova-api's own control-plane SVID (exact

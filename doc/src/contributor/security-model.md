@@ -168,7 +168,7 @@ bounding it would inherit the trustee's _full_ project roles (OSSA-2026-005 /
 CVE-2026-33551). **Where:** `calculate_effective_roles()` routes
 `AuthenticationContext::Trust` under `ScopeInfo::Project` through
 `resolve_trust_roles()`; app-cred roles are intersected in
-`resolve_project_default_roles()` (`crates/core/src/auth.rs`).
+`resolve_project_default_roles()` (`crates/core/src/auth/roles.rs`).
 
 A Trust presented on a plain `Project` scope is legal at the boundary layer only
 for the trust's **own** bound project, _and_ only when the
@@ -176,7 +176,7 @@ for the trust's **own** bound project, _and_ only when the
 from a presented bearer token (`token.is_none()`):
 `validate_scope_boundaries()`'s `Project` arm mirrors the
 `ApplicationCredential` arm and checks `trust.project_id == project.id` **and**
-`token.is_none()` (`crates/core-types/src/auth.rs`), rather than rejecting
+`token.is_none()` (`crates/core-types/src/auth/context/boundaries.rs`), rather than rejecting
 Trust-on-Project outright. Earlier, that arm rejected the combination
 unconditionally, which made this invariant's "Trust presented on a plain Project
 scope" premise unreachable — any EC2 credential minted under a trust would fail
@@ -200,13 +200,14 @@ Fernet token) and requesting a project scope is rejected: trust tokens can never
 be used to mint another token, matching the existing `TrustProject`-arm
 rejection of trust-from-trust renewal and closing the equivalent escape hatch on
 the `Project` arm. See
-`test_new_for_scope_delegated_roles_never_exceed_delegation_matrix` and
+`test_new_for_scope_delegated_roles_never_exceed_delegation_matrix` in
+`crates/core/src/auth/tests.rs` and
 `test_new_for_scope_trust_on_foreign_project_rejected` in
-`crates/core/src/auth.rs` for end-to-end coverage through `new_for_scope()` (not
+`crates/core/src/auth/validate/trust/tests.rs` for end-to-end coverage through `new_for_scope()` (not
 just `calculate_effective_roles()` in isolation) across both
 Trust-on-`TrustProject` and Trust-on-`Project`, plus the negative case for a
 different project; `test_validate_scope_boundarires_trust` in
-`crates/core-types/src/auth.rs` covers the `token: Some(_)` reauth-rejection
+`crates/core-types/src/auth/tests/boundaries.rs` covers the `token: Some(_)` reauth-rejection
 case directly.
 
 Making that shape reachable exposed a second, more serious gap one layer down:
@@ -238,7 +239,7 @@ be re-scoped to a different trust; token restrictions block domain/system/trust/
 unscoped and pin project scope to the restriction's project. **Why:** prevents a
 narrow auth method from being broadened via a request-supplied scope. **Where:**
 `SecurityContext::validate_scope_boundaries()`
-(`crates/core-types/src/auth.rs`), invoked from `new_for_scope()` when the
+(`crates/core-types/src/auth/context/boundaries.rs`), invoked from `new_for_scope()` when the
 requested scope differs from the context's existing scope, and unconditionally
 (via `set_authorization_scope()`) when no scope is set yet. **Caveat:**
 re-presenting an _already-validated_ token with its stored scope unchanged
@@ -336,7 +337,7 @@ unbound event is a denial of service against unrelated users; no event plus a
 cached role set would be a privilege that outlives its revocation. Both are
 avoided only while roles are never trusted from the token payload. **Where:**
 `crates/core/src/assignment/service.rs` (`revoke_grant`),
-`crates/core/src/auth.rs` (`calculate_effective_roles`),
+`crates/core/src/auth/roles.rs` (`calculate_effective_roles`),
 `crates/assignment-driver-sql/src/lib.rs` (`list_assignments`, user to groups
 expansion). There is intentionally no config switch to restore the broad event;
 see [ADR 9](../adr/0009-auth-token-revoke.md).

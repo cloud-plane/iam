@@ -7,7 +7,9 @@
 # (see .github/workflows/mutants.yml), not as a required CI gate.
 examine_globs = [
     "crates/core-types/src/auth.rs",
+    "crates/core-types/src/auth/**/*.rs",
     "crates/core/src/auth.rs",
+    "crates/core/src/auth/**/*.rs",
     "crates/core/src/policy.rs",
 ]
 test_package = ["openstack-keystone-core", "openstack-keystone-core-types"]
@@ -40,7 +42,7 @@ exclude_re = [
     # `expires_at` exactly equals the `Utc::now()` read inside the
     # function under test, which is not reachable without injecting a
     # clock -- a real request can never land on that exact instant.
-    "crates/core/src/auth\\.rs:144:50: replace < with .* in ValidatedSecurityContext::new_for_scope",
+    "crates/core/src/auth/validate\\.rs:.*replace < with <= in validate_application_credential",
     # `expiry < now` vs `expiry <= now` in the top-of-function token-expiry
     # check: `now` is captured once into a local, but killing the `<=`
     # mutant still needs a test where `expires_at` exactly equals that
@@ -48,22 +50,22 @@ exclude_re = [
     # -- same unreachable-boundary problem as the app-cred expiry mutant
     # above. The `==` mutant at this same site IS killed
     # (test_new_for_scope_expired_token_fails uses a clearly-past expiry).
-    "crates/core/src/auth\\.rs:128:57: replace < with <= in ValidatedSecurityContext::new_for_scope",
+    "crates/core/src/auth\\.rs:.*replace < with <= in ValidatedSecurityContext::new_for_scope",
     # SecurityContextTestingBuilder is test-only fixture infrastructure,
     # not production logic; mutating its `expires_at` setter to a no-op
     # would just make dependent tests build a context without the
     # expiry they asked for, which is a fixture bug, not a security
     # invariant this gate is meant to protect.
-    "crates/core-types/src/auth\\.rs:357:9: replace SecurityContextTestingBuilder::expires_at -> Self with Default::default\\(\\)",
+    "crates/core-types/src/auth/context/testing\\.rs:.*replace SecurityContextTestingBuilder::expires_at -> Self with Default::default\\(\\)",
     # `expires_at < Utc::now()` vs `<=` in `is_expired()`: same clock-
     # injection problem as the app-cred expiry mutant above -- killing
     # it needs `expires_at` to equal the live `Utc::now()` read inside
     # the function under test, which isn't reachable from a test.
-    "crates/core-types/src/auth\\.rs:688:53: replace < with <= in SecurityContext::is_expired",
+    "crates/core-types/src/auth/context\\.rs:.*replace < with <= in SecurityContext::is_expired",
     # Equivalent mutant, not a coverage gap: `test_build()`'s entire body
     # already is `SecurityContextTestingBuilder::default()`, and the
     # struct derives `Default` -- replacing the body with
     # `Default::default()` produces byte-for-byte identical behavior, so
     # no test can ever distinguish the two.
-    "crates/core-types/src/auth\\.rs:631:9: replace SecurityContext::test_build -> SecurityContextTestingBuilder with Default::default\\(\\)",
+    "crates/core-types/src/auth/context/testing\\.rs:.*replace SecurityContext::test_build -> SecurityContextTestingBuilder with Default::default\\(\\)",
 ]

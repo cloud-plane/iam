@@ -570,7 +570,7 @@ pub enum MappingEngineError {
 
 ```
 
-### 5.6. Real-Time Effective Role Calculation Core (`core/src/auth.rs`)
+### 5.6. Real-Time Effective Role Calculation Core (`core/src/auth/roles.rs`)
 
 During token verification, `calculate_effective_roles` reconstructs the
 authorization context from the shadow registry. The algorithm:

@@ -392,7 +392,7 @@ mod tests {
         #[tokio::test]
         async fn trustor_creating_own_trust_is_allowed() {
             let status = create_request_status(
-                member_vsc("trustor", "p1", &[]),
+                member_vsc("trustor", "p1", &["unrelated"]),
                 create_request_for("trustor", None),
                 allowing_provider(),
             )

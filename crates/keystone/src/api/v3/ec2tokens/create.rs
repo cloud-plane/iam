@@ -731,7 +731,11 @@ mod tests {
         #[tokio::test]
         async fn no_roles_caller_is_denied() {
             assert_eq!(
-                create_status(member_vsc("svc1", "p1", &[]), Provider::mocked_builder()).await,
+                create_status(
+                    member_vsc("svc1", "p1", &["unrelated"]),
+                    Provider::mocked_builder()
+                )
+                .await,
                 StatusCode::FORBIDDEN
             );
         }

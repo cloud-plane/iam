@@ -49,13 +49,13 @@ without a cross-continent dependency. Constraints:
   partition is closed under the hierarchy.
 - Token validation and authentication need records that are local today:
   - the **domain**: auth validation fetches the user's domain
-    (`core/src/auth.rs:123`, `DomainNotFound` otherwise), token scope building
+    (`core/src/auth.rs`, `DomainNotFound` otherwise), token scope building
     fetches project and user domains (`core/src/token/service.rs:135,426`),
-    trust checks read `get_domain_enabled` (`auth.rs:245`);
+    trust checks read `get_domain_enabled` (`core/src/auth/validate/trust.rs`);
   - the **user**: token validation loads the user through `get_user_core` /
     `get_user` and fails with `UserNotFound` when it is missing
     (`core/src/token/service.rs:400-411`); trust checks load the trustor
-    (`auth.rs:215-224`).
+    (same file).
 
   A user homed in another authority is never present, so the current validation
   path cannot accept a foreign token.
