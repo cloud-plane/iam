@@ -1303,7 +1303,7 @@ fn test_set_authorization_scope_success() {
 }
 
 #[test]
-fn test_set_authorization_scope_preserves_roles() {
+fn test_set_authorization_scope_drops_roles_on_rescope() {
     let mut ctx = make_password_context(make_principal("uid"));
     let roles = vec![RoleRef {
         domain_id: None,
@@ -1317,7 +1317,7 @@ fn test_set_authorization_scope_preserves_roles() {
     });
     assert!(ctx.authorization().unwrap().roles.is_some());
 
-    // Re-scope to Project — roles should be preserved
+    // Re-scope to Project: roles of the old scope must not survive
     let new_scope = ScopeInfo::Project {
         project: make_project().into(),
         project_domain: make_domain(),
@@ -1327,10 +1327,7 @@ fn test_set_authorization_scope_preserves_roles() {
         ctx.authorization().unwrap().scope,
         ScopeInfo::Project { .. }
     ));
-    assert_eq!(
-        ctx.authorization().as_ref().and_then(|a| a.roles.as_ref()),
-        Some(&roles)
-    );
+    assert_eq!(ctx.authorization().unwrap().effective_roles(), None);
 }
 
 #[test]
@@ -2075,4 +2072,58 @@ fn test_on_behalf_of_methods_are_a_union() {
 fn test_on_behalf_of_is_always_delegated() {
     assert!(make_on_behalf_of(None, &["password"]).is_delegated());
     assert!(make_on_behalf_of(Some("pid"), &["application_credential"]).is_delegated());
+}
+
+// --- Roles are bound to the scope they were resolved for ---
+
+fn make_ctx_with_project_roles(project: &Project) -> SecurityContext {
+    let mut ctx = make_password_context(make_principal("uid"));
+    ctx.set_authorization(
+        AuthzInfoBuilder::default()
+            .scope(ScopeInfo::Project {
+                project: project.clone().into(),
+                project_domain: make_domain(),
+            })
+            .roles(vec![RoleRefBuilder::default().id("admin").build().unwrap()])
+            .build()
+            .unwrap(),
+    );
+    ctx
+}
+
+#[test]
+fn test_set_authorization_scope_drops_roles_of_another_target() {
+    let others = [
+        ScopeInfo::Project {
+            project: make_project2().into(),
+            project_domain: make_domain(),
+        },
+        ScopeInfo::Domain(make_domain()),
+        ScopeInfo::System("all".into()),
+        ScopeInfo::Unscoped,
+    ];
+    for scope in others {
+        let mut ctx = make_ctx_with_project_roles(&make_project());
+        ctx.set_authorization_scope(scope.clone()).unwrap();
+        assert_eq!(
+            ctx.authorization().unwrap().effective_roles(),
+            None,
+            "roles carried over to {scope:?}"
+        );
+    }
+}
+
+#[test]
+fn test_set_authorization_scope_keeps_roles_of_same_target() {
+    let project = make_project();
+    let mut ctx = make_ctx_with_project_roles(&project);
+    // Same project, hydrated differently (live record vs. ids only).
+    let mut live: ProjectRef = project.into();
+    live.name = "live name".into();
+    ctx.set_authorization_scope(ScopeInfo::Project {
+        project: live,
+        project_domain: make_domain(),
+    })
+    .unwrap();
+    assert!(ctx.authorization().unwrap().effective_roles().is_some());
 }

@@ -251,6 +251,11 @@ through `set_authorization_scope()` (validated) or reconstructs a value that was
 already validated when its own token was minted. I3 exists as an independent,
 second-layer backstop regardless.
 
+Roles are bound to the scope they were resolved for. Changing the scope drops
+them (`set_authorization_scope()`), so they are resolved again for the new
+target. This matters for `Mapping` contexts, which carry the roles of the
+matched rule before any scope is requested.
+
 ### I6 — Redemption paths re-assert type and shape
 
 **What:** the EC2 redemption lookup (`get_by_ec2_access` → primary key

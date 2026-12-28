@@ -1055,8 +1055,9 @@ impl SecurityContext {
     /// This enforces [`SecurityContext::validate_scope_boundaries`] before
     /// allowing the scope to be assigned, guaranteeing the invariant that a
     /// [`SecurityContext`]'s authorization is always consistent with its
-    /// authentication context.  The resulting `AuthzInfo` has `roles: None`;
-    /// roles are populated later by
+    /// authentication context.  Roles already bound are kept only if `scope`
+    /// names the same target; otherwise the resulting `AuthzInfo` has
+    /// `roles: None` and they are populated later by
     /// [`SecurityContext::set_effective_roles`].
     ///
     /// # Arguments
@@ -1073,8 +1074,12 @@ impl SecurityContext {
     #[must_use = "discarding the result ignores scope assignment errors"]
     pub fn set_authorization_scope(&mut self, scope: ScopeInfo) -> Result<(), AuthenticationError> {
         self.validate_scope_boundaries(&scope)?;
-        // Preserve existing roles if available, otherwise fall back to None.
-        let roles = self.authorization.as_ref().and_then(|a| a.roles.clone());
+        // Roles are only meaningful on the target they were resolved for.
+        let roles = self
+            .authorization
+            .as_ref()
+            .filter(|a| a.scope == scope)
+            .and_then(|a| a.roles.clone());
         let authorization = AuthzInfo { roles, scope };
         self.authorization = Some(authorization);
         Ok(())
