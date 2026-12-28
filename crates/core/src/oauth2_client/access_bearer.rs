@@ -205,7 +205,7 @@ pub async fn authenticate_access_bearer(
     let vsc = if external {
         rehydrate_external(state, &domain_id, &claims).await?
     } else if claims.is_user_token() {
-        // Unscoped and role-free: the API takes no target per request yet.
+        // Unscoped and role-free here; `OpenStack-Target` binds it later.
         rehydrate_user(state, &domain_id, &claims).await?
     } else if claims.amr != ["client_credentials"] {
         return Err(AccessBearerError::NotSupported);
@@ -790,7 +790,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_user_context_cannot_take_any_scope() {
+    async fn test_user_context_takes_the_requested_target() {
         use openstack_keystone_core_types::resource::{DomainRef, ProjectRef};
 
         let (vsc, _) = run_user(&user_claims(), UserSetup::default())
@@ -818,11 +818,10 @@ mod tests {
             project,
             ScopeInfo::System("all".into()),
         ] {
+            // The token itself stays unscoped; a request binds it to the
+            // target it names (`OpenStack-Target`), roles resolved live.
             assert!(
-                matches!(
-                    ctx.set_authorization_scope(scope.clone()),
-                    Err(AuthenticationError::ScopeNotAllowed)
-                ),
+                ctx.set_authorization_scope(scope.clone()).is_ok(),
                 "{scope:?}"
             );
         }

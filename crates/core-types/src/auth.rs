@@ -26,12 +26,14 @@ mod error;
 mod method;
 mod principal;
 mod scope;
+mod target;
 
 pub use context::*;
 pub use error::*;
 pub use method::*;
 pub use principal::*;
 pub use scope::*;
+pub use target::*;
 
 #[cfg(test)]
 mod tests;

@@ -99,21 +99,23 @@ impl SecurityContext {
         // `tools/check_security_checklist_sast.py` reads this body.
         match scope {
             ScopeInfo::Domain(_) => match &self.authentication_context {
-                AuthenticationContext::Oidc { .. }
-                | AuthenticationContext::Password
+                AuthenticationContext::Admin
                 | AuthenticationContext::Ec2Credential
+                | AuthenticationContext::Mapping(_)
+                // The request names its target (`OpenStack-Target`); the
+                // roles on it are resolved live and never carried.
+                | AuthenticationContext::OAuth2AccessToken
+                | AuthenticationContext::Oidc { .. }
+                | AuthenticationContext::Password
                 | AuthenticationContext::Totp
-                | AuthenticationContext::Admin
                 | AuthenticationContext::Token(_)
                 | AuthenticationContext::WebauthN
-                | AuthenticationContext::Mapping(_)
                 | AuthenticationContext::WasmPlugin { .. } => Ok(()),
                 AuthenticationContext::ApplicationCredential { .. }
                 | AuthenticationContext::K8s(_)
                 | AuthenticationContext::Trust { .. }
                 | AuthenticationContext::ServiceGrant { .. }
-                | AuthenticationContext::ServiceClient { .. }
-                | AuthenticationContext::OAuth2AccessToken => {
+                | AuthenticationContext::ServiceClient { .. } => {
                     Err(AuthenticationError::ScopeNotAllowed)
                 }
                 // A delegated subject only reaches its own project.
@@ -123,15 +125,16 @@ impl SecurityContext {
                 } => on_behalf_of_unbounded(delegated_project_id.as_deref()),
             },
             ScopeInfo::Project { project, .. } => match &self.authentication_context {
-                AuthenticationContext::Oidc { .. }
-                | AuthenticationContext::K8s(_)
-                | AuthenticationContext::Password
+                AuthenticationContext::Admin
+                | AuthenticationContext::Oidc { .. }
                 | AuthenticationContext::Ec2Credential
+                | AuthenticationContext::K8s(_)
+                | AuthenticationContext::Mapping(_)
+                | AuthenticationContext::OAuth2AccessToken
+                | AuthenticationContext::Password
                 | AuthenticationContext::Totp
-                | AuthenticationContext::Admin
                 | AuthenticationContext::Token(_)
                 | AuthenticationContext::WebauthN
-                | AuthenticationContext::Mapping(_)
                 | AuthenticationContext::WasmPlugin { .. } => Ok(()),
                 AuthenticationContext::ApplicationCredential {
                     application_credential,
@@ -162,8 +165,7 @@ impl SecurityContext {
                         Ok(())
                     }
                 }
-                AuthenticationContext::ServiceClient { .. }
-                | AuthenticationContext::OAuth2AccessToken => {
+                AuthenticationContext::ServiceClient { .. } => {
                     Err(AuthenticationError::ScopeNotAllowed)
                 }
                 AuthenticationContext::OnBehalfOf {
@@ -177,10 +179,10 @@ impl SecurityContext {
                 },
             },
             ScopeInfo::TrustProject(_) => match &self.authentication_context {
-                AuthenticationContext::Password
+                AuthenticationContext::Admin
                 | AuthenticationContext::Ec2Credential
+                | AuthenticationContext::Password
                 | AuthenticationContext::Totp
-                | AuthenticationContext::Admin
                 | AuthenticationContext::Token(_)
                 | AuthenticationContext::WasmPlugin { .. } => Ok(()),
                 AuthenticationContext::Trust { .. } => Err(AuthenticationError::Forbidden),
@@ -197,13 +199,14 @@ impl SecurityContext {
                 }
             },
             ScopeInfo::System(_) => match &self.authentication_context {
-                AuthenticationContext::Password
+                AuthenticationContext::Admin
                 | AuthenticationContext::Ec2Credential
+                | AuthenticationContext::Mapping(_)
+                | AuthenticationContext::OAuth2AccessToken
+                | AuthenticationContext::Password
                 | AuthenticationContext::Totp
-                | AuthenticationContext::Admin
                 | AuthenticationContext::Token(_)
                 | AuthenticationContext::WebauthN
-                | AuthenticationContext::Mapping(_)
                 | AuthenticationContext::WasmPlugin { .. } => Ok(()),
                 AuthenticationContext::ApplicationCredential { .. }
                 | AuthenticationContext::K8s(_)
@@ -211,7 +214,6 @@ impl SecurityContext {
                 | AuthenticationContext::Trust { .. }
                 | AuthenticationContext::ServiceGrant { .. }
                 | AuthenticationContext::ServiceClient { .. }
-                | AuthenticationContext::OAuth2AccessToken
                 | AuthenticationContext::OnBehalfOf { .. } => {
                     Err(AuthenticationError::ScopeNotAllowed)
                 }

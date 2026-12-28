@@ -961,6 +961,15 @@ falling through to Fernet once its operator has explicitly accepted the
 high-criticality operations, see "Introspection for high-criticality services")
 — record that acceptance in your deployment's migration runbook.
 
+## Upgrading to `OpenStack-Target`
+
+Update the policies together with the binary. A user's `openstack:api` token
+bound to a target can list and show projects, and only the policy keeps those
+reads within the target: with an older `identity/resource/project/{list,show}`
+policy, `admin` on one project reaches the projects of every domain. The same
+holds for an override of these two policies that allows on a role name alone;
+add `not user_access_token.presented` to such a rule.
+
 ## Upgrading to the absolute refresh-token lifetime
 
 - **Existing refresh families** (issued before

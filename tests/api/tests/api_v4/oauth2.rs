@@ -29,6 +29,7 @@ mod jwks_revocation;
 mod key_rotation;
 mod logout;
 mod revoke;
+mod target_header;
 mod token_client_credentials;
 mod token_device_grant;
 mod token_dpop;

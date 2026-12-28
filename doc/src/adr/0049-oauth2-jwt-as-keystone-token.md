@@ -286,6 +286,25 @@ in both enforcers, with only these actions allowed: `identity/auth/catalog/show`
 owner-only policy rules ask for neither a scope nor a role. This gate is interim
 (`preflight_denial`). It covers only what goes through policy enforcement.
 
+A request may name its target in the `OpenStack-Target` header
+(`project="<id>"`, `domain="<id>"` or `system-scope="all"`; names and the
+`resource` member are refused for now). Keystone binds that request's copy of
+the token context to the target: the target must exist and be enabled, the
+scope is checked against the chain, and the effective roles are resolved live
+for this request. A subject without roles on the target, and an unknown
+target, both get 403. The token itself stays unscoped, and nothing of the
+roles is stored. Any other credential keeps its own scope, and a header naming
+another one is a 400. Bound to a target, the token additionally reaches
+`identity/resource/project/list` and `identity/resource/project/show`; every
+further policy is added to that list after it is reviewed for a client acting
+as the user. Such a policy keeps the token within the bound target: it compares
+the resource to the target and does not allow on a role name alone. So, unlike a
+scoped token, `admin` on a project or domain does not list or show projects of
+other domains; only a role on the system reaches all of them.
+`crate::auth::request_target::check_operation` is the internal check ("may this
+subject do this operation on this target"); it runs on the live role lookup
+today and is where a permission engine takes over.
+
 ## Implementation plan
 
 1. **Config and detection.** Add `oauth2` to `TokenProviderDriver`, the

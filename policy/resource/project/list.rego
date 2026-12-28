@@ -3,6 +3,7 @@
 package identity.resource.project.list
 
 import data.common.identity_domain
+import data.common.user_access_token
 
 # List projects.
 #
@@ -21,8 +22,11 @@ allow if {
 	input.credentials.is_admin
 }
 
+# `admin` reaches every domain. Not for a user's own OAuth2 access token, which
+# stays within its bound target.
 allow if {
 	"admin" in input.credentials.roles
+	not user_access_token.presented
 }
 
 allow if {

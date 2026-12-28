@@ -725,8 +725,12 @@ page (`oauth2/consent.rs`). Threats and controls:
 | Lookup failure turns into a silent grant | Any storage error counts as "not covered": the user is asked. |
 
 Residual: a remembered approval of `openstack:api` covers the whole identity of
-the user, as the token names no target. It is never pre-ticked (the user has to
-choose to remember it), and `pre_authorized` clients cannot have the scope.
+the user. The token names no target; the client picks one per request
+(`OpenStack-Target`) and reads projects there with the roles the user holds on
+it, without asking again. The consent page says the client acts on every
+project, domain and system the user has access to. The box is never pre-ticked
+(the user has to choose to remember it), and `pre_authorized` clients cannot
+have the scope.
 
 ### V9 — Secret leakage into policy input, logs, and audit (P2, mitigated)
 
