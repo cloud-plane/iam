@@ -515,6 +515,7 @@ impl TryFrom<&ValidatedSecurityContext> for Credentials {
             | AuthenticationContext::WebauthN
             | AuthenticationContext::Mapping(_)
             | AuthenticationContext::Ec2Credential
+            | AuthenticationContext::OAuth2AccessToken
             | AuthenticationContext::Totp => {}
         }
         if let Some(authz) = sc.authorization() {
@@ -611,6 +612,55 @@ pub fn service_delegation_denial(
             field: None,
         }]),
     })
+}
+
+/// Policy actions open to a user's own `openstack:api` access token: the
+/// discovery reads. Full names rather than verbs, since a `show` or `list` can
+/// return secrets (`identity/credential/show`).
+const USER_ACCESS_TOKEN_ACTIONS: [&str; 6] = [
+    "identity/auth/catalog/show",
+    "identity/auth/domain/list",
+    "identity/auth/project/list",
+    "identity/delegatable_service/list",
+    "identity/region/list",
+    "identity/region/show",
+];
+
+/// Pre-flight gate for a user's own `openstack:api` token (ADR 0049 §9).
+///
+/// Such a token is held by a client, and being unscoped and role-free does not
+/// stop it at owner-only policy rules. So it is denied everything outside
+/// [`USER_ACCESS_TOKEN_ACTIONS`].
+fn user_access_token_denial(
+    policy_name: &str,
+    credentials: &Credentials,
+) -> Option<PolicyEvaluationResult> {
+    if credentials.auth_type != "oauth2_access_token"
+        || USER_ACCESS_TOKEN_ACTIONS.contains(&policy_name)
+    {
+        return None;
+    }
+    Some(PolicyEvaluationResult {
+        allow: false,
+        can_see_other_domain_resources: None,
+        violations: Some(vec![Violation {
+            msg: "user access tokens may not perform this operation.".into(),
+            field: None,
+        }]),
+    })
+}
+
+/// Every gate a policy enforcer applies before it asks the policy engine.
+///
+/// Returns the denial, if any. All [`PolicyEnforcer`] implementations that
+/// evaluate policies must call this.
+#[must_use]
+pub fn preflight_denial(
+    policy_name: &str,
+    credentials: &Credentials,
+) -> Option<PolicyEvaluationResult> {
+    service_delegation_denial(policy_name, credentials)
+        .or_else(|| user_access_token_denial(policy_name, credentials))
 }
 
 /// A single violation of a policy.

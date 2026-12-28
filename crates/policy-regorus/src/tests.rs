@@ -18,7 +18,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use openstack_keystone_core::policy::PolicyError;
+use openstack_keystone_core::auth::ValidatedSecurityContext;
+use openstack_keystone_core::policy::{PolicyEnforcer, PolicyError};
+use openstack_keystone_core_types::auth::{
+    AuthenticationContext, AuthenticationResultBuilder, AuthzInfoBuilder, IdentityInfo,
+    PrincipalInfo, ScopeInfo, SecurityContext, UserIdentityInfoBuilder,
+};
 
 use crate::RegorusPolicyEnforcer;
 use crate::loader::{SourceFile, engine_for, scan};
@@ -372,4 +377,115 @@ fn test_stale_revocation_denies_sensitive_actions() {
         "existing": {"role": {"id": "r", "domain_id": "d"}}
     });
     assert!(e.evaluate("identity/role/show", show).unwrap().allow());
+}
+
+/// An unscoped, role-free context of `user-1`.
+fn unscoped_user(context: AuthenticationContext) -> ValidatedSecurityContext {
+    let result = AuthenticationResultBuilder::default()
+        .context(context)
+        .principal(PrincipalInfo {
+            identity: IdentityInfo::User(
+                UserIdentityInfoBuilder::default()
+                    .user_id("user-1")
+                    .build()
+                    .unwrap(),
+            ),
+        })
+        .authorization(
+            AuthzInfoBuilder::default()
+                .scope(ScopeInfo::Unscoped)
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    ValidatedSecurityContext::test_new(SecurityContext::try_from(result).unwrap())
+}
+
+/// A user's own `openstack:api` token must not reach what only ownership
+/// protects (ADR 0049 section 9).
+#[tokio::test]
+async fn test_user_access_token_is_denied_on_own_resources() {
+    let e = enforcer();
+    let token = unscoped_user(AuthenticationContext::OAuth2AccessToken);
+    let password = unscoped_user(AuthenticationContext::Password);
+    let own_user = json!({"id": "user-1", "user": {"id": "user-1", "domain_id": "d"}});
+    let own_credential = json!({"credential": {"user_id": "user-1"}});
+    let cases = [
+        (
+            "identity/trust/create",
+            json!({"trust": {"trustor_user_id": "user-1", "project_id": "p"}}),
+            None,
+        ),
+        (
+            "identity/user/passkey/register/start",
+            own_user.clone(),
+            None,
+        ),
+        ("identity/user/passkey/register/finish", own_user, None),
+        (
+            "identity/credential/show",
+            json!(null),
+            Some(own_credential.clone()),
+        ),
+        ("identity/credential/list", own_credential, None),
+        (
+            "identity/os_ec2/read_credential",
+            json!({"user_id": "user-1"}),
+            None,
+        ),
+    ];
+    for (name, target, existing) in cases {
+        // Control: the targets are the ones ownership allows.
+        let res = e
+            .enforce(name, &password, target.clone(), existing.clone())
+            .await;
+        assert!(res.is_ok(), "{name} must allow the owner: {res:?}");
+        let res = e.enforce(name, &token, target, existing).await;
+        assert!(
+            matches!(res, Err(PolicyError::Forbidden(_))),
+            "{name} allowed a user access token: {res:?}"
+        );
+    }
+}
+
+/// Over every policy, with resources owned by the caller, only the
+/// discovery reads are open to a user's own `openstack:api` token.
+#[tokio::test]
+async fn test_user_access_token_reaches_only_discovery_reads() {
+    let e = enforcer();
+    let token = unscoped_user(AuthenticationContext::OAuth2AccessToken);
+    let own = json!({
+        "id": "user-1",
+        "user_id": "user-1",
+        "user": {"id": "user-1", "domain_id": "d"},
+        "credential": {"user_id": "user-1"},
+        "trust": {"trustor_user_id": "user-1", "project_id": "p"},
+    });
+    let mut allowed = Vec::new();
+    for f in scan(&policy_dir()).unwrap() {
+        if f.is_test || !f.is_entrypoint {
+            continue;
+        }
+        // `enforce` takes a `&'static str`.
+        let name: &'static str = f.package.replace('.', "/").leak();
+        if e.enforce(name, &token, own.clone(), Some(own.clone()))
+            .await
+            .is_ok()
+        {
+            allowed.push(name);
+        }
+    }
+    allowed.sort_unstable();
+    assert_eq!(
+        allowed,
+        [
+            "identity/auth/catalog/show",
+            "identity/auth/domain/list",
+            "identity/auth/project/list",
+            "identity/delegatable_service/list",
+            "identity/region/list",
+            "identity/region/show",
+        ]
+    );
 }

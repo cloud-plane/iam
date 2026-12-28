@@ -1417,4 +1417,75 @@ mod tests {
             Err(OnBehalfOfError::InvalidSubject)
         ));
     }
+
+    /// A user's own `openstack:api` token must not start a chain: the
+    /// delegated context would reach reads that the user token is denied
+    /// (ADR 0049 section 9).
+    #[tokio::test]
+    async fn test_user_access_token_does_not_start_a_chain() {
+        let state = state(None, client(policy(false), "d1"), false).await;
+        let iat = Utc::now().timestamp();
+        let user_token = crate::oauth2_client::token::build_user_access_token_claims(
+            crate::oauth2_client::token::UserAccessToken {
+                client_id: "glance",
+                issuer: ISSUER,
+                user_id: "u1",
+                user_name: "alice",
+                user_domain_id: "d1",
+                amr: &["pwd".to_string()],
+                iat,
+                exp: iat + 600,
+                family_id: None,
+                cnf: None,
+            },
+        );
+        let client = client(policy(false), "d1");
+
+        // Control: the same token with a scope is exchangeable, so it is the
+        // missing scope that refuses the user token.
+        let mut scoped = user_token.clone();
+        scoped.openstack_context.scope = OpenStackScope::Project {
+            project_id: "p1".into(),
+            project_domain_id: "d1".into(),
+            roles: vec![],
+        };
+        let mut resource = MockResourceProvider::default();
+        resource.expect_get_project_ref().returning(|_, id| {
+            Ok(Some(ProjectRef {
+                id: id.to_string(),
+                domain_id: "d1".into(),
+                enabled: true,
+                name: "p".into(),
+                ..Default::default()
+            }))
+        });
+        resource.expect_get_domain_ref().returning(|_, id| {
+            Ok(Some(openstack_keystone_core_types::resource::DomainRef {
+                id: id.to_string(),
+                name: id.to_string(),
+                enabled: true,
+                ..Default::default()
+            }))
+        });
+        let scoped_state = get_mocked_state(
+            None,
+            Some(Provider::mocked_builder().mock_resource(resource)),
+        )
+        .await;
+        assert!(
+            hop_subject(&scoped_state, &client, scoped, &HashSet::new())
+                .await
+                .is_ok()
+        );
+
+        let res = hop_subject(&state, &client, user_token, &HashSet::new()).await;
+        assert!(
+            matches!(
+                &res,
+                Err(OnBehalfOfError::UnsupportedSubject(m))
+                    if m == "only project and domain scopes are exchangeable"
+            ),
+            "user access token started a chain"
+        );
+    }
 }

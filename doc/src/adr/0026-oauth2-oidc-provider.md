@@ -14,7 +14,7 @@ Verified against the code on 2026-10-15.
 | --- | --- | --- | --- |
 | §3 Automatic signing-key rotation | Primary key rotated every `signing_key_rotation_days` | Built | Key janitor rotates and reports `rotated`; tracked in #1282. |
 | §4 Claims template | Per-client `claims_template` shapes `id_token` | Built | `crates/core/src/oauth2_client/id_token.rs`. |
-| §4 `openstack:api` on human grants | Access token usable against OpenStack APIs | Partial | Issued unscoped and without roles; no API acts on it until per-request targets exist. |
+| §4 `openstack:api` on human grants | Access token usable against OpenStack APIs | Partial | Issued unscoped and without roles. Keystone's API accepts it for a few discovery reads only (ADR 0049 §9); anything more waits for per-request targets. |
 | §6 Downstream middleware | `KeystoneNativeJwtMiddleware` for Nova/Neutron | Not built | Python filter lives outside this repository; only the Rust reference verifier ships. |
 | §7.C Device code rate limiting | Poll interval, quiet period, user-code backoff | Built | `device_code.rs`, `[oauth2] device_*` options. |
 | §8 `max_age` | Forces re-authentication on `/authorize` | Built | `authorize.rs` compares `max_age` with the SSO `auth_time`. |
@@ -521,11 +521,12 @@ the authorization request, on the consent page or in the token; the target is
 named per request and authorization is decided there. `keystone_ruleset_version`
 is `0`, as no mapping ruleset produced the token.
 
-Until per-request targets exist, no API acts on this token: Keystone's own API,
-the SVID-bound bearer path (ADR 0036 §8.1) and the on-behalf-of exchange refuse
-it. It can be verified and introspected. Introspection re-checks the client's
-right to the scope, the user and the domain; RFC 7009 revocation ends its
-refresh family (`fid`). Accepting it anywhere is gated on vision §5.4: the
+Until per-request targets exist, Keystone's own API accepts this token for a few
+discovery reads only (ADR 0049 §9), and the SVID-bound bearer path (ADR 0036
+§8.1) and the on-behalf-of exchange refuse it. It can be verified and
+introspected. Keystone and introspection re-check the client's right to the
+scope, the refresh family (`fid`), the user and the domain; RFC 7009 revocation
+of the token ends its family. Accepting it for more is gated on vision §5.4: the
 `restrictions` claim, audience narrowing and sender constraint.
 
 When `openstack:api` is not requested (the default for RPs that only want
@@ -741,7 +742,9 @@ crossing domain/system boundaries, domain-confined self-service otherwise:
   or foreign tokens are not distinguishable). OIDC access tokens carry a private
   `sid` claim (the refresh `family_id`), so revoking one also revokes its
   family; revoking a refresh token does not revoke access tokens already minted
-  from its family (the jti list is not indexed by family).
+  from its family (the jti list is not indexed by family). A user's `openstack:api`
+  token is the exception on Keystone's own API and `/introspect`, which look the
+  family up (ADR 0049 §7).
 
 Every create/update/delete/rotate-secret event triggers a CADF audit event (§9),
 same as mapping ruleset mutations.

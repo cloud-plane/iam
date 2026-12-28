@@ -783,6 +783,12 @@ impl SecurityContext {
             {
                 return Err(AuthenticationError::AuthzPrincipalMismatch);
             }
+            // A user's own access token is about a user.
+            AuthenticationContext::OAuth2AccessToken
+                if !matches!(self.principal.identity, IdentityInfo::User(_)) =>
+            {
+                return Err(AuthenticationError::AuthzPrincipalMismatch);
+            }
             // An on-behalf-of chain acts for the user who handed over the
             // token.
             AuthenticationContext::OnBehalfOf { .. }
@@ -869,7 +875,8 @@ impl SecurityContext {
                 // as Password/Token.
                 AuthenticationContext::WasmPlugin { .. } => Ok(()),
                 AuthenticationContext::ServiceGrant { .. }
-                | AuthenticationContext::ServiceClient { .. } => {
+                | AuthenticationContext::ServiceClient { .. }
+                | AuthenticationContext::OAuth2AccessToken => {
                     Err(AuthenticationError::ScopeNotAllowed)
                 }
                 // A delegated subject only reaches its own project.
@@ -956,7 +963,8 @@ impl SecurityContext {
                             Ok(())
                         }
                     }
-                    AuthenticationContext::ServiceClient { .. } => {
+                    AuthenticationContext::ServiceClient { .. }
+                    | AuthenticationContext::OAuth2AccessToken => {
                         Err(AuthenticationError::ScopeNotAllowed)
                     }
                     AuthenticationContext::OnBehalfOf {
@@ -987,6 +995,7 @@ impl SecurityContext {
                 AuthenticationContext::WasmPlugin { .. } => Ok(()),
                 AuthenticationContext::ServiceGrant { .. }
                 | AuthenticationContext::ServiceClient { .. }
+                | AuthenticationContext::OAuth2AccessToken
                 | AuthenticationContext::OnBehalfOf { .. } => {
                     Err(AuthenticationError::ScopeNotAllowed)
                 }
@@ -1008,6 +1017,7 @@ impl SecurityContext {
                 AuthenticationContext::WasmPlugin { .. } => Ok(()),
                 AuthenticationContext::ServiceGrant { .. }
                 | AuthenticationContext::ServiceClient { .. }
+                | AuthenticationContext::OAuth2AccessToken
                 | AuthenticationContext::OnBehalfOf { .. } => {
                     Err(AuthenticationError::ScopeNotAllowed)
                 }
@@ -1031,8 +1041,10 @@ impl SecurityContext {
                 | AuthenticationContext::OnBehalfOf { .. } => {
                     Err(AuthenticationError::ScopeNotAllowed)
                 }
-                // The service acting as itself holds no roles anywhere.
-                AuthenticationContext::ServiceClient { .. } => Ok(()),
+                // The service acting as itself holds no roles anywhere, and
+                // a user's own access token names no target.
+                AuthenticationContext::ServiceClient { .. }
+                | AuthenticationContext::OAuth2AccessToken => Ok(()),
             },
         }
     }
@@ -1547,6 +1559,11 @@ pub enum AuthenticationContext {
         /// The service presenting the grant.
         actor: ActorInfo,
     },
+    /// A user presenting their own `openstack:api` access token of the OAuth2
+    /// provider as a bearer (ADR 0049 section 9). The token names the user and
+    /// nothing else: no scope, no roles. Only the unscoped scope is allowed
+    /// until the request names a target. Never decoded into a Keystone token.
+    OAuth2AccessToken,
     /// A delegatable service authenticated by its SPIFFE X.509-SVID on the
     /// internal interface, acting as itself (ADR 0036 §4.2: the grantee
     /// reading or revoking its own grants). The principal is the workload
@@ -1641,6 +1658,7 @@ impl AuthenticationContext {
             Self::WasmPlugin { plugin_name, .. } => once(plugin_name.clone()).collect(),
             Self::ServiceGrant { .. } => once("service_grant".to_string()).collect(),
             Self::ServiceClient { .. } => once("service_client".to_string()).collect(),
+            Self::OAuth2AccessToken => once("oauth2_access_token".to_string()).collect(),
             // A union, not an append: a chain re-exchanged any number of
             // times carries `on_behalf_of` once (ADR 0036 §6.2).
             Self::OnBehalfOf {
@@ -1680,6 +1698,7 @@ impl AuthenticationContext {
             Self::WasmPlugin { plugin_name, .. } => Cow::Owned(plugin_name.clone()),
             Self::ServiceGrant { .. } => Cow::Borrowed("service_grant"),
             Self::ServiceClient { .. } => Cow::Borrowed("service_client"),
+            Self::OAuth2AccessToken => Cow::Borrowed("oauth2_access_token"),
             Self::OnBehalfOf { .. } => Cow::Borrowed("on_behalf_of"),
         }
     }

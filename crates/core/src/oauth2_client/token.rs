@@ -458,8 +458,9 @@ pub fn build_user_access_token_claims(token: UserAccessToken<'_>) -> OpenStackAc
 }
 
 /// Whether what stands behind a user's own OpenStack access token still holds:
-/// the client may still ask for `openstack:api`, and the user and domain are
-/// enabled. For introspection, so a resource server is told at once.
+/// the client may still ask for `openstack:api`, the refresh family it was
+/// issued with (if any) is not revoked, and the user and domain are enabled.
+/// For introspection, so a resource server is told at once.
 ///
 /// # Errors
 /// [`Oauth2ClientProviderError::Dependency`] when a lookup fails, which is never
@@ -478,6 +479,16 @@ pub async fn is_user_token_live(
         .get_by_client_id(&exec, &claims.client_id)
         .await?;
     if !client.is_some_and(|c| c.domain_id == domain_id && c.may_request_openstack_api()) {
+        return Ok(false);
+    }
+    if let Some(family_id) = &claims.family_id
+        && !state
+            .provider
+            .get_oauth2_session_provider()
+            .is_refresh_token_family_live(state, family_id)
+            .await
+            .map_err(|e| lookup(&e))?
+    {
         return Ok(false);
     }
     let user = state

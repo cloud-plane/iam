@@ -553,6 +553,14 @@ pub trait Oauth2SessionApi: Send + Sync {
         user_id: &str,
     ) -> Result<RefreshTokenFamilyListing, Oauth2SessionProviderError>;
 
+    /// Whether the refresh token family still stands: it has records and none
+    /// is revoked. An unknown (or purged) family is not live.
+    async fn is_refresh_token_family_live(
+        &self,
+        state: &ServiceState,
+        family_id: &str,
+    ) -> Result<bool, Oauth2SessionProviderError>;
+
     /// Revoke every refresh token family `user_id` holds with the given
     /// `reason` and return the ids of the families revoked. `domain_id`
     /// narrows the lookup to the user's domain; `None` searches every

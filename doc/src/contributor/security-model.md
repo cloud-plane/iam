@@ -541,6 +541,18 @@ Roles in the token are never granted. The exchange token is checked with
 matched rule in the current ruleset. `/introspect` uses the same function, so
 any new claim or link that such a token depends on must be checked there.
 
+A user's own `openstack:api` token is a third one. It becomes
+`AuthenticationContext::OAuth2AccessToken`: unscoped, role-free and
+`is_delegated == false`. Owner-only policy rules would therefore treat its
+holder, a client, as the user. `preflight_denial` (`crates/core/src/policy.rs`)
+denies it every policy action except the discovery reads listed there, in both
+enforcers. A handler that authenticates a caller but enforces no policy is not
+covered. See ADR 0049 §9.
+
+What stands behind that token is checked twice, in `rehydrate_user` for
+Keystone's API and in `is_user_token_live` for `/introspect`: client, refresh
+family (`fid`), user and domain. A new condition belongs in both.
+
 ## 6. Rescope and reauth rules
 
 - **Rescope preserves the chain.** A rescoped token keeps its

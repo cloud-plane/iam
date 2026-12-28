@@ -41,9 +41,10 @@ document and it will find `authorization_endpoint`, `token_endpoint`,
   token that says **who** you are and nothing else: `aud: "openstack-apis"`,
   `scope_type: "unscoped"` and no roles. There is no project, domain or system
   to choose, at login or on the consent page; the target is named per request
-  ([vision §4.3](../../vision.md#public-api-jwt)). **No OpenStack API, Keystone
-  included, acts on such a token yet**: it can be introspected and verified, but
-  grants nothing by itself until per-request targets exist. The client needs
+  ([vision §4.3](../../vision.md#public-api-jwt)). Until per-request targets
+  exist, **it grants next to nothing**: Keystone's API accepts it only to list
+  your domains and projects and to read regions, delegatable services and the
+  catalog, and no other OpenStack API acts on it. The client needs
   `openstack:api` in its `allowed_scopes`, and `pre_authorized` clients cannot
   have it. Without this scope you get a minimal identity token good only for
   calling Keystone's own [`/userinfo`](#userinfo-endpoint). The OpenStack token
@@ -299,9 +300,10 @@ neither a remembered consent nor a live refresh token for that application.
   added.
 - **`access_token` (`openstack:api` on a human grant)** — `aud:
   "openstack-apis"`, `openstack_context` with your identity,
-  `scope_type: "unscoped"` and an empty role list. Not accepted by any API yet.
-  Revoking it also ends its refresh token family. Introspection reports it
-  inactive once you or your domain are disabled or the client loses the scope.
+  `scope_type: "unscoped"` and an empty role list. Keystone's API accepts it for
+  a few discovery reads only. Revoking it also ends its refresh token family.
+  Keystone and introspection refuse it once you or your domain are disabled, the
+  client loses the scope or the refresh token family is revoked.
 - **`access_token` (`client_credentials` or token exchange)** — carries
   `openstack_context` (scope + effective roles at issuance time) and `aud:
   "openstack-apis"`, valid against every OpenStack service that trusts the
