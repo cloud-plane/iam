@@ -35,6 +35,19 @@ authority they belong to, not by the scope of the token. A token that says who
 the user is (`iss`, `sub`) fits that; a format that only works with a local user
 record does not.
 
+### Transition from Python Keystone
+
+Running Python Keystone and keystone-rs side by side is meant as a step in
+moving from one to the other. How long it lasts is the operator's choice, though
+there is less reason for it once the move is done. Both move to the signed JWT,
+which is their common base, and the operator chooses which of them is the
+identity service. keystone-rs keeps the v3 authentication API so that existing
+clients work through the move.
+
+The shared token format is owned by keystone-specs, in the specification
+"Scope-less JWT Tokens" (under review). Once it is agreed, this ADR only
+implements it. Section 10 lists where the two differ today.
+
 ## Decision
 
 The OAuth2 JWT becomes the third token format Keystone issues and accepts. The
@@ -406,9 +419,37 @@ today and is where a permission engine takes over.
 - A granted `openstack:account` scope lasts as long as the token family. Requiring a
   recent authentication for protected operations is left for later (open item
   6); `amr` alone does not meet it.
+- The condition applies to the tokens of section 9 that an application holds for
+  a user. A v3 password login and the other v3 methods are not such tokens,
+  whatever their format, so they reach protected operations without the scope.
+  Only an operator who stops offering those methods closes that way in.
+- Role grants and group membership are not protected policies. An application
+  with `openstack:api` alone, used by someone who may grant roles, can grant
+  them, also to another user it controls. The scope limits what a well-behaved
+  application gets; it does not contain a hostile one (open items 9 and 10).
 - A client may also be narrowed to certain targets and operations
   (`restrictions`, vision section 5.4). `client_id` stays in the authentication
   context and in audit records.
+
+### 10. Differences from the shared token profile
+
+The format of section 3 is the starting point of the profile and does not yet
+follow it:
+
+| Subject     | This ADR                                   | Profile                                                                                                                          |
+| ----------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| Audience    | `keystone` on a token issued by the v3 API | service types, or `openstack-apis` when not narrowed                                                                             |
+| Client      | no `client_id` claim                       | `client_id` is required; `urn:openstack:client:direct-login` without an OAuth2 client, and registration rejects `urn:openstack:` |
+| Application | no chain kind                              | chain kind `application` for a token of an OAuth2 client                                                                         |
+| Groups      | only in the `federated` chain, ids only    | `groups` claim, ids with their domain                                                                                            |
+| Roles       | kept in tokens for offline verification    | the token never carries roles                                                                                                    |
+| Issuer      | one issuer per domain                      | the same is allowed, but the URL template must be declared                                                                       |
+
+A service that follows the profile rejects a token with `aud: keystone`, so the
+audience has to change before such a service is used. The profile also asks an
+identity service to reject a subject or a group that the issuer of the token
+cannot assert. Keystone resolves roles only on its own API today, so this
+applies once it answers role queries for other services.
 
 ## Implementation plan
 
@@ -481,3 +522,11 @@ today and is where a permission engine takes over.
    user, which already needs the scope. Requiring it would also mean that
    command line and automation clients ask for it for routine user
    administration.
+9. Whether to add a second scope, `openstack:identity_admin`, for the
+   operations on other users and on the login configuration, and leave
+   `openstack:account` for the caller's own record and secrets. It would also
+   answer item 8. A trial implementation showed that it is feasible. To decide
+   first: which operations it covers, and that a new policy is not open to it by
+   default.
+10. Whether role grants and group membership need a scope of their own. Without
+    it, items 8 and 9 do not stop an application from raising privileges.
