@@ -42,8 +42,8 @@ use openstack_keystone_core_types::auth::IdentityInfo;
 use openstack_keystone_core_types::identity::{
     Domain as IdentityDomain, UserPasswordAuthRequestBuilder,
 };
-use openstack_keystone_core_types::oauth2_client::OPENSTACK_API_SCOPE;
 use openstack_keystone_core_types::oauth2_client::{GrantType, OAuth2ClientResource};
+use openstack_keystone_core_types::oauth2_client::{OPENSTACK_ACCOUNT_SCOPE, OPENSTACK_API_SCOPE};
 use openstack_keystone_core_types::oauth2_session::PreAuthSession;
 
 use super::federated::{idp_views, login_idps, redirect_to_upstream};
@@ -536,8 +536,8 @@ async fn authorize_inner(
         .collect();
     const DISPLAY_SCOPES: &[&str] = &["openid", "profile", "email"];
     for s in &requested_scope {
-        let allowed = if s == OPENSTACK_API_SCOPE {
-            client.may_request_openstack_api()
+        let allowed = if s == OPENSTACK_API_SCOPE || s == OPENSTACK_ACCOUNT_SCOPE {
+            client.may_request_openstack_scopes(&requested_scope)
         } else {
             DISPLAY_SCOPES.contains(&s.as_str()) && client.allowed_scopes.iter().any(|a| a == s)
         };
@@ -1399,10 +1399,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_authorize_openstack_api_needs_the_scope_and_consent() {
-        for (pre_authorized, accepted) in [(false, true), (true, false)] {
+    async fn test_authorize_openstack_scopes_need_registration_and_consent() {
+        let both: &[&str] = &["openstack:api", "openstack:account"];
+        for (pre_authorized, registered, requested, accepted) in [
+            (false, &both[..1], "openstack:api", true),
+            (true, &both[..1], "openstack:api", false),
+            (false, both, "openstack:api%20openstack:account", true),
+            (
+                false,
+                &both[..1],
+                "openstack:api%20openstack:account",
+                false,
+            ),
+            // `openstack:account` comes with `openstack:api`.
+            (false, both, "openstack:account", false),
+        ] {
             let mut client = authz_client();
-            client.allowed_scopes = vec!["openstack:api".into()];
+            client.allowed_scopes = registered.iter().map(ToString::to_string).collect();
             client.pre_authorized = pre_authorized;
             let mut client_mock = MockOauth2ClientProvider::default();
             client_mock
@@ -1446,13 +1459,10 @@ mod tests {
                 .layer(TraceLayer::new_for_http())
                 .with_state(state);
 
-            let response = api
-                .as_service()
-                .oneshot(get_request(
-                    "/domain-1/authorize?response_type=code&client_id=client-1&redirect_uri=https://rp.example.com/callback&scope=openstack:api&code_challenge=abc&code_challenge_method=S256",
-                ))
-                .await
-                .unwrap();
+            let uri = format!(
+                "/domain-1/authorize?response_type=code&client_id=client-1&redirect_uri=https://rp.example.com/callback&scope={requested}&code_challenge=abc&code_challenge_method=S256"
+            );
+            let response = api.as_service().oneshot(get_request(&uri)).await.unwrap();
 
             let refused = response
                 .headers()

@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for viewing a single OAuth2 client's metadata (ADR 0026 §5)
 package identity.oauth2.client.show
 

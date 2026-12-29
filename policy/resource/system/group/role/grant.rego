@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for granting roles to groups on system
 package identity.system.group.role.grant
 

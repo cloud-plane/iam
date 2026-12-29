@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for viewing identity group details
 package identity.group.show
 
@@ -18,6 +20,11 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+}
+
+allow if {
+	"reader" in input.credentials.roles
+	input.credentials.system == "all"
 }
 
 allow if {

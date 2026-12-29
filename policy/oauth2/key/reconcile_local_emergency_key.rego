@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for reconciling a node-local quorum-bypass emergency signing key rotation (ADR 0028 §6)
 package identity.oauth2.key.reconcile_local_emergency_key
 

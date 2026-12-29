@@ -1,8 +1,11 @@
 # METADATA
+# custom:
+#   account_access: required
 # description: Policy for creating API Keys (SCIM ingress machine identities, ADR 0021)
 package identity.api_key.create
 
 import data.common.api_key as api_key_common
+import data.common.user_access_token
 
 # Create ApiClientResource (ApiClientResourceCreate).
 #
@@ -24,15 +27,18 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 allow if {
 	api_key_common.own_key
 	"manager" in input.credentials.roles
+	user_access_token.account_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {

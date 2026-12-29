@@ -527,6 +527,7 @@ pub fn build_service_grant_claims(
         },
         cnf: None,
         family_id: None,
+        scope: None,
     })
 }
 

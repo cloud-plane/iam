@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Show invitation
 # description: Policy for reading an invitation (ADR 0046 §3a)
 package identity.invitation.show

@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Update role
 # description: Policy for updating a role
 package identity.role.update

@@ -1,8 +1,11 @@
 # METADATA
+# custom:
+#   account_access: required
 # description: Policy for updating mapping rulesets and mutating rules
 package identity.mapping.ruleset.update
 
 import data.common.mapping as mapping_common
+import data.common.user_access_token
 
 # Update MappingRuleSet (PUT) via MappingRuleSetUpdate, or mutate rules
 # (POST /v4/mappings/{mapping_id}/rules/mutate) via RuleMutations.
@@ -25,10 +28,12 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 allow if {
@@ -36,6 +41,7 @@ allow if {
 	"manager" in input.credentials.roles
 	not mapping_common.is_system_ruleset
 	not mapping_common.out_of_domain_authorization
+	user_access_token.account_access
 }
 
 violation contains {"field": "is_system", "msg": msg} if {

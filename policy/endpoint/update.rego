@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Update endpoint
 # description: Policy for updating a catalog endpoint
 package identity.endpoint.update

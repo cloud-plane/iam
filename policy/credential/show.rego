@@ -1,9 +1,12 @@
 # METADATA
+# custom:
+#   account_access: required
 # title: Show credential
 # description: Policy for fetching a single credential
 package identity.credential.show
 
 import data.common.credential as credential_common
+import data.common.user_access_token
 
 # Show credential.
 #
@@ -36,15 +39,18 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 allow if {
 	"reader" in input.credentials.roles
 	input.credentials.system == "all"
+	user_access_token.account_access
 }
 
 # METADATA
@@ -52,6 +58,7 @@ allow if {
 allow if {
 	not input.credentials.is_delegated
 	input.existing.credential.user_id == input.credentials.user_id
+	user_access_token.account_access
 }
 
 # METADATA
@@ -60,4 +67,5 @@ allow if {
 	input.credentials.is_delegated
 	input.existing.credential.user_id == input.credentials.user_id
 	credential_common.bound_to_own_delegation_project(object.get(input.existing.credential, "project_id", null))
+	user_access_token.account_access
 }

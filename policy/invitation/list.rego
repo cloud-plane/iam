@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: List invitations
 # description: Policy for listing the invitations of a domain (ADR 0046 §3a)
 package identity.invitation.list

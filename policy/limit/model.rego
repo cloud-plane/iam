@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Get limit enforcement model
 # description: Policy for the discovery of the limit enforcement model
 package identity.limit.model

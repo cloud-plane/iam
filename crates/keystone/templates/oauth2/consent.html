@@ -19,6 +19,8 @@
 {% for scope in scopes %}
 {% if scope == "openstack:api" %}
 <li><strong>{{ t("scope_openstack_api") }}</strong></li>
+{% elif scope == "openstack:account" %}
+<li><strong>{{ t("scope_openstack_account") }}</strong></li>
 {% else %}
 <li>{{ scope }}</li>
 {% endif %}

@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for listing roles of a user on a domain
 package identity.domain.user.role.list
 

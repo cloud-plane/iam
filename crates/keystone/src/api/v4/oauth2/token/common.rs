@@ -171,15 +171,15 @@ pub(super) struct UserGrant<'a> {
     pub user: Option<&'a UserResponse>,
 }
 
-/// Refuse `openstack:api` to a client that may no longer request it: the user
-/// approved earlier, and the client may have lost the scope since.
-pub(super) fn check_openstack_api_still_allowed(
+/// Refuse the OpenStack scopes to a client that may no longer request them: the
+/// user approved earlier, and the client may have lost one since.
+pub(super) fn check_openstack_scopes_still_allowed(
     client: &OAuth2ClientResource,
     scope: &[String],
 ) -> Result<(), Oauth2TokenError> {
-    if scope.iter().any(|s| s == OPENSTACK_API_SCOPE) && !client.may_request_openstack_api() {
+    if !client.may_request_openstack_scopes(scope) {
         return Err(Oauth2TokenError::invalid_scope(
-            "the client may no longer request openstack:api",
+            "the client may no longer request these openstack scopes",
         ));
     }
     Ok(())
@@ -209,7 +209,7 @@ pub(super) async fn sign_user_access_token(
         };
         return sign_jwt(state, domain_id, &claims).await;
     }
-    check_openstack_api_still_allowed(grant.client, grant.scope)?;
+    check_openstack_scopes_still_allowed(grant.client, grant.scope)?;
     let looked_up;
     let user = match grant.user {
         Some(user) => user,
@@ -239,6 +239,7 @@ pub(super) async fn sign_user_access_token(
         exp: grant.exp,
         family_id: grant.family_id,
         cnf: grant.cnf,
+        scope: grant.scope,
     });
     sign_jwt(state, domain_id, &claims).await
 }
@@ -466,6 +467,17 @@ mod tests {
                 "{method} secret={secret}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_openstack_account_is_refused_once_the_client_lost_it() {
+        use crate::api::v4::oauth2::token::test_fixtures::confidential_client;
+
+        let granted = ["openstack:api", "openstack:account"].map(String::from);
+        let mut client = confidential_client().await;
+        assert!(super::check_openstack_scopes_still_allowed(&client, &granted).is_err());
+        client.allowed_scopes.push("openstack:account".into());
+        assert!(super::check_openstack_scopes_still_allowed(&client, &granted).is_ok());
     }
 
     #[test]

@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Show policy
 # description: Policy for fetching a single legacy policy document
 package identity.policy.show

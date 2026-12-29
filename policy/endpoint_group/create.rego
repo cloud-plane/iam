@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Create endpoint group
 # description: Policy for creating an endpoint group
 package identity.endpoint_group.create

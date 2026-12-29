@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for revoking (soft-deleting) OAuth2 clients (ADR 0026 §5)
 package identity.oauth2.client.delete
 

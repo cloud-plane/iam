@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Delete service
 # description: Policy for deleting a catalog service
 package identity.service.delete

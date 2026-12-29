@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Delete registered limit
 # description: Policy for deleting a registered limit
 package identity.registered_limit.delete

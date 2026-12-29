@@ -66,9 +66,9 @@ async fn user_api_token(
     domain_id: &str,
     client_id: &str,
     username: &str,
-    password: &str,
+    scope: &str,
 ) -> Result<String> {
-    let start = start_device_authorization(domain_id, client_id, Some("openstack:api")).await?;
+    let start = start_device_authorization(domain_id, client_id, Some(scope)).await?;
     let session = DeviceBrowserSession::new(domain_id)?;
     let (_, _) = session.get_entry().await?;
     let (status, login_html) = session.submit_user_code(&start.user_code).await?;
@@ -76,7 +76,7 @@ async fn user_api_token(
     let login_csrf = extract_hidden_value(&login_html, "csrf_token")
         .ok_or_else(|| eyre!("login form without csrf_token"))?;
     let (status, consent_html) = session
-        .submit_login(&login_csrf, username, password)
+        .submit_login(&login_csrf, username, PASSWORD)
         .await?;
     assert_eq!(status, StatusCode::OK);
     let consent_csrf = extract_hidden_value(&consent_html, "csrf_token")
@@ -138,11 +138,15 @@ async fn test_openstack_target_binds_user_api_token() -> Result<()> {
         &domain_id,
         &provider_id,
         vec![GrantType::DeviceCode],
-        vec!["openid".to_string(), "openstack:api".to_string()],
+        vec![
+            "openid".to_string(),
+            "openstack:api".to_string(),
+            "openstack:account".to_string(),
+        ],
         false,
     )
     .await?;
-    let token = user_api_token(&domain_id, &client_id, &username, PASSWORD).await?;
+    let token = user_api_token(&domain_id, &client_id, &username, "openstack:api").await?;
 
     let domain_target = format!(r#"domain="{domain_id}""#);
     let list_path = format!("v3/projects?domain_id={domain_id}");
@@ -183,36 +187,6 @@ async fn test_openstack_target_binds_user_api_token() -> Result<()> {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{target}");
     }
 
-    // `admin` on a project reaches that project only, not the other domains
-    // a scoped `admin` token would see.
-    let roles = admin_call(reqwest::Method::GET, "v3/roles?name=admin", None).await?;
-    let admin_id = roles["roles"][0]["id"]
-        .as_str()
-        .ok_or_else(|| eyre!("`admin` role not found: {roles}"))?;
-    let admin_project_id = create_project(&domain_id).await?;
-    admin_call(
-        reqwest::Method::PUT,
-        &format!("v3/projects/{admin_project_id}/users/{user_id}/roles/{admin_id}"),
-        None,
-    )
-    .await?;
-    let admin_target = format!(r#"project="{admin_project_id}""#);
-    let (status, body) = get_as(
-        &token,
-        &format!("v3/projects/{admin_project_id}"),
-        Some(&admin_target),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    for path in [
-        format!("v3/projects/{other_project_id}"),
-        "v3/projects".to_string(),
-        list_path.clone(),
-    ] {
-        let (status, _) = get_as(&token, &path, Some(&admin_target)).await?;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
-    }
-
     // With a system role the same token takes the system target.
     admin_call(
         reqwest::Method::PUT,
@@ -224,9 +198,28 @@ async fn test_openstack_target_binds_user_api_token() -> Result<()> {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(project_ids(&body).contains(&project_id.as_str()), "{body}");
 
-    // Bound, the token still reaches nothing outside the reviewed reads.
-    let (status, _) = get_as(&token, "v3/users", Some(&domain_target)).await?;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Bound, the application reaches what the user reaches.
+    let (status, body) = get_as(
+        &token,
+        &format!("v3/users?domain_id={domain_id}"),
+        Some(&domain_target),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Reading the user's own secrets needs `openstack:account` on top.
+    let secrets = format!("v3/credentials?user_id={user_id}");
+    let (status, body) = get_as(&token, &secrets, None).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let account_token = user_api_token(
+        &domain_id,
+        &client_id,
+        &username,
+        "openstack:api openstack:account",
+    )
+    .await?;
+    let (status, body) = get_as(&account_token, &secrets, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
 
     domain_guard.delete().await?;
     Ok(())

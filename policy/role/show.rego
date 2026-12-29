@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Show role
 # description: Policy for fetching a single role
 package identity.role.show

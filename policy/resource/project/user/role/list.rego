@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for listing roles of a user in a project
 package identity.project.user.role.list
 

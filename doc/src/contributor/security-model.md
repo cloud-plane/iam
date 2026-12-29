@@ -548,27 +548,51 @@ matched rule in the current ruleset. `/introspect` uses the same function, so
 any new claim or link that such a token depends on must be checked there.
 
 A user's own `openstack:api` token is a third one. It becomes
-`AuthenticationContext::OAuth2AccessToken`: unscoped, role-free and
-`is_delegated == false`. Owner-only policy rules would therefore treat its
-holder, a client, as the user. `preflight_denial` (`crates/core/src/policy.rs`)
-denies it every policy action except the discovery reads listed there, in both
-enforcers. A handler that authenticates a caller but enforces no policy is not
-covered. See ADR 0049 §9.
+`AuthenticationContext::OAuth2AccessToken`: unscoped, role-free,
+`is_delegated == false`, carrying the scopes granted to the client. Policy rules
+treat its holder, an application, as the user. There is no gate in Rust: the
+scopes reach policy as `input.credentials.oauth2_scopes`, and Rego decides
+(ADR 0049 §9). A handler that authenticates a caller but enforces no policy is
+not covered.
+
+A policy is **protected** when it reveals a secret or changes who can act as the
+user later. **Every** `allow` rule of such a policy, owner and role rules alike,
+requires `user_access_token.account_access`
+(`policy/oauth2_access_token/common.rego`): not an application, or one granted
+`openstack:account`. Keep the condition positive, so that a missing scope
+refuses. A policy protected for some inputs only, as `identity/user/update`
+updating the caller's own record, applies it to those inputs.
+Deleting a second factor, linking an identity and changing what accepts external
+logins are changes of who can act as a user.
+
+All other policies are **open** to applications. Each policy declares which it
+is in its package `METADATA`:
+
+```rego
+# METADATA
+# custom:
+#   account_access: required
+package identity.credential.delete
+```
+
+Reviewer checklist for a new policy or `allow` rule:
+
+- [ ] Does it reveal a secret, or change who can act as the user later? Then
+      declare `required` (`conditional` if only for some inputs), require
+      `account_access`, and add a case per rule to
+      `policy/oauth2_access_token/protected_test.rego`.
+- [ ] Otherwise declare `open`.
+
+A test in `crates/policy-regorus/src/tests.rs` fails for a policy that declares
+nothing or does not behave as it declares.
 
 The request names its target in `OpenStack-Target`. `bind_target`
-(`crates/core/src/auth/request_target.rs`) binds a copy of the context to it with live
-roles; `validate_scope_boundaries` lets `OAuth2AccessToken` take a domain,
-project or system scope for that, never a trust scope. Only this context
+(`crates/core/src/auth/request_target.rs`) binds a copy of the context to it
+with live roles; `validate_scope_boundaries` lets `OAuth2AccessToken` take a
+domain, project or system scope for that, never a trust scope. Only this context
 accepts the header. Every other context keeps its scope and a different target
 is refused, so a header can never move a delegated or scoped credential. Bound,
-the token reaches `USER_ACCESS_TOKEN_TARGET_ACTIONS` in addition to the
-discovery reads, and, as it now has a scope, passes the scope check of
-`/v3/auth/catalog` for a project. A policy joins the target action
-list after a review that it is safe for a client acting as the user (nothing
-that creates or reveals a credential). The review also checks that the policy
-keeps the token within the bound target: a rule allowing on a role name alone
-(`"admin" in input.credentials.roles`) must add
-`not user_access_token.presented` (`policy/oauth2_access_token/common.rego`).
+the token reaches what the user's roles on the target reach, `admin` included.
 
 What stands behind that token is checked twice, in `rehydrate_user` for
 Keystone's API and in `is_user_token_live` for `/introspect`: client, refresh

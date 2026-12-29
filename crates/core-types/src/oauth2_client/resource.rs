@@ -135,6 +135,22 @@ impl OAuth2ClientResource {
                 .any(|s| s == super::token_claims::OPENSTACK_API_SCOPE)
     }
 
+    /// Whether a user may grant this client the OpenStack scopes among
+    /// `scopes`: it must be registered for each, and `openstack:account` comes
+    /// only together with `openstack:api` (ADR 0049 section 9).
+    pub fn may_request_openstack_scopes(&self, scopes: &[String]) -> bool {
+        use super::token_claims::{OPENSTACK_ACCOUNT_SCOPE, OPENSTACK_API_SCOPE};
+
+        let has = |list: &[String], scope: &str| list.iter().any(|s| s == scope);
+        if has(scopes, OPENSTACK_ACCOUNT_SCOPE) {
+            has(scopes, OPENSTACK_API_SCOPE)
+                && has(&self.allowed_scopes, OPENSTACK_ACCOUNT_SCOPE)
+                && self.may_request_openstack_api()
+        } else {
+            !has(scopes, OPENSTACK_API_SCOPE) || self.may_request_openstack_api()
+        }
+    }
+
     /// Delegation policy, when the client is an enabled delegatable service
     /// allowed to exchange user tokens on their behalf (ADR 0036 §6).
     pub fn on_behalf_of_policy(&self) -> Option<&DelegationPolicy> {
@@ -705,6 +721,36 @@ pub struct OAuth2ClientResourceListParameters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scoped_client(allowed: &[&str]) -> OAuth2ClientResource {
+        OAuth2ClientResource {
+            allowed_scopes: allowed.iter().map(ToString::to_string).collect(),
+            ..sample()
+        }
+    }
+
+    #[test]
+    fn test_openstack_scopes_need_the_registration_of_each() {
+        let both: &[&str] = &["openstack:api", "openstack:account"];
+        let api: &[&str] = &["openstack:api"];
+        for (registered, requested, accepted) in [
+            (both, both, true),
+            (both, api, true),
+            (api, api, true),
+            (api, both, false),
+            (&["openstack:account"][..], both, false),
+            // `openstack:account` means nothing without `openstack:api`.
+            (both, &["openstack:account"][..], false),
+            (&[][..], &["openid"][..], true),
+        ] {
+            let requested: Vec<String> = requested.iter().map(ToString::to_string).collect();
+            assert_eq!(
+                scoped_client(registered).may_request_openstack_scopes(&requested),
+                accepted,
+                "{registered:?} {requested:?}"
+            );
+        }
+    }
 
     fn sample() -> OAuth2ClientResource {
         OAuth2ClientResourceBuilder::default()

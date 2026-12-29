@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for listing domains the authentication have access to
 package identity.auth.domain.list
 

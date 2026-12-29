@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Show trust
 # description: Policy for fetching a single trust
 package identity.trust.show

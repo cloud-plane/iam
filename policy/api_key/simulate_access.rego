@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for the API Key dry-run auditing endpoint (ADR 0021 §5.E)
 package identity.api_key.simulate_access
 

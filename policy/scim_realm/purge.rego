@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for the operator-triggered erasure-request purge of a
 #   single SCIM-provisioned resource, bypassing the janitor's configured
 #   retention window (ADR 0024 §6.C, last paragraph).

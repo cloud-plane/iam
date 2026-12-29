@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Create endpoint
 # description: Policy for creating a catalog endpoint
 package identity.endpoint.create

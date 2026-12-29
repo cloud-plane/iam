@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for adding a user to a group
 package identity.group.user.add
 

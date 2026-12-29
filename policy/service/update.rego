@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Update service
 # description: Policy for updating a catalog service
 package identity.service.update

@@ -1,8 +1,11 @@
 # METADATA
+# custom:
+#   account_access: required
 # description: Policy for creating mapping rulesets
 package identity.mapping.ruleset.create
 
 import data.common.mapping as mapping_common
+import data.common.user_access_token
 
 # Create MappingRuleSet (MappingRuleSetCreate).
 #
@@ -34,16 +37,19 @@ allow if {
 	not mapping_common.claims_mode_resolution
 	not mapping_common.out_of_domain_authorization
 	"manager" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 # The admin-socket SVID (`interface_admin.admin_svid`) is a roleless
 # system admin identified by `is_admin`.
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {

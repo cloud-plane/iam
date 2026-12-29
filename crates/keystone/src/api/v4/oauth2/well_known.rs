@@ -184,7 +184,13 @@ impl Default for OpenIdConfiguration {
             ]),
             revocation_endpoint: String::new(),
             revocation_endpoint_auth_methods_supported: strings(&["client_secret_basic"]),
-            scopes_supported: strings(&["email", "openid", "openstack:api", "profile"]),
+            scopes_supported: strings(&[
+                "email",
+                "openid",
+                "openstack:account",
+                "openstack:api",
+                "profile",
+            ]),
             subject_types_supported: strings(&["public"]),
             token_endpoint: String::new(),
             token_endpoint_auth_methods_supported: strings(&[
@@ -454,6 +460,16 @@ mod tests {
             serde_json::json!(["query"])
         );
         assert_eq!(doc["claim_types_supported"], serde_json::json!(["normal"]));
+        assert_eq!(
+            doc["scopes_supported"],
+            serde_json::json!([
+                "email",
+                "openid",
+                "openstack:account",
+                "openstack:api",
+                "profile"
+            ])
+        );
         assert_eq!(doc["backchannel_logout_supported"], true);
         assert_eq!(doc["backchannel_logout_session_supported"], true);
         assert_eq!(doc["frontchannel_logout_supported"], true);

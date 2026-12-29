@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for soft-disabling a SCIM-provisioned user (ADR 0024 §3, §6.A, §8)
 package identity.scim.user.delete
 

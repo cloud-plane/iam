@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for listing project tags
 package identity.resource.project.tag.list
 

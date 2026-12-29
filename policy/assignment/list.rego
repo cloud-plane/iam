@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: List role assignments
 # description: Policy for listing identity assignments
 package identity.assignment.list
@@ -8,7 +10,7 @@ import data.common.assignment
 # List role assignments.
 #
 # The `input.target.assignment` contains query parameters (RoleAssignmentListParameters):
-#   domain_id:    string (optional)  Filters the response by a domain ID.
+#   scope.domain.id: string (optional)  Filters the response by a domain ID.
 #   group_id:     string (optional)  Filters the response by a group ID.
 #   effective:    bool (optional)    Returns the effective assignments.
 #   project_id:   string (optional)  Filters the response by a project ID.
@@ -41,4 +43,7 @@ allow if {
 
 	# assignment.all_filters_match_scope
 	assignment.is_scoped_to_token_domain
+
+	# The query drops the domain filter when a project is named too.
+	object.get(input.target, ["assignment", "scope.project.id"], null) == null
 }

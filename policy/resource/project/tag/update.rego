@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for updating (replacing or adding) project tags
 package identity.resource.project.tag.update
 

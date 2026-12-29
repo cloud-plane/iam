@@ -1,8 +1,11 @@
 # METADATA
+# custom:
+#   account_access: required
 # description: Policy for creating a dynamic auth plugin identity link
 package identity.auth_plugin.identity_link.create
 
 import data.common.identity as common
+import data.common.user_access_token
 
 # Create an admin-authorized (plugin_name, external_id) -> user_id link
 # (ADR 0025 §4 "Admin-Authorized External Identity Linking").
@@ -28,22 +31,26 @@ default allow := false
 
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 allow if {
 	common.is_system_admin
+	user_access_token.account_access
 }
 
 allow if {
 	not input.target.identity_link.is_system
 	input.target.identity_link.domain_id == input.credentials.domain_id
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	not input.target.identity_link.is_system
 	input.target.identity_link.domain_id == input.credentials.domain_id
 	"manager" in input.credentials.roles
+	user_access_token.account_access
 }
 
 violation contains {"field": "is_system", "msg": msg} if {

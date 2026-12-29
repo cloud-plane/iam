@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for validating a signed EC2 request (POST /v3/ec2tokens)
 package identity.ec2tokens.validate
 

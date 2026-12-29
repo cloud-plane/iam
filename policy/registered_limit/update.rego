@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Update registered limit
 # description: Policy for updating a registered limit
 package identity.registered_limit.update

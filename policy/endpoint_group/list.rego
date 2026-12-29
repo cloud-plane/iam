@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: List endpoint groups
 # description: Policy for listing endpoint groups
 package identity.endpoint_group.list

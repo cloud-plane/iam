@@ -1,9 +1,12 @@
 # METADATA
+# custom:
+#   account_access: required
 # title: Delete credential
 # description: Policy for deleting a credential
 package identity.credential.delete
 
 import data.common.credential as credential_common
+import data.common.user_access_token
 
 # Delete credential.
 #
@@ -23,10 +26,12 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 # METADATA
@@ -35,6 +40,7 @@ allow if {
 	"member" in input.credentials.roles
 	not input.credentials.is_delegated
 	input.existing.credential.user_id == input.credentials.user_id
+	user_access_token.account_access
 }
 
 # METADATA
@@ -44,4 +50,5 @@ allow if {
 	input.credentials.is_delegated
 	input.existing.credential.user_id == input.credentials.user_id
 	credential_common.bound_to_own_delegation_project(object.get(input.existing.credential, "project_id", null))
+	user_access_token.account_access
 }

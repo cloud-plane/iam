@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for listing node-local quorum-bypass emergency signing key candidates (ADR 0028 §6)
 package identity.oauth2.key.list_local_emergency_candidates
 

@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for listing projects the authentication have access to
 package identity.auth.project.list
 

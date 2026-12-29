@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for listing API Keys (SCIM ingress machine identities, ADR 0021)
 package identity.api_key.list
 

@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for checking group roles on a project
 package identity.project.group.role.check
 

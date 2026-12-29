@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Delete limit
 # description: Policy for deleting a limit
 package identity.limit.delete

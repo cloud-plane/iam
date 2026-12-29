@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: List regions
 # description: Policy for listing catalog regions
 package identity.region.list

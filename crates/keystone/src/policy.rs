@@ -227,10 +227,10 @@ mod tests {
 
     use super::*;
 
-    /// A user's own `openstack:api` token is refused before OPA is asked,
-    /// even when OPA would allow the request (ADR 0049 section 9).
+    /// Rego decides what an application may do: OPA is asked, and told the
+    /// scopes of its token (ADR 0049 section 9).
     #[tokio::test]
-    async fn test_user_access_token_is_refused_before_opa() {
+    async fn test_scopes_of_an_application_reach_opa() {
         // Not a literal at the call: the policy coverage gate would read this
         // test of the enforcer as a handler owing an input contract.
         const ACTION: &str = "identity/trust/create";
@@ -238,7 +238,9 @@ mod tests {
         let server = httpmock::MockServer::start_async().await;
         let opa = server
             .mock_async(|when, then| {
-                when.method(httpmock::Method::POST);
+                when.method(httpmock::Method::POST).json_body_includes(
+                    r#"{"input": {"credentials": {"oauth2_scopes": ["openstack:api"]}}}"#,
+                );
                 then.status(200)
                     .json_body(serde_json::json!({"result": {"allow": true}}));
             })
@@ -247,7 +249,9 @@ mod tests {
             .await
             .unwrap();
         let result = AuthenticationResultBuilder::default()
-            .context(AuthenticationContext::OAuth2AccessToken)
+            .context(AuthenticationContext::OAuth2AccessToken {
+                scopes: vec!["openstack:api".into()],
+            })
             .principal(PrincipalInfo {
                 identity: IdentityInfo::User(
                     UserIdentityInfoBuilder::default()
@@ -275,8 +279,8 @@ mod tests {
             )
             .await;
 
-        assert!(matches!(res, Err(PolicyError::Forbidden(_))), "{res:?}");
-        opa.assert_calls_async(0).await;
+        assert!(res.is_ok(), "{res:?}");
+        opa.assert_async().await;
     }
 
     #[tokio::test]

@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Delete OS-EC2 credential
 # description: Policy for deleting a user's EC2 credential by plaintext access key (OS-EC2 legacy API)
 package identity.os_ec2.delete_credential

@@ -787,6 +787,7 @@ pub fn build_on_behalf_of_claims(
             roles: role_names,
         },
         family_id: None,
+        scope: None,
     })
 }
 
@@ -1437,6 +1438,7 @@ mod tests {
                 exp: iat + 600,
                 family_id: None,
                 cnf: None,
+                scope: &[],
             },
         );
         let client = client(policy(false), "d1");

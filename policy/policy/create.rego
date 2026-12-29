@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Create policy
 # description: Policy for creating a legacy policy document
 package identity.policy.create

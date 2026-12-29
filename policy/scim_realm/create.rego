@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for registering a new SCIM realm (ADR 0024 §2.A)
 package identity.scim_realm.create
 

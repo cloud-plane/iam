@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Create invitation
 # description: Policy for inviting a person into a domain (ADR 0046 §5)
 package identity.invitation.create

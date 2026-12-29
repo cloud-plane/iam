@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: List role imply rules
 # description: Policy for listing role imply rules
 package identity.role.imply_rule.list

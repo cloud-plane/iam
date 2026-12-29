@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: List service grants
 # description: Policy for listing service grants (ADR 0036 §4.2)
 package identity.service_grant.list

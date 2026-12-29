@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for deleting domains
 package identity.resource.domain.delete
 

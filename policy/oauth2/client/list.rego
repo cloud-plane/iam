@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for listing OAuth2 clients (relying parties, ADR 0026 §5)
 package identity.oauth2.client.list
 

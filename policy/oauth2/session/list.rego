@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for listing the OAuth2 sessions of a user (ADR 0026 §9)
 package identity.oauth2.session.list
 

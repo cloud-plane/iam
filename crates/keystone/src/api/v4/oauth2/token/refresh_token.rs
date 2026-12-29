@@ -153,7 +153,7 @@ pub(super) async fn handle_refresh_token_grant(
             }
             // A spent token goes on to redemption, which must see the reuse.
             if record.spent_at.is_none() {
-                check_openstack_api_still_allowed(&client, &record.scope)?;
+                check_openstack_scopes_still_allowed(&client, &record.scope)?;
             }
         }
     }

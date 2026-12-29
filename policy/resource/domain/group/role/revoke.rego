@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for revoking roles from groups on a domain
 package identity.domain.group.role.revoke
 

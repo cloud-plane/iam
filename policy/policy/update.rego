@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Update policy
 # description: Policy for updating a legacy policy document
 package identity.policy.update

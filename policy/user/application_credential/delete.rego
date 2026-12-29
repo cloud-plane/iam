@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for deleting application credentials
 package identity.user.application_credential.delete
 

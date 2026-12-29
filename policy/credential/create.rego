@@ -1,9 +1,12 @@
 # METADATA
+# custom:
+#   account_access: required
 # title: Create credential
 # description: Policy for creating a credential
 package identity.credential.create
 
 import data.common.revocation as revocation_common
+import data.common.user_access_token
 
 import data.common.credential as credential_common
 
@@ -41,11 +44,13 @@ default allow := false
 allow if {
 	revocation_common.fresh
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	revocation_common.fresh
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 # METADATA
@@ -56,6 +61,7 @@ allow if {
 	not input.target.credential.user_id
 	credential_common.not_delegated_or_bound_to_own_project(object.get(input.target.credential, "project_id", null))
 	not is_restricted_app_cred_creating_ec2
+	user_access_token.account_access
 }
 
 # METADATA
@@ -66,6 +72,7 @@ allow if {
 	input.target.credential.user_id == input.credentials.user_id
 	credential_common.not_delegated_or_bound_to_own_project(object.get(input.target.credential, "project_id", null))
 	not is_restricted_app_cred_creating_ec2
+	user_access_token.account_access
 }
 
 # METADATA

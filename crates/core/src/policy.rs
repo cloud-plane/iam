@@ -421,6 +421,14 @@ pub struct Credentials {
     #[serde(default)]
     pub service_grant_id: Option<String>,
 
+    /// Scopes of a user's own OAuth2 access token, empty for every other
+    /// authentication. Policies of protected operations require
+    /// `openstack:account` among them (see
+    /// `common.user_access_token.account_access`).
+    #[builder(default)]
+    #[serde(default)]
+    pub oauth2_scopes: Vec<String>,
+
     /// Extra claims a `mode = full_auth` dynamic auth plugin (ADR 0025)
     /// attached to its `authenticate` response, outer-keyed by
     /// `plugin_name` so `.rego` rules index as
@@ -456,6 +464,9 @@ impl TryFrom<&ValidatedSecurityContext> for Credentials {
         // token scope, so the policy engine sees the delegation's own
         // immutable binding (OSSA-2026-015). See `delegated_project_id`.
         match sc.authentication_context() {
+            AuthenticationContext::OAuth2AccessToken { scopes } => {
+                builder.oauth2_scopes(scopes.clone());
+            }
             AuthenticationContext::ApplicationCredential {
                 application_credential,
                 ..
@@ -515,7 +526,7 @@ impl TryFrom<&ValidatedSecurityContext> for Credentials {
             | AuthenticationContext::WebauthN
             | AuthenticationContext::Mapping(_)
             | AuthenticationContext::Ec2Credential
-            | AuthenticationContext::OAuth2AccessToken
+            | AuthenticationContext::OAuth2AccessToken { .. }
             | AuthenticationContext::Totp => {}
         }
         if let Some(authz) = sc.authorization() {
@@ -614,57 +625,6 @@ pub fn service_delegation_denial(
     })
 }
 
-/// Policy actions open to a user's own `openstack:api` access token: the
-/// discovery reads. Full names rather than verbs, since a `show` or `list` can
-/// return secrets (`identity/credential/show`).
-const USER_ACCESS_TOKEN_ACTIONS: [&str; 6] = [
-    "identity/auth/catalog/show",
-    "identity/auth/domain/list",
-    "identity/auth/project/list",
-    "identity/delegatable_service/list",
-    "identity/region/list",
-    "identity/region/show",
-];
-
-/// Policy actions open to that token once the request named a target
-/// (`OpenStack-Target`) and it was bound to it with live roles: reads of
-/// resources whose policy decides on the roles held on the target. Each entry
-/// is added after its policy was reviewed for a client acting as the user, and
-/// none may create or reveal a credential.
-const USER_ACCESS_TOKEN_TARGET_ACTIONS: [&str; 2] = [
-    "identity/resource/project/list",
-    "identity/resource/project/show",
-];
-
-/// Pre-flight gate for a user's own `openstack:api` token (ADR 0049 §9).
-///
-/// Such a token is held by a client, and being unscoped and role-free does not
-/// stop it at owner-only policy rules. So it is denied everything outside
-/// [`USER_ACCESS_TOKEN_ACTIONS`], and, when bound to a target, outside
-/// [`USER_ACCESS_TOKEN_TARGET_ACTIONS`] as well.
-fn user_access_token_denial(
-    policy_name: &str,
-    credentials: &Credentials,
-) -> Option<PolicyEvaluationResult> {
-    let bound = credentials.project_id.is_some()
-        || credentials.domain_id.is_some()
-        || credentials.system.is_some();
-    if credentials.auth_type != "oauth2_access_token"
-        || USER_ACCESS_TOKEN_ACTIONS.contains(&policy_name)
-        || (bound && USER_ACCESS_TOKEN_TARGET_ACTIONS.contains(&policy_name))
-    {
-        return None;
-    }
-    Some(PolicyEvaluationResult {
-        allow: false,
-        can_see_other_domain_resources: None,
-        violations: Some(vec![Violation {
-            msg: "user access tokens may not perform this operation.".into(),
-            field: None,
-        }]),
-    })
-}
-
 /// Every gate a policy enforcer applies before it asks the policy engine.
 ///
 /// Returns the denial, if any. All [`PolicyEnforcer`] implementations that
@@ -675,7 +635,6 @@ pub fn preflight_denial(
     credentials: &Credentials,
 ) -> Option<PolicyEvaluationResult> {
     service_delegation_denial(policy_name, credentials)
-        .or_else(|| user_access_token_denial(policy_name, credentials))
 }
 
 /// A single violation of a policy.
@@ -793,6 +752,40 @@ impl PolicyEvaluationResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_credentials_carry_the_scopes_of_an_application() {
+        use openstack_keystone_core_types::auth::{
+            AuthenticationContext, AuthenticationResultBuilder, AuthzInfoBuilder, IdentityInfo,
+            PrincipalInfo, ScopeInfo, SecurityContext, UserIdentityInfoBuilder,
+        };
+
+        let result = AuthenticationResultBuilder::default()
+            .context(AuthenticationContext::OAuth2AccessToken {
+                scopes: vec!["openstack:account".into()],
+            })
+            .principal(PrincipalInfo {
+                identity: IdentityInfo::User(
+                    UserIdentityInfoBuilder::default()
+                        .user_id("user-1")
+                        .build()
+                        .unwrap(),
+                ),
+            })
+            .authorization(
+                AuthzInfoBuilder::default()
+                    .scope(ScopeInfo::Unscoped)
+                    .build()
+                    .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let vsc = ValidatedSecurityContext::test_new(SecurityContext::try_from(result).unwrap());
+
+        let credentials = Credentials::try_from(&vsc).unwrap();
+
+        assert_eq!(credentials.oauth2_scopes, ["openstack:account"]);
+    }
     use crate::api::policy_contract;
     use crate::api::tests::test_fixture_scoped;
     use openstack_keystone_core_types::role::RoleRef;

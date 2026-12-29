@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for deleting a domain's configuration
 package identity.domain_config.delete
 

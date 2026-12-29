@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Update endpoint group
 # description: Policy for updating an endpoint group
 package identity.endpoint_group.update

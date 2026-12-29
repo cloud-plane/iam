@@ -24,6 +24,8 @@ use openstack_keystone_core_types::auth::{
     AuthenticationContext, AuthenticationResultBuilder, AuthzInfoBuilder, IdentityInfo,
     PrincipalInfo, ScopeInfo, SecurityContext, UserIdentityInfoBuilder,
 };
+use openstack_keystone_core_types::resource::DomainRef;
+use openstack_keystone_core_types::role::RoleRefBuilder;
 
 use crate::RegorusPolicyEnforcer;
 use crate::loader::{SourceFile, engine_for, scan};
@@ -402,11 +404,15 @@ fn unscoped_user(context: AuthenticationContext) -> ValidatedSecurityContext {
     ValidatedSecurityContext::test_new(SecurityContext::try_from(result).unwrap())
 }
 
-/// The same token, bound to a domain by `OpenStack-Target` with the live
-/// roles of `admin` (which implies `reader`) on it.
-fn domain_bound_admin_user() -> ValidatedSecurityContext {
+/// The same user with live roles on `scope`, as a token bound by
+/// `OpenStack-Target` has them.
+fn bound_user(
+    context: AuthenticationContext,
+    scope: ScopeInfo,
+    roles: &[&str],
+) -> ValidatedSecurityContext {
     let result = AuthenticationResultBuilder::default()
-        .context(AuthenticationContext::OAuth2AccessToken)
+        .context(context)
         .principal(PrincipalInfo {
             identity: IdentityInfo::User(
                 UserIdentityInfoBuilder::default()
@@ -417,25 +423,19 @@ fn domain_bound_admin_user() -> ValidatedSecurityContext {
         })
         .authorization(
             AuthzInfoBuilder::default()
-                .scope(ScopeInfo::Domain(
-                    openstack_keystone_core_types::resource::DomainRef {
-                        id: "d".into(),
-                        name: "d".into(),
-                        enabled: true,
-                    },
-                ))
-                .roles(vec![
-                    openstack_keystone_core_types::role::RoleRefBuilder::default()
-                        .id("r-admin")
-                        .name("admin")
-                        .build()
-                        .unwrap(),
-                    openstack_keystone_core_types::role::RoleRefBuilder::default()
-                        .id("r-reader")
-                        .name("reader")
-                        .build()
-                        .unwrap(),
-                ])
+                .scope(scope)
+                .roles(
+                    roles
+                        .iter()
+                        .map(|name| {
+                            RoleRefBuilder::default()
+                                .id(format!("r-{name}"))
+                                .name(*name)
+                                .build()
+                                .unwrap()
+                        })
+                        .collect::<Vec<_>>(),
+                )
                 .build()
                 .unwrap(),
         )
@@ -444,101 +444,16 @@ fn domain_bound_admin_user() -> ValidatedSecurityContext {
     ValidatedSecurityContext::test_new(SecurityContext::try_from(result).unwrap())
 }
 
-/// A user's own `openstack:api` token must not reach what only ownership
-/// protects (ADR 0049 section 9).
-#[tokio::test]
-async fn test_user_access_token_is_denied_on_own_resources() {
-    let e = enforcer();
-    let token = unscoped_user(AuthenticationContext::OAuth2AccessToken);
-    let password = unscoped_user(AuthenticationContext::Password);
-    let own_user = json!({"id": "user-1", "user": {"id": "user-1", "domain_id": "d"}});
-    let own_credential = json!({"credential": {"user_id": "user-1"}});
-    let cases = [
-        (
-            "identity/trust/create",
-            json!({"trust": {"trustor_user_id": "user-1", "project_id": "p"}}),
-            None,
-        ),
-        (
-            "identity/user/passkey/register/start",
-            own_user.clone(),
-            None,
-        ),
-        ("identity/user/passkey/register/finish", own_user, None),
-        (
-            "identity/credential/show",
-            json!(null),
-            Some(own_credential.clone()),
-        ),
-        ("identity/credential/list", own_credential, None),
-        (
-            "identity/os_ec2/read_credential",
-            json!({"user_id": "user-1"}),
-            None,
-        ),
-    ];
-    for (name, target, existing) in cases {
-        // Control: the targets are the ones ownership allows.
-        let res = e
-            .enforce(name, &password, target.clone(), existing.clone())
-            .await;
-        assert!(res.is_ok(), "{name} must allow the owner: {res:?}");
-        let res = e.enforce(name, &token, target, existing).await;
-        assert!(
-            matches!(res, Err(PolicyError::Forbidden(_))),
-            "{name} allowed a user access token: {res:?}"
-        );
+fn app(scopes: &[&str]) -> AuthenticationContext {
+    AuthenticationContext::OAuth2AccessToken {
+        scopes: scopes.iter().map(ToString::to_string).collect(),
     }
 }
 
-/// Over every policy, with resources owned by the caller, only the
-/// discovery reads are open to a user's own `openstack:api` token.
-#[tokio::test]
-async fn test_user_access_token_reaches_only_discovery_reads() {
+/// The policies allowed to any of `contexts`, on resources the caller owns.
+async fn allowed_policies(contexts: &[ValidatedSecurityContext]) -> BTreeSet<&'static str> {
     let e = enforcer();
-    let token = unscoped_user(AuthenticationContext::OAuth2AccessToken);
-    let own = json!({
-        "id": "user-1",
-        "user_id": "user-1",
-        "user": {"id": "user-1", "domain_id": "d"},
-        "credential": {"user_id": "user-1"},
-        "trust": {"trustor_user_id": "user-1", "project_id": "p"},
-    });
-    let mut allowed = Vec::new();
-    for f in scan(&policy_dir()).unwrap() {
-        if f.is_test || !f.is_entrypoint {
-            continue;
-        }
-        // `enforce` takes a `&'static str`.
-        let name: &'static str = f.package.replace('.', "/").leak();
-        if e.enforce(name, &token, own.clone(), Some(own.clone()))
-            .await
-            .is_ok()
-        {
-            allowed.push(name);
-        }
-    }
-    allowed.sort_unstable();
-    assert_eq!(
-        allowed,
-        [
-            "identity/auth/catalog/show",
-            "identity/auth/domain/list",
-            "identity/auth/project/list",
-            "identity/delegatable_service/list",
-            "identity/region/list",
-            "identity/region/show",
-        ]
-    );
-}
-
-/// Bound to a target, the token gains only the reviewed reads, even when its
-/// live role on the target is `admin`.
-#[tokio::test]
-async fn test_bound_user_access_token_reaches_only_reviewed_reads() {
-    let e = enforcer();
-    let token = domain_bound_admin_user();
-    let own = json!({
+    let input = json!({
         "id": "user-1",
         "user_id": "user-1",
         "domain_id": "d",
@@ -546,32 +461,120 @@ async fn test_bound_user_access_token_reaches_only_reviewed_reads() {
         "project": {"id": "p", "domain_id": "d"},
         "credential": {"user_id": "user-1"},
         "trust": {"trustor_user_id": "user-1", "project_id": "p"},
+        "application_credential": {"user_id": "user-1"},
+        "api_key": {"domain_id": "d"},
+        "oauth2_client": {"domain_id": "d", "confidential": true},
+        "service_grant": {"grantor_user_id": "user-1", "domain_id": "d"},
+        "identity_link": {"domain_id": "d", "is_system": false},
+        "identity_provider": {"domain_id": "d"},
+        "mapping": {"domain_id": "d"},
+        "instance": {"domain_id": "d"},
+        "invitation": {"domain_id": "d"},
     });
-    let mut allowed = Vec::new();
+    // The same request without an owner reaches the rules that default it.
+    let mut unowned = input.clone();
+    unowned["credential"] = json!({});
+    let mut allowed = BTreeSet::new();
     for f in scan(&policy_dir()).unwrap() {
         if f.is_test || !f.is_entrypoint {
             continue;
         }
+        // `enforce` takes a `&'static str`.
         let name: &'static str = f.package.replace('.', "/").leak();
-        if e.enforce(name, &token, own.clone(), Some(own.clone()))
-            .await
-            .is_ok()
-        {
-            allowed.push(name);
+        for token in contexts {
+            for target in [&input, &unowned] {
+                if e.enforce(name, token, target.clone(), Some(input.clone()))
+                    .await
+                    .is_ok()
+                {
+                    allowed.insert(name);
+                }
+            }
         }
     }
-    allowed.sort_unstable();
-    assert_eq!(
-        allowed,
-        [
-            "identity/auth/catalog/show",
-            "identity/auth/domain/list",
-            "identity/auth/project/list",
-            "identity/delegatable_service/list",
-            "identity/region/list",
-            "identity/region/show",
-            "identity/resource/project/list",
-            "identity/resource/project/show",
-        ]
-    );
+    allowed
+}
+
+/// The caller as owner without roles, and with each role the policies name.
+fn owner_and_role_holders(context: AuthenticationContext) -> Vec<ValidatedSecurityContext> {
+    let domain = || {
+        ScopeInfo::Domain(DomainRef {
+            id: "d".into(),
+            name: "d".into(),
+            enabled: true,
+        })
+    };
+    let mut holders = vec![
+        unscoped_user(context.clone()),
+        bound_user(
+            context.clone(),
+            ScopeInfo::System("all".into()),
+            &["admin", "reader"],
+        ),
+    ];
+    for roles in [
+        &["admin", "reader"][..],
+        &["manager"],
+        &["member"],
+        &["reader"],
+        &["scim_provisioner"],
+        &["service"],
+    ] {
+        holders.push(bound_user(context.clone(), domain(), roles));
+    }
+    holders
+}
+
+/// What each policy declares in its package `METADATA` as
+/// `custom.account_access`: whether an application needs `openstack:account`
+/// (`required`), needs it for some inputs (`conditional`) or not (`open`).
+fn declared_account_access() -> BTreeMap<String, Option<String>> {
+    scan(&policy_dir())
+        .unwrap()
+        .into_iter()
+        .filter(|f| !f.is_test && f.is_entrypoint)
+        .map(|f| {
+            let source = std::fs::read_to_string(&f.path).unwrap();
+            let class = source
+                .lines()
+                .take_while(|line| !line.starts_with("package "))
+                .skip_while(|line| *line != "# custom:")
+                .find_map(|line| line.strip_prefix("#   account_access: "))
+                .map(str::to_string);
+            (f.package.replace('.', "/"), class)
+        })
+        .collect()
+}
+
+/// Every policy declares whether an application needs `openstack:account`, and
+/// behaves as it declares. A new policy fails here until it is classified:
+/// `open` only if it neither reveals a secret nor changes who can act as the
+/// user later.
+#[tokio::test]
+async fn test_policies_behave_as_their_account_access_declares() {
+    let declared = declared_account_access();
+    let unclassified: Vec<_> = declared
+        .iter()
+        .filter(|(_, class)| !matches!(class.as_deref(), Some("required" | "conditional" | "open")))
+        .collect();
+    assert!(unclassified.is_empty(), "unclassified: {unclassified:?}");
+
+    let user = allowed_policies(&owner_and_role_holders(AuthenticationContext::Password)).await;
+    let without = allowed_policies(&owner_and_role_holders(app(&["openstack:api"]))).await;
+    let with = allowed_policies(&owner_and_role_holders(app(&[
+        "openstack:api",
+        "openstack:account",
+    ])))
+    .await;
+
+    // With the scope an application reaches what the user reaches.
+    assert_eq!(with, user);
+    // Without it, it is refused exactly what is declared as not open.
+    let refused: Vec<&str> = user.difference(&without).copied().collect();
+    let protected: Vec<&str> = declared
+        .iter()
+        .filter(|(_, class)| class.as_deref() != Some("open"))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(refused, protected);
 }

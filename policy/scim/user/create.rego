@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for provisioning a SCIM user (ADR 0024 §3, §8)
 package identity.scim.user.create
 

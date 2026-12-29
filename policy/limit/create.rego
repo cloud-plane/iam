@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Create limits
 # description: Policy for creating limits (batch)
 package identity.limit.create

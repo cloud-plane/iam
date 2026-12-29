@@ -1,10 +1,11 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for showing project details
 package identity.resource.project.show
 
 import data.common.identity_domain
 import data.common.tag as tag
-import data.common.user_access_token
 
 # Show a project.
 #
@@ -24,11 +25,8 @@ allow if {
 	input.credentials.is_admin
 }
 
-# `admin` reaches every domain. Not for a user's own OAuth2 access token, which
-# stays within its bound target.
 allow if {
 	"admin" in input.credentials.roles
-	not user_access_token.presented
 }
 
 allow if {

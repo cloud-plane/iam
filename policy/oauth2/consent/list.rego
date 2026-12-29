@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: List OAuth2 consents
 # description: Policy for listing the OAuth2 clients a user has approved (ADR 0026)
 package identity.oauth2.consent.list

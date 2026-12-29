@@ -94,6 +94,7 @@ fn claims(
         },
         cnf: None,
         family_id: None,
+        scope: None,
     }
 }
 

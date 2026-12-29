@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Revoke invitation
 # description: Policy for revoking a pending invitation (ADR 0046 §4)
 package identity.invitation.delete

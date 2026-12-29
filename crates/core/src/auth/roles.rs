@@ -225,7 +225,7 @@ pub(super) async fn resolve_project_default_roles(
         | AuthenticationContext::Totp
         | AuthenticationContext::WasmPlugin { .. }
         | AuthenticationContext::ServiceClient { .. }
-        | AuthenticationContext::OAuth2AccessToken
+        | AuthenticationContext::OAuth2AccessToken { .. }
         | AuthenticationContext::OnBehalfOf { .. }
         | AuthenticationContext::Trust { .. }
         | AuthenticationContext::ServiceGrant { .. } => assignments_to_roles(assignments),

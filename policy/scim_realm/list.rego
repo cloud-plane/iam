@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for listing SCIM realms (ADR 0024 §2.A)
 package identity.scim_realm.list
 
