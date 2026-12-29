@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for granting roles to users on a domain
 package identity.domain.user.role.grant
 

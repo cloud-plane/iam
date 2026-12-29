@@ -1,9 +1,12 @@
 # METADATA
+# custom:
+#   account_access: required
 # title: Create service grant
 # description: Policy for creating a service grant (ADR 0036 §4.1)
 package identity.service_grant.create
 
 import data.common.service_grant as sg
+import data.common.user_access_token
 
 # The `input.target.service_grant` is the ServiceGrantCreate payload:
 #   grantee_client_id: string
@@ -25,6 +28,7 @@ allow if {
 	sg.no_actor
 	sg.not_under_service_grant
 	not input.credentials.is_delegated
+	user_access_token.account_access
 }
 
 allow if {
@@ -34,4 +38,5 @@ allow if {
 	input.credentials.auth_type == "application_credential"
 	input.credentials.unrestricted == true
 	sg.bound_to_own_delegation_project(object.get(input.target.service_grant, "project_id", null))
+	user_access_token.account_access
 }

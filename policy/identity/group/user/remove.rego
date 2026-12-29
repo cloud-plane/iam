@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for removing a user from a group
 package identity.group.user.remove
 

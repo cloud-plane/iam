@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for viewing a single API Key's metadata (ADR 0021)
 package identity.api_key.show
 

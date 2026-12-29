@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for reading the global domain configuration defaults
 package identity.domain_config.get_default
 

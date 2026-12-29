@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Show service grant
 # description: Policy for reading one service grant (ADR 0036 §4.2)
 package identity.service_grant.show

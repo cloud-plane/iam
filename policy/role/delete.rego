@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Delete role
 # description: Policy for deleting a role
 package identity.role.delete

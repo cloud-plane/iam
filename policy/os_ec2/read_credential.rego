@@ -1,7 +1,11 @@
 # METADATA
+# custom:
+#   account_access: required
 # title: Read OS-EC2 credential
 # description: Policy for listing/showing a user's EC2 credentials (OS-EC2 legacy API)
 package identity.os_ec2.read_credential
+
+import data.common.user_access_token
 
 # Read (list or show) OS-EC2 credentials.
 #
@@ -15,20 +19,24 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 # METADATA
 # description: "A user may list their own EC2 credentials (list request)."
 allow if {
 	input.target.user_id == input.credentials.user_id
+	user_access_token.account_access
 }
 
 # METADATA
 # description: "A user may read their own EC2 credential (show request)."
 allow if {
 	input.existing.user_id == input.credentials.user_id
+	user_access_token.account_access
 }

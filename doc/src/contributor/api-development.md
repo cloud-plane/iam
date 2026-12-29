@@ -31,3 +31,23 @@ run collection policy and then re-check each returned item with its read policy.
 Never send decrypted secrets to OPA. Read the [security model](security-model.md)
 before changing authentication, scope, delegation, credentials, tokens, or
 policy input.
+
+Declare in the package `METADATA` of every new policy whether an application
+needs the `openstack:account` scope:
+
+```rego
+# METADATA
+# custom:
+#   account_access: open
+package identity.widget.list
+```
+
+Use `required` when the operation reveals a secret or changes who can act as the
+user later, `conditional` when only some inputs do, else `open`. With `required`
+or `conditional`, add `user_access_token.account_access` to the rules and a case
+per rule to `policy/oauth2_access_token/protected_test.rego`. The test
+`test_policies_behave_as_their_account_access_declares` in
+`crates/policy-regorus` reads the two lines as written above and fails for a
+missing or wrong declaration. See
+[the security model](security-model.md) and
+[API policy enforcement](../admin/policy.md#access-by-applications).

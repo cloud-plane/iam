@@ -417,7 +417,10 @@ impl IntrospectContext<'_> {
                 out.insert("token_use".into(), json!(c.token_use));
             }
             IntrospectedAccessToken::OpenStack(c) => {
-                out.insert("scope".into(), json!("openstack:api"));
+                out.insert(
+                    "scope".into(),
+                    json!(c.scope.as_deref().unwrap_or("openstack:api")),
+                );
                 out.insert("client_id".into(), json!(c.client_id));
                 out.insert("sub".into(), json!(c.sub));
                 out.insert("exp".into(), json!(c.exp));
@@ -724,6 +727,19 @@ mod tests {
         assert_eq!(body["jti"], "jti-1");
         assert_eq!(body["iss"], ISSUER);
         assert!(body.get("openstack_context").is_none());
+    }
+
+    #[tokio::test]
+    async fn test_active_openstack_access_token_reports_its_scopes() {
+        let mut claims = openstack_claims();
+        claims["scope"] = json!("openstack:api openstack:account");
+        let (token, key_mock) = signed(claims, &[]);
+        let provider = Provider::mocked_builder()
+            .mock_oauth2_client(client_mock().await)
+            .mock_oauth2_session(session_with(None))
+            .mock_oauth2_key(key_mock);
+        let (_, body) = call(provider, &form(&token)).await;
+        assert_eq!(body["scope"], "openstack:api openstack:account");
     }
 
     #[tokio::test]

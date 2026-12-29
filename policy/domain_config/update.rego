@@ -1,6 +1,10 @@
 # METADATA
+# custom:
+#   account_access: required
 # description: Policy for merging changes into a domain's configuration
 package identity.domain_config.update
+
+import data.common.user_access_token
 
 # Update (PATCH) the whole configuration of a domain, a single group or a
 # single option.
@@ -17,6 +21,7 @@ default allow := false
 # The configured admin SVID (system-level operator) may write any group.
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 # A system-scoped `admin` — a cloud administrator — may write any group,
@@ -24,6 +29,7 @@ allow if {
 allow if {
 	"admin" in input.credentials.roles
 	input.credentials.system == "all"
+	user_access_token.account_access
 }
 
 # An `admin` on any other scope may write any group EXCEPT `assignment`:
@@ -33,6 +39,7 @@ allow if {
 allow if {
 	"admin" in input.credentials.roles
 	not touches_assignment_group
+	user_access_token.account_access
 }
 
 # A domain manager may configure the domain their token is scoped to, with the
@@ -41,6 +48,7 @@ allow if {
 	"manager" in input.credentials.roles
 	input.credentials.domain_id == input.target.domain_id
 	not touches_assignment_group
+	user_access_token.account_access
 }
 
 # The write addresses the `assignment` group directly (group or option path).

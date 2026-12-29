@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for viewing authentication token details
 package identity.auth.token.show
 

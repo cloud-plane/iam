@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Delete policy
 # description: Policy for deleting a legacy policy document
 package identity.policy.delete

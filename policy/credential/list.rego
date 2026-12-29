@@ -1,7 +1,11 @@
 # METADATA
+# custom:
+#   account_access: required
 # title: List credentials
 # description: Policy for listing credentials
 package identity.credential.list
+
+import data.common.user_access_token
 
 # List credentials.
 #
@@ -50,15 +54,18 @@ default allow := false
 # description: "`Admin` is allowed by default"
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 allow if {
 	"reader" in input.credentials.roles
 	input.credentials.system == "all"
+	user_access_token.account_access
 }
 
 # METADATA
@@ -67,6 +74,7 @@ allow if {
 	user_id_filter := object.get(input.target.credential, "user_id", null)
 	user_id_filter != null
 	user_id_filter == input.credentials.user_id
+	user_access_token.account_access
 }
 
 violation contains {"field": "user_id", "msg": msg} if {

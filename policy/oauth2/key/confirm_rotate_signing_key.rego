@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for confirming a pending emergency signing key rotation (ADR 0026 §3)
 package identity.oauth2.key.confirm_rotate_signing_key
 

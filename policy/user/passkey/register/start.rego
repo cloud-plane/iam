@@ -1,6 +1,10 @@
 # METADATA
+# custom:
+#   account_access: required
 # description: Policy for starting passkey registration
 package identity.user.passkey.register.start
+
+import data.common.user_access_token
 
 # Start registering a passkey for the user
 #
@@ -16,13 +20,16 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	"manager" in input.credentials.roles
 	input.credentials.domain_id == input.target.user.domain_id
+	user_access_token.account_access
 }
 
 allow if {
 	input.credentials.user_id == input.target.id
+	user_access_token.account_access
 }

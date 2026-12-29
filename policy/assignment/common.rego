@@ -91,7 +91,14 @@ all_filters_match_scope if {
 # This prevents "listing all" by requiring that the target domain
 # is explicitly the one the user is managed in.
 is_scoped_to_token_domain if {
+	input.credentials.domain_id != null
 	input.target.assignment.domain_id == input.credentials.domain_id
+}
+
+# The list query serializes the filter under its API name.
+is_scoped_to_token_domain if {
+	input.credentials.domain_id != null
+	input.target.assignment["scope.domain.id"] == input.credentials.domain_id
 }
 
 # description: current domain scope matches the target domain and the role

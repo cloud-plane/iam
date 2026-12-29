@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for updating the OAuth2 settings of a domain (ADR 0043 §1)
 package identity.oauth2.settings.update
 

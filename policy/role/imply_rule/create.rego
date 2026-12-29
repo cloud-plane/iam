@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Create role imply rule
 # description: Policy for creating a role imply rule
 package identity.role.imply_rule.create

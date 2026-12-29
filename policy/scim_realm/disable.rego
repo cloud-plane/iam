@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for updating a SCIM realm, including the enable/disable
 #   toggle (ADR 0024 §2.B, the Realm Activation Gate)
 package identity.scim_realm.disable

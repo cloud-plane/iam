@@ -592,7 +592,7 @@ fn test_scope_boundaries_matrix() {
             },
             "NNNNNY",
         ),
-        (A::OAuth2AccessToken, "YYYNYY"),
+        (A::OAuth2AccessToken { scopes: Vec::new() }, "YYYNYY"),
         (make_on_behalf_of(None, &["password"]), "YYYNNN"),
         (make_on_behalf_of(Some(own), &["password"]), "NYNNNN"),
     ];
@@ -621,7 +621,7 @@ fn test_scope_boundaries_matrix() {
             | A::WasmPlugin { .. }
             | A::ServiceGrant { .. }
             | A::ServiceClient { .. }
-            | A::OAuth2AccessToken
+            | A::OAuth2AccessToken { .. }
             | A::OnBehalfOf { .. } => {}
         }
         let ctx = make_auth_ctx_with_scope(context, make_principal("uid"));

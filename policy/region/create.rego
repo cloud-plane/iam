@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Create region
 # description: Policy for creating a catalog region
 package identity.region.create

@@ -112,7 +112,7 @@ impl FernetToken {
             ctx.authentication_context(),
             AuthenticationContext::ServiceGrant { .. }
                 | AuthenticationContext::ServiceClient { .. }
-                | AuthenticationContext::OAuth2AccessToken
+                | AuthenticationContext::OAuth2AccessToken { .. }
                 | AuthenticationContext::OnBehalfOf { .. }
         ) {
             return Err(AuthenticationError::ScopeNotAllowed.into());
@@ -183,7 +183,7 @@ impl FernetToken {
                 // carry no reference back to the grant.
                 AuthenticationContext::ServiceGrant { .. }
                 | AuthenticationContext::ServiceClient { .. }
-                | AuthenticationContext::OAuth2AccessToken
+                | AuthenticationContext::OAuth2AccessToken { .. }
                 | AuthenticationContext::OnBehalfOf { .. } => {
                     Err(AuthenticationError::ScopeNotAllowed.into())
                 }
@@ -247,7 +247,7 @@ impl FernetToken {
                 // every reuse (see the Trust arm above). Never minted.
                 AuthenticationContext::ServiceGrant { .. }
                 | AuthenticationContext::ServiceClient { .. }
-                | AuthenticationContext::OAuth2AccessToken
+                | AuthenticationContext::OAuth2AccessToken { .. }
                 | AuthenticationContext::OnBehalfOf { .. } => {
                     Err(AuthenticationError::ScopeNotAllowed.into())
                 }
@@ -286,7 +286,7 @@ impl FernetToken {
                 )),
                 AuthenticationContext::ServiceGrant { .. }
                 | AuthenticationContext::ServiceClient { .. }
-                | AuthenticationContext::OAuth2AccessToken
+                | AuthenticationContext::OAuth2AccessToken { .. }
                 | AuthenticationContext::OnBehalfOf { .. } => {
                     Err(AuthenticationError::ScopeNotAllowed.into())
                 }

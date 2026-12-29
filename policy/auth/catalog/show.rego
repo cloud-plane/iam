@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for showing the service catalog
 package identity.auth.catalog.show
 

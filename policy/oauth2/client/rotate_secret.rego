@@ -1,8 +1,11 @@
 # METADATA
+# custom:
+#   account_access: required
 # description: Policy for rotating an OAuth2 client's secret (ADR 0026 §5)
 package identity.oauth2.client.rotate_secret
 
 import data.common.client as client_common
+import data.common.user_access_token
 
 # Rotate an OAuth2Client's secret (POST .../clients/{provider_id}/rotate-secret).
 #
@@ -19,17 +22,20 @@ default allow := false
 allow if {
 	input.existing.oauth2_client.confidential
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	input.existing.oauth2_client.confidential
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 allow if {
 	input.existing.oauth2_client.confidential
 	client_common.own_client
 	"manager" in input.credentials.roles
+	user_access_token.account_access
 }
 
 violation contains {"field": "confidential", "msg": msg} if {

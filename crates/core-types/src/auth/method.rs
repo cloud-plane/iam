@@ -65,7 +65,10 @@ pub enum AuthenticationContext {
     /// provider as a bearer (ADR 0049 section 9). The token names the user and
     /// nothing else: no scope, no roles. Only the unscoped scope is allowed
     /// until the request names a target. Never decoded into a Keystone token.
-    OAuth2AccessToken,
+    OAuth2AccessToken {
+        /// Scopes granted to the client holding the token.
+        scopes: Vec<String>,
+    },
     /// Login using OIDC federation.
     Oidc {
         oidc: OidcContext,
@@ -206,7 +209,7 @@ impl AuthenticationContext {
             Self::Ec2Credential => Cow::Borrowed("ec2credential"),
             Self::K8s(_) => Cow::Borrowed("k8s"),
             Self::Mapping(_) => Cow::Borrowed("mapped"),
-            Self::OAuth2AccessToken => Cow::Borrowed("oauth2_access_token"),
+            Self::OAuth2AccessToken { .. } => Cow::Borrowed("oauth2_access_token"),
             Self::Oidc { .. } => Cow::Borrowed("openid"),
             Self::OnBehalfOf { .. } => Cow::Borrowed("on_behalf_of"),
             Self::Password => Cow::Borrowed("password"),
@@ -269,7 +272,7 @@ impl AuthenticationContext {
             Self::Ec2Credential => once("ec2credential".to_string()).collect(),
             Self::K8s(_) => once("mapped".to_string()).collect(),
             Self::Mapping(_) => once("mapped".to_string()).collect(),
-            Self::OAuth2AccessToken => once("oauth2_access_token".to_string()).collect(),
+            Self::OAuth2AccessToken { .. } => once("oauth2_access_token".to_string()).collect(),
             Self::Oidc { .. } => once("openid".to_string()).collect(),
             // A union, not an append: a chain re-exchanged any number of
             // times carries `on_behalf_of` once (ADR 0036 §6.2).

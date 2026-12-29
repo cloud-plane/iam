@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for showing application credential details
 package identity.user.application_credential.show
 

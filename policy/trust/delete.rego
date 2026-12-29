@@ -1,9 +1,12 @@
 # METADATA
+# custom:
+#   account_access: required
 # title: Delete trust
 # description: Policy for deleting a trust
 package identity.trust.delete
 
 import data.common.trust as trust_common
+import data.common.user_access_token
 
 # Delete trust.
 #
@@ -19,14 +22,17 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 # METADATA
 # description: "The trustor may delete a trust they created."
 allow if {
 	trust_common.is_trustor(input.existing.trust)
+	user_access_token.account_access
 }

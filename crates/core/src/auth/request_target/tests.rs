@@ -31,7 +31,7 @@ fn api_token_subject() -> ValidatedSecurityContext {
         .unwrap();
     ValidatedSecurityContext::test_new(
         SecurityContextTestingBuilder::default()
-            .authentication_context(AuthenticationContext::OAuth2AccessToken)
+            .authentication_context(AuthenticationContext::OAuth2AccessToken { scopes: Vec::new() })
             .principal(make_user_identity("uid"))
             .authorization(authz)
             .build(),
@@ -101,7 +101,7 @@ async fn test_bind_project_resolves_roles_live() {
     ));
     assert!(matches!(
         bound.authentication_context(),
-        AuthenticationContext::OAuth2AccessToken
+        AuthenticationContext::OAuth2AccessToken { .. }
     ));
 }
 
@@ -222,7 +222,7 @@ async fn test_bind_token_scoped_elsewhere_conflicts() {
     .await;
     let subject = ValidatedSecurityContext::test_new(
         SecurityContextTestingBuilder::default()
-            .authentication_context(AuthenticationContext::OAuth2AccessToken)
+            .authentication_context(AuthenticationContext::OAuth2AccessToken { scopes: Vec::new() })
             .principal(make_user_identity("uid"))
             .authorization(
                 AuthzInfoBuilder::default()

@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for rotating a domain's OAuth2 signing key (ADR 0026 §3)
 package identity.oauth2.key.rotate_signing_key
 

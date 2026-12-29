@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: List policies
 # description: Policy for listing legacy policy documents
 package identity.policy.list

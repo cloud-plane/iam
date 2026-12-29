@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Create service
 # description: Policy for creating a catalog service
 package identity.service.create

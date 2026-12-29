@@ -1,8 +1,11 @@
 # METADATA
+# custom:
+#   account_access: required
 # description: Policy for registering OAuth2 clients (relying parties, ADR 0026 §5)
 package identity.oauth2.client.create
 
 import data.common.client as client_common
+import data.common.user_access_token
 
 # Create OAuth2Client (OAuth2ClientResourceCreate).
 #
@@ -22,10 +25,12 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 allow if {
@@ -33,6 +38,7 @@ allow if {
 	"manager" in input.credentials.roles
 	not input.target.oauth2_client.pre_authorized
 	not client_common.delegation_fields(input.target.oauth2_client)
+	user_access_token.account_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {

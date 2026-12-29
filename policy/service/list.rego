@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: List services
 # description: Policy for listing catalog services
 package identity.service.list

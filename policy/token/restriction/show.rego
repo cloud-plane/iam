@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for viewing token restriction details
 package identity.token.token_restriction.show
 

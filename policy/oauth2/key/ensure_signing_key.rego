@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for idempotently ensuring a domain's OAuth2 signing key exists (ADR 0026 §3)
 package identity.oauth2.key.ensure_signing_key
 

@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Delete region
 # description: Policy for deleting a catalog region
 package identity.region.delete

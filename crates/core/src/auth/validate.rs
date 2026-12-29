@@ -53,7 +53,7 @@ pub(super) async fn validate_authentication(
         // Whether the client, user and domain behind the token still
         // hold is checked by the access-bearer authentication, the only
         // producer of this context.
-        AuthenticationContext::OAuth2AccessToken => {}
+        AuthenticationContext::OAuth2AccessToken { .. } => {}
         AuthenticationContext::Oidc { .. } => {}
         // ADR 0036 §6.3: the operation lifetime and the root token's
         // revocation are checked by the exchange, which is the only

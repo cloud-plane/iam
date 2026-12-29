@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Delete endpoint
 # description: Policy for deleting a catalog endpoint
 package identity.endpoint.delete

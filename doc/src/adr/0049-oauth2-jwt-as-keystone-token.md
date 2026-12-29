@@ -247,10 +247,9 @@ services that verify the token offline.
   client must still be allowed to request `openstack:api`, the refresh family
   the token names (`fid`) must not be revoked, and the user and their domain
   must be enabled, as `/introspect` checks. The context is
-  `AuthenticationContext::OAuth2AccessToken`, unscoped and without roles. No
-  request names a target yet, so every scope other than the unscoped one is
-  refused by the context itself; project, domain and system scope stay out of
-  reach until a per-request target exists (vision section 5.1).
+  `AuthenticationContext::OAuth2AccessToken`, unscoped and without roles. A
+  request may name a target (below), for that request only (vision section
+  5.1); the context refuses a trust scope.
 
 A sender-constrained token (`cnf`) needs a proof like any other.
 
@@ -260,31 +259,131 @@ audience is a `client_id`.
 
 #### Authority of a user's token
 
-Keystone does not distinguish a human from an application acting for the human.
 Every client, the `openstack` CLI included, is an application that holds a token
-for a user, and a scope-less token is meant to carry the subject's full authority
-(vision section 5.4). What must be distinguished is:
+for a user. The token carries what the user may do, except the operations on the
+user's own account and secrets, which the user grants separately. Two questions
+are kept apart:
 
-- **What was granted.** A client may hold a token narrowed to certain targets and
-  operations (`restrictions`, vision section 5.4). The consent screen shows what
-  is asked for.
-- **Operations that create lasting authority**, such as registering a passkey,
-  changing a password or TOTP seed, reading credential secrets, and creating a
-  trust or another delegation. They require a fresh, direct authentication at
-  Keystone, whoever holds the token. `amr` alone does not meet this: it says how
-  the user once logged in, not that they approved this operation.
-- **Who acted.** `client_id` stays in the authentication context and in audit
-  records, so that two clients are never indistinguishable.
+- **Which roles does the subject hold here?** Decided by the scope or the target
+  of the request and by the ordinary role rules. Nothing in it is specific to
+  applications. Without a scope there are no roles and role rules do not match.
+- **May an application do this for the user?** Decided per operation, as below.
+  It does not depend on the scope.
 
-The vision gates scope-less tokens on sender constraint, audience narrowing and
-restrictions. Until those and the fresh-authentication requirement exist, the
-`OAuth2AccessToken` context is to be denied by default at policy enforcement,
-in both enforcers, with only these actions allowed: `identity/auth/catalog/show`,
-`identity/auth/domain/list`, `identity/auth/project/list`,
-`identity/delegatable_service/list`, `identity/region/list` and
-`identity/region/show`. Being unscoped and role-free is not enough, because
-owner-only policy rules ask for neither a scope nor a role. This gate is interim
-(`preflight_denial`). It covers only what goes through policy enforcement.
+So an `admin` acting through an application reaches what that `admin` reaches.
+`admin` on one project is effectively a global `admin` today, a known limitation
+of Keystone with or without applications, which only the move to scope-less
+authorization can fix. The interim `not user_access_token.presented` clauses on
+`admin` rules are removed.
+
+##### Protected policies
+
+A policy is protected when it reveals a secret or changes who can act as the
+user later:
+
+- reading a secret that is still retrievable: `credential` show and list (the
+  decrypted `blob`) and EC2 credential reads;
+- creating or changing a credential (TOTP seeds included), passkey,
+  application credential, API key or OAuth2 client secret;
+- deleting a credential (removing a TOTP seed removes a second factor);
+- creating or deleting a trust or a service grant;
+- revoking a consent or a session;
+- creating or deleting an identity link;
+- creating or changing what accepts external logins: federation identity
+  providers, mapping rulesets, `k8s_auth` instances and domain configuration.
+
+**Every** `allow` rule of a protected policy, owner and role rules alike,
+requires `account_access`:
+
+```rego
+# common.user_access_token
+account_access if not presented
+
+account_access if "openstack:account" in input.credentials.oauth2_scopes
+
+# identity/credential/show
+allow if {
+	not input.credentials.is_delegated
+	input.existing.credential.user_id == input.credentials.user_id
+	user_access_token.account_access
+}
+```
+
+The role rules need it too: without it an `admin`'s application would read the
+admin's own secrets through the `admin` rule, and could register a passkey for
+another user. The condition is positive, so a missing scope refuses.
+
+A policy that is protected only for some inputs, as `identity/user/update`
+updating the caller's own record (password and MFA options among it), applies
+the condition to those inputs.
+`POST /v3/users/{id}/password` takes no token and requires the original
+password, so it needs no condition.
+
+Secrets should become not retrievable; a policy whose read no longer returns
+one drops the condition.
+
+All other policies need no change for this: an application may do what the
+user may.
+
+##### The `openstack:account` scope
+
+A client asks for the scope `openstack:account` together with `openstack:api`.
+The client must be registered for it, and the consent screen shows it as a
+separate item (managing credentials and sign-in methods). The access token
+carries the granted scopes in the `scope` claim (RFC 9068), which it does not
+have today. Issuing and every request check that the client is still allowed to
+request `openstack:account`, as for `openstack:api`. Token exchange and
+on-behalf-of never carry it over. It only satisfies `account_access`: the
+policy still checks ownership and roles.
+
+The audience does not change. It names the server a token is for, and the
+account operations are not a server of their own.
+
+A command line client should ask for it only for the commands that need it, so
+that the token it keeps cannot read secrets.
+
+##### What goes where
+
+An OAuth2 scope is not an OpenStack scope. The first is what the user lets a
+client do; the second is where a request acts. Each fact has one carrier:
+
+| Fact                                    | Carried by                                    | Decided      |
+| --------------------------------------- | --------------------------------------------- | ------------ |
+| Who                                     | `sub`                                         | at issue     |
+| Which service accepts the token         | `aud`                                         | at issue     |
+| What the client may do for the user     | OAuth2 `scope`                                | at consent   |
+| Where: project, domain or system        | `OpenStack-Target`                            | each request |
+| Roles                                   | resolved live, never in the token             | each request |
+
+- An OAuth2 scope never names a target, a role or a list of operations.
+  `openstack:account` is the only scope that grants a privilege. Groups of
+  operations as scopes would rebuild roles in the token request, with two places
+  deciding what is allowed.
+- A client that must be limited to some targets or operations gets
+  `restrictions` (vision section 5.4), not a scope.
+- A resource indicator (RFC 8707 `resource`, rejected today) may later be added
+  to choose `aud`. It names a service only. A URI naming a project or a domain
+  is refused: it would bring back one token per target.
+
+##### No gate in Rust
+
+The decision is taken in Rego. Rust copies the scopes of the token into
+`input.credentials.oauth2_scopes`. The allowlist of the interim gate
+(`preflight_denial`) for user tokens is removed, together with its list of
+policy names.
+
+This makes a policy **open** to applications unless it says otherwise:
+
+- A new secret-handling policy, or a new rule in a protected one, that lacks
+  `account_access` is open. Each policy therefore declares in its package
+  `METADATA`, as `custom.account_access`, whether it is `required`,
+  `conditional` or `open`. A test runs every policy with an application token,
+  for owner and for role credentials, and fails for one that declares nothing or
+  does not behave as it declares. Policy names are not listed in the code.
+- A custom or outdated policy bundle does not have the condition. Operators
+  must update their policies with the binary; this needs a release note.
+
+##### Target of a request
 
 A request may name its target in the `OpenStack-Target` header
 (`project="<id>"`, `domain="<id>"` or `system-scope="all"`; names and the
@@ -294,16 +393,22 @@ scope is checked against the chain, and the effective roles are resolved live
 for this request. A subject without roles on the target, and an unknown
 target, both get 403. The token itself stays unscoped, and nothing of the
 roles is stored. Any other credential keeps its own scope, and a header naming
-another one is a 400. Bound to a target, the token additionally reaches
-`identity/resource/project/list` and `identity/resource/project/show`; every
-further policy is added to that list after it is reviewed for a client acting
-as the user. Such a policy keeps the token within the bound target: it compares
-the resource to the target and does not allow on a role name alone. So, unlike a
-scoped token, `admin` on a project or domain does not list or show projects of
-other domains; only a role on the system reaches all of them.
+another one is a 400.
+
 `crate::auth::request_target::check_operation` is the internal check ("may this
 subject do this operation on this target"); it runs on the live role lookup
 today and is where a permission engine takes over.
+
+##### Not covered
+
+- The policies only cover what goes through policy enforcement. A handler that
+  authenticates a caller and enforces no policy is not covered.
+- A granted `openstack:account` scope lasts as long as the token family. Requiring a
+  recent authentication for protected operations is left for later (open item
+  6); `amr` alone does not meet it.
+- A client may also be narrowed to certain targets and operations
+  (`restrictions`, vision section 5.4). `client_id` stays in the authentication
+  context and in audit records.
 
 ## Implementation plan
 
@@ -358,5 +463,18 @@ today and is where a permission engine takes over.
 3. Re-scoping of a DPoP-bound token (the `token` method refuses it).
 4. Server-side session reference for federated logins with many groups.
 5. Mesh: the issuer registry for foreign `iss` (ADR 0045 section 5).
-6. How a client asks for, and Keystone verifies, a fresh authentication for an
-   operation that creates lasting authority.
+6. How a client asks for, and Keystone verifies, a fresh authentication for a
+   protected operation (section 9).
+7. Checks on the authentication type that remain in Rust: `bind_target` accepts
+   `OpenStack-Target` only from a user's own token, and the read-only rule of
+   service delegation (ADR 0036 section 8.1) looks at the policy name.
+8. Whether an `admin` or domain `manager` acting through an application needs
+   `openstack:account` to manage other users. Today `identity/user/update`
+   needs it only for the caller's own record, so the application can
+   set another user's password, create a user with a password, or change a
+   user's options (MFA rules included), and then sign in as that user. This
+   fits the reason a policy is protected (section 9: it changes who can act as
+   a user later), and is inconsistent with passkey registration for another
+   user, which already needs the scope. Requiring it would also mean that
+   command line and automation clients ask for it for routine user
+   administration.

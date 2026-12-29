@@ -468,7 +468,7 @@ impl SecurityContext {
                 return Err(AuthenticationError::AuthzPrincipalMismatch);
             }
             // A user's own access token is about a user.
-            AuthenticationContext::OAuth2AccessToken
+            AuthenticationContext::OAuth2AccessToken { .. }
                 if !matches!(self.principal.identity, IdentityInfo::User(_)) =>
             {
                 return Err(AuthenticationError::AuthzPrincipalMismatch);

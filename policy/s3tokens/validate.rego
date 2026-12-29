@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for validating a signed S3 request (POST /v3/s3tokens)
 package identity.s3tokens.validate
 

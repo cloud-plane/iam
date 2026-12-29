@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for updating token restrictions
 package identity.token.token_restriction.update
 

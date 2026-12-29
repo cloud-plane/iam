@@ -230,16 +230,28 @@ async fn rehydrate_user(
     let provider_error = |e: &dyn std::fmt::Display| AccessBearerError::Provider(e.to_string());
     let gone = |what: &str| AccessBearerError::SubjectGone(what.to_string());
 
+    let scopes: Vec<String> = claims
+        .scope
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+
     state
         .provider
         .get_oauth2_client_provider()
         .get_by_client_id(&exec, &claims.client_id)
         .await
         .map_err(|e| provider_error(&e))?
-        .filter(|c| c.domain_id == domain_id && c.may_request_openstack_api())
+        .filter(|c| {
+            c.domain_id == domain_id
+                && c.may_request_openstack_api()
+                && c.may_request_openstack_scopes(&scopes)
+        })
         .ok_or_else(|| {
             AccessBearerError::ClientGone(
-                "unknown client, or one that may not request openstack:api".into(),
+                "unknown client, or one that may not request these scopes".into(),
             )
         })?;
     if let Some(family_id) = &claims.family_id
@@ -274,7 +286,7 @@ async fn rehydrate_user(
     let expires_at = chrono::DateTime::from_timestamp(claims.exp, 0)
         .ok_or_else(|| AccessBearerError::InvalidToken("invalid expiry".into()))?;
     let auth_result = AuthenticationResultBuilder::default()
-        .context(AuthenticationContext::OAuth2AccessToken)
+        .context(AuthenticationContext::OAuth2AccessToken { scopes })
         .principal(PrincipalInfo {
             identity: IdentityInfo::User(
                 UserIdentityInfoBuilder::default()
@@ -479,6 +491,7 @@ mod tests {
             },
             cnf: None,
             family_id: None,
+            scope: None,
         }
     }
 
@@ -586,6 +599,7 @@ mod tests {
     /// What stands behind a user's token, each part optionally gone.
     struct UserSetup {
         may_request: bool,
+        may_request_account: bool,
         user: Option<bool>,
         domain_enabled: bool,
         /// Of the refresh family a token with `fid` names.
@@ -596,6 +610,7 @@ mod tests {
         fn default() -> Self {
             Self {
                 may_request: true,
+                may_request_account: false,
                 user: Some(true),
                 domain_enabled: true,
                 family_live: true,
@@ -618,6 +633,9 @@ mod tests {
         let mut registered = client(true, "domain-1", Vec::new());
         if setup.may_request {
             registered.allowed_scopes = vec!["openstack:api".into()];
+        }
+        if setup.may_request_account {
+            registered.allowed_scopes.push("openstack:account".into());
         }
         clients
             .expect_get_by_client_id()
@@ -714,7 +732,7 @@ mod tests {
         let ctx = vsc.inner();
         assert!(matches!(
             ctx.authentication_context(),
-            AuthenticationContext::OAuth2AccessToken
+            AuthenticationContext::OAuth2AccessToken { .. }
         ));
         assert_eq!(ctx.principal().get_user_id(), "user-1");
         let authz = ctx.authorization().unwrap();
@@ -723,6 +741,29 @@ mod tests {
         assert_eq!(
             ctx.expires_at().map(|e| e.timestamp()),
             Some(token_claims.exp)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_user_token_carries_its_scopes_while_the_client_may_have_them() {
+        let mut token_claims = user_claims();
+        token_claims.scope = Some("openstack:api openstack:account".into());
+        let registered = UserSetup {
+            may_request_account: true,
+            ..Default::default()
+        };
+        let (vsc, _) = run_user(&token_claims, registered).await.unwrap();
+        assert!(matches!(
+            vsc.inner().authentication_context(),
+            AuthenticationContext::OAuth2AccessToken { scopes }
+                if scopes == &["openstack:api", "openstack:account"]
+        ));
+
+        let res = run_user(&token_claims, UserSetup::default()).await;
+        assert!(
+            matches!(res, Err(AccessBearerError::ClientGone(_))),
+            "{:?}",
+            res.map(|_| ())
         );
     }
 

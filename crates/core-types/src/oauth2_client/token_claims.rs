@@ -219,6 +219,11 @@ impl Audience {
 /// of a user (ADR 0026 §4).
 pub const OPENSTACK_API_SCOPE: &str = "openstack:api";
 
+/// The scope value by which a client additionally asks to manage the user's
+/// credentials and sign-in methods, together with [`OPENSTACK_API_SCOPE`]
+/// (ADR 0049 section 9).
+pub const OPENSTACK_ACCOUNT_SCOPE: &str = "openstack:account";
+
 /// Authorization claims consumed by downstream OpenStack services (ADR 0026
 /// §4). Issued as the `access_token` on `client_credentials` grants, and,
 /// unscoped and without roles, on the human grants when `openstack:api` was
@@ -274,6 +279,11 @@ pub struct OpenStackAccessTokenClaims {
     /// DPoP binding of the token (ADR 0043 §3). Absent for bearer tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cnf: Option<Confirmation>,
+
+    /// Granted scopes, space separated (RFC 9068). Only on a user's own token;
+    /// unrelated to the authorization scope in `openstack_context`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 
     /// Refresh family minted alongside the token, as
     /// [`OidcAccessTokenClaims::family_id`]: revoking the token ends it.
@@ -510,6 +520,7 @@ mod tests {
             },
             cnf: None,
             family_id: None,
+            scope: None,
         };
         let wire = serde_json::to_string(&claims).unwrap();
         let back: OpenStackAccessTokenClaims = serde_json::from_str(&wire).unwrap();
@@ -598,6 +609,7 @@ mod tests {
             },
             cnf: None,
             family_id: None,
+            scope: None,
         };
         let value = serde_json::to_value(&claims).unwrap();
         assert_eq!(value["scope_type"], "domain");

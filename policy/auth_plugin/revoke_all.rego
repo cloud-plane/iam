@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for bulk-revoking a dynamic auth plugin's state
 package identity.auth_plugin.revoke_all
 

@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for revoking roles from groups on system
 package identity.system.group.role.revoke
 

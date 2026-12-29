@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for the API Key emergency revocation path (ADR 0021 §5.C)
 package identity.api_key.revoke
 

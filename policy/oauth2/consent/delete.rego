@@ -1,7 +1,11 @@
 # METADATA
+# custom:
+#   account_access: required
 # title: Delete OAuth2 consent
 # description: Policy for withdrawing a user's consent for an OAuth2 client (ADR 0026)
 package identity.oauth2.consent.delete
+
+import data.common.user_access_token
 
 # Withdraw the remembered consent of a user for a client. The handler also
 # revokes the user's refresh token families of that client.
@@ -18,10 +22,12 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	input.credentials.is_admin
+	user_access_token.account_access
 }
 
 # METADATA
@@ -29,6 +35,7 @@ allow if {
 allow if {
 	input.target.user_id == input.credentials.user_id
 	not input.credentials.is_delegated
+	user_access_token.account_access
 }
 
 violation contains {"field": "user_id", "msg": msg} if {

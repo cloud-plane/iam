@@ -546,8 +546,8 @@ DELETE /v4/oauth2/{domain_id}/clients/{provider_id}
 - Setting `pre_authorized: true` (skips user consent for trusted first-party
   device-code clients) requires `SystemAdmin` regardless of the Tier 2
   self-service path otherwise available on this endpoint, and is rejected
-  together with `openstack:api` in `allowed_scopes` (a pre-authorized client
-  cannot silently gain OpenStack authorization).
+  together with `openstack:api` or `openstack:account` in `allowed_scopes` (a
+  pre-authorized client cannot silently gain OpenStack authorization).
 - `DELETE` soft-deletes the client and tombstones every refresh token family
   issued to it (revocation reason `client_revoked`) before returning. Setting
   `enabled: false` through `PATCH` does the same, since a disabled client must
@@ -961,14 +961,29 @@ falling through to Fernet once its operator has explicitly accepted the
 high-criticality operations, see "Introspection for high-criticality services")
 — record that acceptance in your deployment's migration runbook.
 
-## Upgrading to `OpenStack-Target`
+## Upgrading to `openstack:account`
 
-Update the policies together with the binary. A user's `openstack:api` token
-bound to a target can list and show projects, and only the policy keeps those
-reads within the target: with an older `identity/resource/project/{list,show}`
-policy, `admin` on one project reaches the projects of every domain. The same
-holds for an override of these two policies that allows on a role name alone;
-add `not user_access_token.presented` to such a rule.
+**Update the policies together with the binary.** A user's `openstack:api` token
+may now do what the user may. Only the policy keeps an application away from the
+user's secrets and sign-in methods, by requiring the `openstack:account` scope.
+An older or custom policy bundle does not have that condition and is open to
+applications. Add it to every `allow` rule of an override that reveals a secret
+or changes who can act as the user later:
+
+```rego
+import data.common.user_access_token
+
+allow if {
+	input.existing.credential.user_id == input.credentials.user_id
+	user_access_token.account_access
+}
+```
+
+A client gets the scope when `openstack:account` is in its `allowed_scopes`, the
+request asks for it together with `openstack:api`, and the user consents. Leave
+it out of clients that manage neither credentials nor identity configuration
+(identity links, identity providers, mappings, `k8s_auth`, domain
+configuration).
 
 ## Upgrading to the absolute refresh-token lifetime
 

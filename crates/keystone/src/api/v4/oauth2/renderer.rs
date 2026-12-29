@@ -703,6 +703,21 @@ mod tests {
     }
 
     #[test]
+    fn test_consent_lists_account_access_as_its_own_item() {
+        let page = JinjaRenderer::embedded()
+            .render_consent(&ConsentCtx {
+                client: rich_client(false),
+                scopes: vec!["openstack:api".into(), "openstack:account".into()],
+                csrf_token: "t".into(),
+                action: "/a".into(),
+                remember: None,
+            })
+            .unwrap();
+        assert!(page.contains("Manage your credentials and sign-in methods"));
+        assert!(!page.contains("openstack:account"));
+    }
+
+    #[test]
     fn test_client_view_from_resource() {
         use openstack_keystone_core_types::oauth2_client::OAuth2ClientResource;
         let mut client = OAuth2ClientResource {

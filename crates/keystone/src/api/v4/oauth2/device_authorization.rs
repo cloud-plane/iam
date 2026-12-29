@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use openstack_keystone_core::auth::ExecutionContext;
 use openstack_keystone_core::oauth2_session::StartDeviceAuthorizationRequest;
-use openstack_keystone_core_types::oauth2_client::OPENSTACK_API_SCOPE;
+use openstack_keystone_core_types::oauth2_client::{OPENSTACK_ACCOUNT_SCOPE, OPENSTACK_API_SCOPE};
 
 use super::html::no_store;
 use super::token::{Oauth2TokenError, validate_device_code_client};
@@ -146,8 +146,8 @@ pub(super) async fn device_authorization(
         .collect();
     const DISPLAY_SCOPES: &[&str] = &["openid", "profile", "email"];
     for s in &requested_scope {
-        let allowed = if s == OPENSTACK_API_SCOPE {
-            client.may_request_openstack_api()
+        let allowed = if s == OPENSTACK_API_SCOPE || s == OPENSTACK_ACCOUNT_SCOPE {
+            client.may_request_openstack_scopes(&requested_scope)
         } else {
             DISPLAY_SCOPES.contains(&s.as_str()) && client.allowed_scopes.iter().any(|a| a == s)
         };
@@ -328,6 +328,30 @@ mod tests {
         let response = api
             .as_service()
             .oneshot(request("client_id=client-1&scope=openstack:api"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn test_openstack_account_scope_needs_registration() {
+        let mut client = device_client();
+        client.allowed_scopes = vec!["openstack:api".into()];
+        let mut client_mock = MockOauth2ClientProvider::default();
+        client_mock
+            .expect_get_by_client_id()
+            .returning(move |_, _| Ok(Some(client.clone())));
+        let provider = Provider::mocked_builder().mock_oauth2_client(client_mock);
+        let state = get_mocked_state(provider, true, None).await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let response = api
+            .as_service()
+            .oneshot(request(
+                "client_id=client-1&scope=openstack:api%20openstack:account",
+            ))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);

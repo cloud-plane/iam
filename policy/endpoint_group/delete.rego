@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Delete endpoint group
 # description: Policy for deleting an endpoint group
 package identity.endpoint_group.delete

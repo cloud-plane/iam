@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for signing a per-instance vendor data attestation JWT (SPIRE integration plan, Phase 2)
 package identity.vendordata.create
 

@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Create role
 # description: Policy for creating role
 package identity.role.create

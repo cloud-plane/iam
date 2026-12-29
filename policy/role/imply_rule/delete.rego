@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # title: Delete role imply rule
 # description: Policy for deleting a role imply rule
 package identity.role.imply_rule.delete

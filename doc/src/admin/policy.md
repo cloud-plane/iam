@@ -118,3 +118,76 @@ certain conditions (i.e. when tag "locked" is added).
 
 Resource deletion also passes the current resource state in the context to allow
 comprehensive logic.
+
+## Access by applications
+
+A user's `openstack:api` token lets an application act as that user. Operations
+that reveal a secret, or change who can act as the user later, additionally
+require the `openstack:account` scope
+([ADR 0049](../adr/0049-oauth2-jwt-as-keystone-token.md)). **Only the policy
+enforces this.** Keystone itself passes the granted scopes as
+`input.credentials.oauth2_scopes` and decides nothing.
+
+### The `account_access` metadata
+
+Every default policy declares in its package `METADATA` which kind it is:
+
+```rego
+# METADATA
+# custom:
+#   account_access: required
+package identity.credential.delete
+
+import data.common.user_access_token
+
+default allow := false
+
+allow if {
+	"admin" in input.credentials.roles
+	user_access_token.account_access
+}
+```
+
+| Value         | Application without `openstack:account`                   |
+| ------------- | --------------------------------------------------------- |
+| `required`    | is refused                                                |
+| `conditional` | is refused for some requests, as described in the policy  |
+| `open`        | may do what the user may                                  |
+
+`user_access_token.account_access` holds for every credential that is not an
+application, and for an application granted `openstack:account`.
+
+The metadata is a declaration, **not** a control: Keystone does not read it.
+Declaring `required` protects nothing unless every `allow` rule of the policy has
+the condition.
+
+### Custom and overridden policies
+
+When you override a default policy, or keep an older bundle:
+
+- Keep `user_access_token.account_access` in every `allow` rule of a policy
+  declared `required`, including rules you add. A rule without it is open to
+  applications.
+- For a new policy, decide which kind it is and declare it. If it reveals a
+  secret, or changes who can act as the user, use `required`.
+- The repository tests check the policies in its own `policy` folder only. Test
+  your overrides with an application token, for example:
+
+```rego
+test_application_needs_account_scope if {
+	app := {
+		"auth_type": "oauth2_access_token",
+		"oauth2_scopes": ["openstack:api"],
+		"roles": ["admin"],
+	}
+	not delete.allow with input as {"credentials": app}
+}
+```
+
+To list the policies of a kind:
+
+```console
+opa inspect -a -f json policy | jq -r '.annotations[]
+  | select(.annotations.custom.account_access == "required")
+  | [.path[1:][].value] | join("/")'
+```

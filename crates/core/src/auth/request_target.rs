@@ -153,7 +153,7 @@ pub async fn bind_target(
     }
     if !matches!(
         subject.authentication_context(),
-        AuthenticationContext::OAuth2AccessToken
+        AuthenticationContext::OAuth2AccessToken { .. }
     ) || own_scope.is_some_and(|scope| !matches!(scope, ScopeInfo::Unscoped))
     {
         return Err(TargetError::Conflict);

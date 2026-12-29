@@ -13,3 +13,8 @@ test_forbidden if {
 	not show.allow with input as {"credentials": {"roles": ["manager"]}, "existing": {"group": {"domain_id": "foo"}}}
 	not show.allow with input as {"credentials": {"roles": ["reader"], "domain_id": "foo"}, "existing": {"group": {"domain_id": "foo2"}}}
 }
+
+test_system_reader_shows_any_domain if {
+	show.allow with input as {"credentials": {"roles": ["reader"], "system": "all"}, "existing": {"group": {"domain_id": "bar"}}}
+	not show.allow with input as {"credentials": {"roles": ["member"], "system": "all"}, "existing": {"group": {"domain_id": "bar"}}}
+}

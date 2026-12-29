@@ -22,8 +22,8 @@ use secrecy::ExposeSecret;
 
 use openstack_keystone_config::Config;
 use openstack_keystone_core_types::events::{Event, EventPayload, Operation};
-use openstack_keystone_core_types::oauth2_client::OPENSTACK_API_SCOPE;
 use openstack_keystone_core_types::oauth2_client::*;
+use openstack_keystone_core_types::oauth2_client::{OPENSTACK_ACCOUNT_SCOPE, OPENSTACK_API_SCOPE};
 use openstack_keystone_core_types::oauth2_session::RefreshTokenRevocationReason;
 
 use crate::auth::ExecutionContext;
@@ -329,15 +329,17 @@ fn validate_require_pkce(
 }
 
 /// A `pre_authorized` client skips consent, so it can never ask a user for
-/// `openstack:api` (ADR 0026 §7.C).
+/// `openstack:api` or `openstack:account` (ADR 0026 §7.C).
 fn validate_pre_authorized_scopes(
     pre_authorized: bool,
     allowed_scopes: &[String],
 ) -> Result<(), Oauth2ClientProviderError> {
-    if pre_authorized && allowed_scopes.iter().any(|s| s == OPENSTACK_API_SCOPE) {
-        return Err(Oauth2ClientProviderError::Validation(format!(
-            "a pre_authorized client cannot have `{OPENSTACK_API_SCOPE}` in allowed_scopes"
-        )));
+    for scope in [OPENSTACK_API_SCOPE, OPENSTACK_ACCOUNT_SCOPE] {
+        if pre_authorized && allowed_scopes.iter().any(|s| s == scope) {
+            return Err(Oauth2ClientProviderError::Validation(format!(
+                "a pre_authorized client cannot have `{scope}` in allowed_scopes"
+            )));
+        }
     }
     Ok(())
 }
@@ -2033,6 +2035,22 @@ mod tests {
         let mut req = sample_create();
         req.pre_authorized = true;
         req.allowed_scopes = vec!["openstack:api".to_string()];
+        let result = service.create(&ctx, req, true).await;
+        assert!(matches!(
+            result,
+            Err(Oauth2ClientProviderError::Validation(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_create_rejects_openstack_api_for_pre_authorized_client_account_scope() {
+        let service = service_with(MockOauth2ClientBackend::new());
+        let state = get_mocked_state(None, None).await;
+        let ctx = ExecutionContext::internal(&state);
+
+        let mut req = sample_create();
+        req.pre_authorized = true;
+        req.allowed_scopes = vec!["openstack:account".to_string()];
         let result = service.create(&ctx, req, true).await;
         assert!(matches!(
             result,

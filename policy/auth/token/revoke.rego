@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for revoking authentication tokens
 package identity.auth.token.revoke
 

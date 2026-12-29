@@ -1,9 +1,12 @@
 # METADATA
+# custom:
+#   account_access: conditional
 # description: Policy for updating identity user
 package identity.user.update
 
 import data.common.identity_domain
 import data.common.revocation as revocation_common
+import data.common.user_access_token
 
 # Update an existing user
 #
@@ -25,20 +28,31 @@ import data.common.revocation as revocation_common
 #
 default allow := false
 
+# Updating the caller's own record can set the password or MFA options, which
+# changes who can act as the user later.
+own_record if input.existing.user.id == input.credentials.user_id
+
+sign_in_access if not own_record
+
+sign_in_access if user_access_token.account_access
+
 allow if {
 	revocation_common.fresh
 	"admin" in input.credentials.roles
+	sign_in_access
 }
 
 allow if {
 	revocation_common.fresh
 	input.credentials.is_admin
+	sign_in_access
 }
 
 allow if {
 	revocation_common.fresh
 	"manager" in input.credentials.roles
 	identity_domain.domain_matches_domain_scope
+	sign_in_access
 }
 
 violation contains {"field": "domain_id", "msg": "updating a user in domain different to the domain scope requires `admin` role."} if {

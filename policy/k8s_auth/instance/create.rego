@@ -1,8 +1,11 @@
 # METADATA
+# custom:
+#   account_access: required
 # description: Policy for creating k8s auth instances
 package identity.k8s_auth.instance.create
 
 import data.common.identity_domain
+import data.common.user_access_token
 
 # Create k8s auth instance.
 #
@@ -20,11 +23,13 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	user_access_token.account_access
 }
 
 allow if {
 	identity_domain.own_target
 	"manager" in input.credentials.roles
+	user_access_token.account_access
 }
 
 violation contains {"field": "domain_id", "msg": "creating k8s_auth instance for other domain requires `admin` role."} if {

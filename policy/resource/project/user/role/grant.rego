@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for granting roles to users in a project
 package identity.project.user.role.grant
 

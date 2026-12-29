@@ -386,6 +386,7 @@ pub fn build_access_token_claims(
         },
         cnf: None,
         family_id: None,
+        scope: None,
     })
 }
 
@@ -411,6 +412,8 @@ pub struct UserAccessToken<'a> {
     pub family_id: Option<String>,
     /// DPoP binding, if any.
     pub cnf: Option<Confirmation>,
+    /// Every scope granted with the token.
+    pub scope: &'a [String],
 }
 
 /// `amr` values by which Keystone tells its other access tokens apart. A
@@ -446,6 +449,7 @@ pub fn build_user_access_token_claims(token: UserAccessToken<'_>) -> OpenStackAc
         exchange_chain: None,
         act: None,
         cnf: token.cnf,
+        scope: Some(token.scope.join(" ")),
         family_id: token.family_id,
         openstack_context: OpenStackContext {
             user_id: token.user_id.to_string(),
@@ -478,7 +482,18 @@ pub async fn is_user_token_live(
         .get_oauth2_client_provider()
         .get_by_client_id(&exec, &claims.client_id)
         .await?;
-    if !client.is_some_and(|c| c.domain_id == domain_id && c.may_request_openstack_api()) {
+    let scopes: Vec<String> = claims
+        .scope
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    if !client.is_some_and(|c| {
+        c.domain_id == domain_id
+            && c.may_request_openstack_api()
+            && c.may_request_openstack_scopes(&scopes)
+    }) {
         return Ok(false);
     }
     if let Some(family_id) = &claims.family_id
@@ -631,6 +646,7 @@ pub fn build_external_assertion_claims(
         },
         cnf: None,
         family_id: None,
+        scope: None,
     })
 }
 
@@ -755,8 +771,13 @@ mod tests {
             exp: 2,
             family_id: None,
             cnf: None,
+            scope: &["openid", "openstack:api", "openstack:account"].map(String::from),
         });
         assert_eq!(claims.amr, ["pwd"]);
+        assert_eq!(
+            claims.scope.as_deref(),
+            Some("openid openstack:api openstack:account")
+        );
         assert!(claims.is_user_token());
     }
 }

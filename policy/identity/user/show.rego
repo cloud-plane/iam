@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for viewing identity user details
 package identity.user.show
 
@@ -25,6 +27,11 @@ allow if {
 
 allow if {
 	input.credentials.is_admin
+}
+
+allow if {
+	"reader" in input.credentials.roles
+	input.credentials.system == "all"
 }
 
 allow if {

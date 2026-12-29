@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for viewing identity provider details
 package identity.federation.identity_provider.show
 

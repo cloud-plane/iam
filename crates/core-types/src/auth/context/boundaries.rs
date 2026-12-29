@@ -104,7 +104,7 @@ impl SecurityContext {
                 | AuthenticationContext::Mapping(_)
                 // The request names its target (`OpenStack-Target`); the
                 // roles on it are resolved live and never carried.
-                | AuthenticationContext::OAuth2AccessToken
+                | AuthenticationContext::OAuth2AccessToken { .. }
                 | AuthenticationContext::Oidc { .. }
                 | AuthenticationContext::Password
                 | AuthenticationContext::Totp
@@ -130,7 +130,7 @@ impl SecurityContext {
                 | AuthenticationContext::Ec2Credential
                 | AuthenticationContext::K8s(_)
                 | AuthenticationContext::Mapping(_)
-                | AuthenticationContext::OAuth2AccessToken
+                | AuthenticationContext::OAuth2AccessToken { .. }
                 | AuthenticationContext::Password
                 | AuthenticationContext::Totp
                 | AuthenticationContext::Token(_)
@@ -193,7 +193,7 @@ impl SecurityContext {
                 | AuthenticationContext::Mapping(_)
                 | AuthenticationContext::ServiceGrant { .. }
                 | AuthenticationContext::ServiceClient { .. }
-                | AuthenticationContext::OAuth2AccessToken
+                | AuthenticationContext::OAuth2AccessToken { .. }
                 | AuthenticationContext::OnBehalfOf { .. } => {
                     Err(AuthenticationError::ScopeNotAllowed)
                 }
@@ -202,7 +202,7 @@ impl SecurityContext {
                 AuthenticationContext::Admin
                 | AuthenticationContext::Ec2Credential
                 | AuthenticationContext::Mapping(_)
-                | AuthenticationContext::OAuth2AccessToken
+                | AuthenticationContext::OAuth2AccessToken { .. }
                 | AuthenticationContext::Password
                 | AuthenticationContext::Totp
                 | AuthenticationContext::Token(_)
@@ -231,7 +231,7 @@ impl SecurityContext {
                 | AuthenticationContext::Mapping(_)
                 | AuthenticationContext::WasmPlugin { .. }
                 | AuthenticationContext::ServiceClient { .. }
-                | AuthenticationContext::OAuth2AccessToken => Ok(()),
+                | AuthenticationContext::OAuth2AccessToken { .. } => Ok(()),
                 AuthenticationContext::ApplicationCredential { .. }
                 | AuthenticationContext::K8s(_)
                 | AuthenticationContext::Trust { .. }

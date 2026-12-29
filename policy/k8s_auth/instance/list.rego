@@ -1,4 +1,6 @@
 # METADATA
+# custom:
+#   account_access: open
 # description: Policy for listing k8s auth instances
 package identity.k8s_auth.instance.list
 
