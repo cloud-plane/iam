@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # description: Policy for viewing identity user details
 package identity.user.show
 

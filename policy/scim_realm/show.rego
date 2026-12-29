@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # description: Policy for viewing a SCIM realm (ADR 0024 §2.A)
 package identity.scim_realm.show
 

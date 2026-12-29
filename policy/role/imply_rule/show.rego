@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: Show role imply rule
 # description: Policy for fetching a single role imply rule
 package identity.role.imply_rule.show

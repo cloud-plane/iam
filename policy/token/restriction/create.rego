@@ -1,9 +1,11 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for creating token restrictions
 package identity.token.token_restriction.create
 
+import data.common.service_delegation
 import data.common.token
 
 # Create token restriction.
@@ -22,20 +24,25 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	"manager" in input.credentials.roles
 	token.own_token_restriction
+	service_delegation.write_access
 }
 
 allow if {
 	"member" in input.credentials.roles
 	input.target.restriction.user_id != null
 	input.credentials.user_id == input.target.restriction.user_id
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "creating token restrictions in other domain requires `admin` role."} if {
 	token.foreign_token_restriction
 	not "admin" in input.credentials.roles
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

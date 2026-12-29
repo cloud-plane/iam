@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # description: Policy for checking user roles in a project
 package identity.project.user.role.check
 

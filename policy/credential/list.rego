@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: read
 # title: List credentials
 # description: Policy for listing credentials
 package identity.credential.list

@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: Show registered limit
 # description: Policy for fetching a single registered limit
 package identity.registered_limit.show

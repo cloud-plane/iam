@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # description: Policy for creating mapping rulesets
 package identity.mapping.ruleset.create
 
 import data.common.mapping as mapping_common
+import data.common.service_delegation
 import data.common.user_access_token
 
 # Create MappingRuleSet (MappingRuleSetCreate).
@@ -38,11 +40,13 @@ allow if {
 	not mapping_common.out_of_domain_authorization
 	"manager" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
 	"admin" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 # The admin-socket SVID (`interface_admin.admin_svid`) is a roleless
@@ -50,6 +54,7 @@ allow if {
 allow if {
 	input.credentials.is_admin
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
@@ -96,3 +101,5 @@ violation contains {"field": "role", "msg": msg} if {
 	not "manager" in input.credentials.roles
 	msg := "creating a mapping ruleset requires `manager` role."
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

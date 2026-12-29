@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for the API Key dry-run auditing endpoint (ADR 0021 §5.E)
 package identity.api_key.simulate_access
 
 import data.common.api_key as api_key_common
+import data.common.service_delegation
 
 # Simulate access for an ApiClientResource (POST /v4/api-keys/simulate-access).
 #
@@ -21,15 +23,18 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
+	service_delegation.write_access
 }
 
 allow if {
 	api_key_common.own_key
 	"manager" in input.credentials.roles
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
@@ -45,3 +50,5 @@ violation contains {"field": "role", "msg": msg} if {
 	not "manager" in input.credentials.roles
 	msg := "simulating access for an API key requires `manager` role."
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

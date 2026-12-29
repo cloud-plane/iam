@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for creating identity user
 package identity.user.create
 
 import data.common.identity_domain
+import data.common.service_delegation
 
 # Create a new user
 #
@@ -22,15 +24,18 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
+	service_delegation.write_access
 }
 
 allow if {
 	"manager" in input.credentials.roles
 	identity_domain.domain_matches_domain_scope
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "creating a new user in domain different to the domain scope requires `admin` role."} if {
@@ -44,3 +49,5 @@ violation contains {"field": "domain_id", "msg": "creating a new user requires a
 	not "manager" in input.credentials.roles
 	identity_domain.domain_matches_domain_scope
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

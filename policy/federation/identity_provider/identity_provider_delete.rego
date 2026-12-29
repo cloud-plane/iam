@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for deleting identity providers
 package identity.federation.identity_provider.delete
 
 import data.common.federation as common_federation
+import data.common.service_delegation
 
 # Delete identity provider.
 #
@@ -18,11 +20,13 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	common_federation.own_idp
 	"manager" in input.credentials.roles
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "deleting the global identity provider requires `admin` role."} if {
@@ -39,3 +43,5 @@ violation contains {"field": "role", "msg": "deleting the identity provider requ
 	common_federation.own_idp
 	not "manager" in input.credentials.roles
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

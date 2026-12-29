@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # description: Policy for checking group roles on a domain
 package identity.domain.group.role.check
 

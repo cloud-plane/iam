@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: List delegatable services
 # description: Policy for listing the services a user may delegate to (ADR 0036 §3)
 package identity.delegatable_service.list

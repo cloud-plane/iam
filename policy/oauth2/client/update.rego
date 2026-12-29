@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # description: Policy for updating OAuth2 clients (relying parties, ADR 0026 §5)
 package identity.oauth2.client.update
 
 import data.common.client as client_common
+import data.common.service_delegation
 import data.common.user_access_token
 
 # Update OAuth2ClientResource (PUT .../clients/{provider_id}, OAuth2ClientUpdate).
@@ -36,11 +38,13 @@ default allow := false
 allow if {
 	"admin" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
@@ -52,6 +56,7 @@ allow if {
 	not client_common.delegation_fields(input.existing.oauth2_client)
 	not client_common.dpop_lowered
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
@@ -102,3 +107,5 @@ violation contains {"field": "dpop_bound_access_tokens", "msg": msg} if {
 	not input.credentials.is_admin
 	msg := "turning off dpop_bound_access_tokens on an OAuth2 client requires `admin` role."
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

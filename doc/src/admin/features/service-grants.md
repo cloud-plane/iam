@@ -241,7 +241,8 @@ again on every request, so a revoked grant stops working at once. The request
 is a delegated call limited to read operations: a service grant or
 on-behalf-of token cannot be used to create, update or delete anything at
 Keystone (grants, application credentials, EC2 credentials, trusts, users,
-projects, role assignments). Any `Authorization` header sent with an SVID that
+projects, role assignments). The
+[policies](../policy.md#access-by-services-acting-for-a-user) enforce this. Any `Authorization` header sent with an SVID that
 is not a valid bound bearer is a `401`. Only tokens issued under
 `[DEFAULT] public_endpoint` are accepted.
 

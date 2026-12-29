@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # description: Policy for rotating an OAuth2 client's secret (ADR 0026 §5)
 package identity.oauth2.client.rotate_secret
 
 import data.common.client as client_common
+import data.common.service_delegation
 import data.common.user_access_token
 
 # Rotate an OAuth2Client's secret (POST .../clients/{provider_id}/rotate-secret).
@@ -23,12 +25,14 @@ allow if {
 	input.existing.oauth2_client.confidential
 	"admin" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
 	input.existing.oauth2_client.confidential
 	input.credentials.is_admin
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
@@ -36,6 +40,7 @@ allow if {
 	client_common.own_client
 	"manager" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 violation contains {"field": "confidential", "msg": msg} if {
@@ -58,3 +63,5 @@ violation contains {"field": "role", "msg": msg} if {
 	not "manager" in input.credentials.roles
 	msg := "rotating an OAuth2 client secret requires `manager` role."
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

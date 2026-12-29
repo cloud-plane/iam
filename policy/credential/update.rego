@@ -1,14 +1,15 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # title: Update credential
 # description: Policy for updating a credential
 package identity.credential.update
 
-import data.common.revocation as revocation_common
-import data.common.user_access_token
-
 import data.common.credential as credential_common
+import data.common.revocation as revocation_common
+import data.common.service_delegation
+import data.common.user_access_token
 
 # Update credential.
 #
@@ -34,12 +35,14 @@ allow if {
 	revocation_common.fresh
 	"admin" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
 	revocation_common.fresh
 	input.credentials.is_admin
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 # METADATA
@@ -50,6 +53,7 @@ allow if {
 	not input.credentials.is_delegated
 	input.existing.credential.user_id == input.credentials.user_id
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 # METADATA
@@ -62,6 +66,7 @@ allow if {
 	credential_common.bound_to_own_delegation_project(object.get(input.existing.credential, "project_id", null))
 	not moves_project_out_of_scope
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 # METADATA
@@ -70,3 +75,5 @@ moves_project_out_of_scope if {
 	input.target.credential.project_id
 	input.target.credential.project_id != input.credentials.delegated_project_id
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

@@ -148,9 +148,6 @@ impl PolicyEnforcer for HttpPolicyEnforcer {
             // Convert SecurityContext into Credentials object that is passed to
             // OPA
             let creds: Credentials = credentials.try_into()?;
-            if let Some(denial) = preflight_denial(policy_name, &creds) {
-                return Err(PolicyError::Forbidden(denial));
-            }
             let input = PolicyInput {
                 credentials: &creds,
                 target,

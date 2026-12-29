@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: List trusts
 # description: Policy for listing trusts
 package identity.trust.list

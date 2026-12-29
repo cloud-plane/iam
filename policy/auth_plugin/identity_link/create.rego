@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # description: Policy for creating a dynamic auth plugin identity link
 package identity.auth_plugin.identity_link.create
 
 import data.common.identity as common
+import data.common.service_delegation
 import data.common.user_access_token
 
 # Create an admin-authorized (plugin_name, external_id) -> user_id link
@@ -32,11 +34,13 @@ default allow := false
 allow if {
 	input.credentials.is_admin
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
 	common.is_system_admin
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
@@ -44,6 +48,7 @@ allow if {
 	input.target.identity_link.domain_id == input.credentials.domain_id
 	"admin" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
@@ -51,6 +56,7 @@ allow if {
 	input.target.identity_link.domain_id == input.credentials.domain_id
 	"manager" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 violation contains {"field": "is_system", "msg": msg} if {
@@ -64,3 +70,5 @@ violation contains {"field": "domain_id", "msg": msg} if {
 	not common.is_system_admin
 	msg := "linking a user in another domain requires the `admin` role on the system scope."
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

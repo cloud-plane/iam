@@ -525,6 +525,61 @@ fn owner_and_role_holders(context: AuthenticationContext) -> Vec<ValidatedSecuri
     holders
 }
 
+/// Every policy declares in its package `METADATA`, as `custom.operation`,
+/// whether it is a `read` or a `write`. A service acting under a delegation
+/// reaches reads only (ADR 0036 section 8.1), so every `allow` rule of a `write`
+/// requires `service_delegation.write_access`, and names it as a violation.
+/// Checked on the source: a sample
+/// request would not reach every rule.
+#[test]
+fn test_write_policies_refuse_service_delegation_in_every_rule() {
+    const CONDITION: &str = "\tservice_delegation.write_access";
+    const REFUSAL: &str =
+        "violation contains service_delegation.refusal if service_delegation.delegated_service";
+    let mut wrong = Vec::new();
+    for f in scan(&policy_dir()).unwrap() {
+        if f.is_test || !f.is_entrypoint {
+            continue;
+        }
+        let source = std::fs::read_to_string(&f.path).unwrap();
+        let operation = source
+            .lines()
+            .take_while(|line| !line.starts_with("package "))
+            .skip_while(|line| *line != "# custom:")
+            .find_map(|line| line.strip_prefix("#   operation: "));
+        let write = match operation {
+            Some("read") => false,
+            Some("write") => true,
+            _ => {
+                wrong.push(format!("{}: no `operation`", f.package));
+                continue;
+            }
+        };
+        if write && !source.lines().any(|line| line == REFUSAL) {
+            wrong.push(format!("{}: refusal gives no reason", f.package));
+        }
+        let mut lines = source.lines();
+        while let Some(line) = lines.next() {
+            if write && line.starts_with("default allow ") && line != "default allow := false" {
+                wrong.push(format!("{}: unguarded `{line}`", f.package));
+            }
+            if !line.starts_with("allow ") {
+                continue;
+            }
+            // Only the block form can be checked.
+            let guarded = line == "allow if {"
+                && lines
+                    .by_ref()
+                    .take_while(|l| *l != "}")
+                    .any(|l| l == CONDITION);
+            if write && !guarded {
+                wrong.push(format!("{}: unguarded `{line}`", f.package));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// What each policy declares in its package `METADATA` as
 /// `custom.account_access`: whether an application needs `openstack:account`
 /// (`required`), needs it for some inputs (`conditional`) or not (`open`).

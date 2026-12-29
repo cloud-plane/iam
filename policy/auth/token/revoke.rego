@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for revoking authentication tokens
 package identity.auth.token.revoke
 
 import data.common.identity_token
+import data.common.service_delegation
 
 # Revoke authentication tokens.
 #
@@ -27,10 +29,14 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 # METADATA
 # description: Token owner can revoke own token
 allow if {
 	identity_token.token_subject
+	service_delegation.write_access
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

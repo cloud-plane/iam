@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: Show service
 # description: Policy for fetching a single catalog service
 package identity.service.show

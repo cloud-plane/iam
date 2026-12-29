@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for updating projects
 package identity.resource.project.update
 
 import data.common.identity_domain
+import data.common.service_delegation
 
 # Update a project.
 #
@@ -26,15 +28,18 @@ default allow := false
 
 allow if {
 	input.credentials.is_admin
+	service_delegation.write_access
 }
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	"manager" in input.credentials.roles
 	identity_domain.domain_matches_domain_scope
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "updating a project requires system admin or `manager` role in the domain scope."} if {
@@ -42,3 +47,5 @@ violation contains {"field": "domain_id", "msg": "updating a project requires sy
 	not "manager" in input.credentials.roles
 	identity_domain.domain_matches_domain_scope
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

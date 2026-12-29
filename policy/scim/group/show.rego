@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # description: Policy for showing a SCIM-provisioned group (ADR 0024 §3, §8)
 package identity.scim.group.show
 

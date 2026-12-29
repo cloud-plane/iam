@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # description: Policy for updating API Keys (SCIM ingress machine identities, ADR 0021)
 package identity.api_key.update
 
 import data.common.api_key as api_key_common
+import data.common.service_delegation
 import data.common.user_access_token
 
 # Update ApiClientResource (PUT /v4/api-keys/{client_id}, ApiClientResourceUpdate).
@@ -22,17 +24,20 @@ default allow := false
 allow if {
 	"admin" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
 	api_key_common.own_key
 	"manager" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
@@ -48,3 +53,5 @@ violation contains {"field": "role", "msg": msg} if {
 	not "manager" in input.credentials.roles
 	msg := "updating an API key requires `manager` role."
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

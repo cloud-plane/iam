@@ -1,8 +1,11 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for creating domains
 package identity.resource.domain.create
+
+import data.common.service_delegation
 
 # Create a new domain
 #
@@ -18,12 +21,16 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
+	service_delegation.write_access
 }
 
 violation contains {"field": "", "msg": "creating domains requires system admin privileges."} if {
 	not input.credentials.is_admin
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: List role assignments
 # description: Policy for listing identity assignments
 package identity.assignment.list

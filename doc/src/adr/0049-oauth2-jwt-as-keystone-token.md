@@ -465,9 +465,12 @@ today and is where a permission engine takes over.
 5. Mesh: the issuer registry for foreign `iss` (ADR 0045 section 5).
 6. How a client asks for, and Keystone verifies, a fresh authentication for a
    protected operation (section 9).
-7. Checks on the authentication type that remain in Rust: `bind_target` accepts
-   `OpenStack-Target` only from a user's own token, and the read-only rule of
-   service delegation (ADR 0036 section 8.1) looks at the policy name.
+7. Settled. The read-only rule of service delegation (ADR 0036 section 8.1) is
+   in Rego. `bind_target` stays in Rust and accepts `OpenStack-Target` only from
+   a user's own token: it builds the request context before any policy is
+   chosen, and keeps the scope of every other credential, which is part of what
+   authenticated it, unchanged. That is an invariant of the authentication
+   chain, not a decision about one operation.
 8. Whether an `admin` or domain `manager` acting through an application needs
    `openstack:account` to manage other users. Today `identity/user/update`
    needs it only for the caller's own record, so the application can

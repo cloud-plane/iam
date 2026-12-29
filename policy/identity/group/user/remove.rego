@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for removing a user from a group
 package identity.group.user.remove
 
 import data.common.identity_domain
+import data.common.service_delegation
 
 # Removing a user from a group.
 #
@@ -16,11 +18,13 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	"manager" in input.credentials.roles
 	identity_domain.membership_domains_match_domain_scope
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "removing a user from a group in a domain different to the domain scope requires `admin` role."} if {
@@ -33,3 +37,5 @@ violation contains {"field": "domain_id", "msg": "removing a user from a group r
 	not "admin" in input.credentials.roles
 	not "manager" in input.credentials.roles
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

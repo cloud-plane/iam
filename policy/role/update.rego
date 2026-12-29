@@ -1,11 +1,13 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # title: Update role
 # description: Policy for updating a role
 package identity.role.update
 
 import data.common.identity_role
+import data.common.service_delegation
 
 # Update role.
 #
@@ -25,10 +27,12 @@ default allow := false
 # description: "`Admin` is allowed by default"
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
+	service_delegation.write_access
 }
 
 # METADATA
@@ -36,4 +40,7 @@ allow if {
 allow if {
 	"manager" in input.credentials.roles
 	identity_role.own_role_or_global_role
+	service_delegation.write_access
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

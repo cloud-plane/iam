@@ -1,26 +1,31 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for granting roles to users on a domain
 package identity.domain.user.role.grant
 
 import data.common.assignment
 import data.common.identity_role
+import data.common.service_delegation
 
 default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
+	service_delegation.write_access
 }
 
 allow if {
 	"manager" in input.credentials.roles
 	assignment.domain_user_role_domain_matches
 	identity_role.domain_managed_target_role
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "granting a role to a user on a domain requires admin or manager role in the domain scope."} if {
@@ -36,3 +41,5 @@ violation contains {"field": "role", "msg": "granting a role to a user on a doma
 violation contains {"field": "domain_id", "msg": "granting a role to a user on a domain requires domain scope matching the domain_id of the target domain, user and role (or a global role)."} if {
 	not assignment.domain_user_role_domain_matches
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

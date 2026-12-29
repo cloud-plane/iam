@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: List endpoints
 # description: Policy for listing catalog endpoints
 package identity.endpoint.list

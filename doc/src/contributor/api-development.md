@@ -32,13 +32,24 @@ Never send decrypted secrets to OPA. Read the [security model](security-model.md
 before changing authentication, scope, delegation, credentials, tokens, or
 policy input.
 
-Declare in the package `METADATA` of every new policy whether an application
+Declare in the package `METADATA` of every new policy, as `operation`, whether
+it is a `read` or a `write`. Every `allow` rule of a `write` needs
+`service_delegation.write_access`, which closes it to services acting for a user. Add
+`violation contains service_delegation.refusal if service_delegation.delegated_service`
+so that they learn why. Use
+`write` too for a read that services must not reach
+([ADR 0036](../adr/0036-service-delegation.md) section 8.1);
+`test_write_policies_refuse_service_delegation_in_every_rule` in
+`crates/policy-regorus` checks both.
+
+Declare in the same place whether an application
 needs the `openstack:account` scope:
 
 ```rego
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 package identity.widget.list
 ```
 
@@ -47,7 +58,7 @@ user later, `conditional` when only some inputs do, else `open`. With `required`
 or `conditional`, add `user_access_token.account_access` to the rules and a case
 per rule to `policy/oauth2_access_token/protected_test.rego`. The test
 `test_policies_behave_as_their_account_access_declares` in
-`crates/policy-regorus` reads the two lines as written above and fails for a
+`crates/policy-regorus` reads these lines as written above and fails for a
 missing or wrong declaration. See
 [the security model](security-model.md) and
 [API policy enforcement](../admin/policy.md#access-by-applications).

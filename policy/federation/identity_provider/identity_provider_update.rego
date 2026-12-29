@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # description: Policy for updating identity providers
 package identity.federation.identity_provider.update
 
 import data.common.federation as common_federation
+import data.common.service_delegation
 import data.common.user_access_token
 
 # Update identity provider.
@@ -43,12 +45,14 @@ default allow := false
 allow if {
 	"admin" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
 	common_federation.own_idp
 	"manager" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "updating identity provider for other domain requires `admin` role."} if {
@@ -65,3 +69,5 @@ violation contains {"field": "role", "msg": "updating identity provider requires
 	common_federation.own_idp
 	not "member" in input.credentials.roles
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

@@ -1,14 +1,15 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # title: Create credential
 # description: Policy for creating a credential
 package identity.credential.create
 
-import data.common.revocation as revocation_common
-import data.common.user_access_token
-
 import data.common.credential as credential_common
+import data.common.revocation as revocation_common
+import data.common.service_delegation
+import data.common.user_access_token
 
 # Create credential.
 #
@@ -45,12 +46,14 @@ allow if {
 	revocation_common.fresh
 	"admin" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
 	revocation_common.fresh
 	input.credentials.is_admin
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 # METADATA
@@ -62,6 +65,7 @@ allow if {
 	credential_common.not_delegated_or_bound_to_own_project(object.get(input.target.credential, "project_id", null))
 	not is_restricted_app_cred_creating_ec2
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 # METADATA
@@ -73,6 +77,7 @@ allow if {
 	credential_common.not_delegated_or_bound_to_own_project(object.get(input.target.credential, "project_id", null))
 	not is_restricted_app_cred_creating_ec2
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 # METADATA
@@ -82,3 +87,5 @@ is_restricted_app_cred_creating_ec2 if {
 	not input.credentials.unrestricted
 	input.target.credential.type == "ec2"
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service
