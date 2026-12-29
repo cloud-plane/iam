@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # description: Policy for listing projects of a user
 package identity.user.project.list
 

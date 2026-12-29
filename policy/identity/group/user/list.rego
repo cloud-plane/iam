@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # description: Policy for listing users of a group
 package identity.group.user.list
 

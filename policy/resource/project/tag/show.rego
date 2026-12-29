@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # description: Policy for checking a project tag
 package identity.resource.project.tag.show
 

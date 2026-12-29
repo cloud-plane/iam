@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # title: Delete service grant
 # description: Policy for revoking one service grant (ADR 0036 §4.2)
 package identity.service_grant.delete
 
+import data.common.service_delegation
 import data.common.service_grant as sg
 import data.common.user_access_token
 
@@ -18,4 +20,7 @@ default allow := false
 allow if {
 	sg.may_manage(input.existing.service_grant)
 	user_access_token.account_access
+	service_delegation.write_access
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

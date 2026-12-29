@@ -1,11 +1,13 @@
 # METADATA
 # custom:
 #   account_access: conditional
+#   operation: write
 # description: Policy for updating identity user
 package identity.user.update
 
 import data.common.identity_domain
 import data.common.revocation as revocation_common
+import data.common.service_delegation
 import data.common.user_access_token
 
 # Update an existing user
@@ -40,12 +42,14 @@ allow if {
 	revocation_common.fresh
 	"admin" in input.credentials.roles
 	sign_in_access
+	service_delegation.write_access
 }
 
 allow if {
 	revocation_common.fresh
 	input.credentials.is_admin
 	sign_in_access
+	service_delegation.write_access
 }
 
 allow if {
@@ -53,6 +57,7 @@ allow if {
 	"manager" in input.credentials.roles
 	identity_domain.domain_matches_domain_scope
 	sign_in_access
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "updating a user in domain different to the domain scope requires `admin` role."} if {
@@ -66,3 +71,5 @@ violation contains {"field": "domain_id", "msg": "updating a user requires a man
 	not "manager" in input.credentials.roles
 	identity_domain.domain_matches_domain_scope
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

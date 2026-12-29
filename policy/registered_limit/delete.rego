@@ -1,9 +1,12 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # title: Delete registered limit
 # description: Policy for deleting a registered limit
 package identity.registered_limit.delete
+
+import data.common.service_delegation
 
 # Delete registered limit.
 #
@@ -24,8 +27,12 @@ default allow := false
 # description: "`Admin` is allowed by default"
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
+	service_delegation.write_access
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

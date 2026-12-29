@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: Show endpoint
 # description: Policy for fetching a single catalog endpoint
 package identity.endpoint.show

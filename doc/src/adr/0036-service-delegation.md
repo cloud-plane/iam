@@ -952,15 +952,21 @@ the SVID-only service caller. A rejection is logged at `warn` with its reason.
 
 Both contexts count as delegated for policy (`is_delegated`), including an
 on-behalf-of chain over a plain subject. A role-only allow rule (for example
-`"admin" in roles`) does not look at delegation, so the policy enforcer closes
-every non-read action before OPA is asked: for these two contexts only policy
-actions named `show`, `list` or `check` are evaluated, all others are
-forbidden. Credentials, application credentials, trusts, service grants,
-user, project and role management therefore stay closed to a service acting
-for a user, which cannot mint persistent authority as that user. The read
+`"admin" in roles`) does not look at delegation, so every `allow` rule of a
+policy that writes requires `service_delegation.write_access`
+(`policy/service_delegation/common.rego`), which fails for these two contexts.
+Credentials, application credentials, trusts, service grants, user, project and
+role management therefore stay closed to a service acting for a user, which
+cannot mint persistent authority as that user. Each policy declares in its
+package `METADATA`, as `custom.operation`, whether it is a `read` or a `write`,
+and a test fails for a `write` with a rule lacking the condition. The read
 policies still apply their own delegation boundary; plain-subject chains have
 no `delegated_project_id`, so the project-bounded allow rules do not match
 them.
+
+Keystone itself does not gate these requests. A custom or outdated policy
+without the condition is **open** to services for whatever its rules grant the
+delegated roles.
 
 The presented token is re-evaluated on every request without refreshing the
 grant's `last_redeemed_at`, which keeps meaning "last redemption at the token

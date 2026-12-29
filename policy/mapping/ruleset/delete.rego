@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for deleting mapping rulesets
 package identity.mapping.ruleset.delete
 
 import data.common.mapping as mapping_common
+import data.common.service_delegation
 
 # Delete MappingRuleSet.
 #
@@ -20,15 +22,18 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
+	service_delegation.write_access
 }
 
 allow if {
 	mapping_common.own_ruleset
 	"manager" in input.credentials.roles
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
@@ -51,3 +56,5 @@ violation contains {"field": "role", "msg": msg} if {
 	not "manager" in input.credentials.roles
 	msg := "deleting mapping ruleset requires `manager` role."
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

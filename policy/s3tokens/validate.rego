@@ -1,8 +1,11 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for validating a signed S3 request (POST /v3/s3tokens)
 package identity.s3tokens.validate
+
+import data.common.service_delegation
 
 # The `input.target` is empty — the credential referenced by the signed
 # request is not known until after signature verification, so this policy
@@ -12,10 +15,14 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 # METADATA
 # description: Service scope can validate S3 signatures on behalf of end users
 allow if {
 	"service" in input.credentials.roles
+	service_delegation.write_access
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

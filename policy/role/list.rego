@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: List roles
 # description: Policy for listing roles
 package identity.role.list

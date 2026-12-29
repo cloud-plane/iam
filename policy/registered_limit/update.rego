@@ -1,9 +1,12 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # title: Update registered limit
 # description: Policy for updating a registered limit
 package identity.registered_limit.update
+
+import data.common.service_delegation
 
 # Update registered limit.
 #
@@ -29,8 +32,12 @@ default allow := false
 # description: "`Admin` is allowed by default"
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
+	service_delegation.write_access
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

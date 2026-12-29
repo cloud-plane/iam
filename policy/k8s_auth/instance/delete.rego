@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for deleting k8s auth instances
 package identity.k8s_auth.instance.delete
 
 import data.common.identity_domain
+import data.common.service_delegation
 
 # Delete k8s auth instance.
 #
@@ -18,11 +20,13 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	identity_domain.own_target
 	"manager" in input.credentials.roles
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "deleting k8s_auth instance for other domain requires `admin` role."} if {
@@ -34,3 +38,5 @@ violation contains {"field": "role", "msg": "deleting k8s_auth instance requires
 	identity_domain.own_target
 	not "member" in input.credentials.roles
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

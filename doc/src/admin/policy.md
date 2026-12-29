@@ -119,6 +119,49 @@ certain conditions (i.e. when tag "locked" is added).
 Resource deletion also passes the current resource state in the context to allow
 comprehensive logic.
 
+## Access by services acting for a user
+
+A service holding a service grant or on-behalf-of token
+([service grants](features/service-grants.md)) may only read, whatever roles the
+delegation carries, so that it can never create lasting access as the user.
+**Only the policy enforces this.** Each default policy declares in its package
+`METADATA` what it does, and every `allow` rule of a `write` has the condition:
+
+```rego
+# METADATA
+# custom:
+#   operation: write
+package identity.widget.delete
+
+import data.common.service_delegation
+
+default allow := false
+
+allow if {
+	"admin" in input.credentials.roles
+	service_delegation.write_access
+}
+
+violation contains service_delegation.refusal if service_delegation.delegated_service
+```
+
+The last line tells a refused service why.
+
+| `operation` | Service acting for a user |
+| ----------- | ------------------------- |
+| `read`      | may do what its roles do  |
+| `write`     | is refused                |
+
+`write` means closed to services. Some policies that only read, such as reading
+an EC2 credential or the limit enforcement model, are declared `write` for that
+reason. Declaring one `read` opens it to services, so treat that as a change of
+access, not as a correction.
+
+As with `account_access`, the metadata is a declaration that Keystone does not
+read. **A rule without the condition is open to services.** Keep
+`service_delegation.write_access` in the rules of a policy you override, and
+update older policy bundles together with Keystone.
+
 ## Access by applications
 
 A user's `openstack:api` token lets an application act as that user. Operations

@@ -1,14 +1,15 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # title: Create trust
 # description: Policy for creating a trust
 package identity.trust.create
 
 import data.common.revocation as revocation_common
-import data.common.user_access_token
-
+import data.common.service_delegation
 import data.common.trust as trust_common
+import data.common.user_access_token
 
 # Create trust.
 #
@@ -46,4 +47,7 @@ allow if {
 	trust_common.is_trustor(input.target.trust)
 	trust_common.not_delegated_or_bound_to_own_project(object.get(input.target.trust, "project_id", null))
 	user_access_token.account_access
+	service_delegation.write_access
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

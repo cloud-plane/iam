@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # description: Policy for updating mapping rulesets and mutating rules
 package identity.mapping.ruleset.update
 
 import data.common.mapping as mapping_common
+import data.common.service_delegation
 import data.common.user_access_token
 
 # Update MappingRuleSet (PUT) via MappingRuleSetUpdate, or mutate rules
@@ -29,11 +31,13 @@ default allow := false
 allow if {
 	"admin" in input.credentials.roles
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 allow if {
@@ -42,6 +46,7 @@ allow if {
 	not mapping_common.is_system_ruleset
 	not mapping_common.out_of_domain_authorization
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 violation contains {"field": "is_system", "msg": msg} if {
@@ -78,3 +83,5 @@ violation contains {"field": "role", "msg": msg} if {
 	not "manager" in input.credentials.roles
 	msg := "updating mapping ruleset requires `manager` role."
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

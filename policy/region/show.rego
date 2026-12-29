@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: Show region
 # description: Policy for fetching a single catalog region
 package identity.region.show

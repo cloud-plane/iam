@@ -1,11 +1,13 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # title: Delete role
 # description: Policy for deleting a role
 package identity.role.delete
 
 import data.common.identity_role
+import data.common.service_delegation
 
 # Show role.
 #
@@ -23,10 +25,12 @@ default allow := false
 # description: "`Admin` is allowed by default"
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
+	service_delegation.write_access
 }
 
 # METADATA
@@ -34,4 +38,7 @@ allow if {
 allow if {
 	"manager" in input.credentials.roles
 	identity_role.own_role_or_global_role
+	service_delegation.write_access
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

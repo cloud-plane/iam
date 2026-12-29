@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # description: Policy for reading a domain's configuration
 package identity.domain_config.show
 

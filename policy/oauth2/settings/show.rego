@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # description: Policy for viewing the OAuth2 settings of a domain (ADR 0043 §1)
 package identity.oauth2.settings.show
 

@@ -1,9 +1,11 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: write
 # description: Policy for creating or replacing a domain's configuration
 package identity.domain_config.create
 
+import data.common.service_delegation
 import data.common.user_access_token
 
 # Create (PUT) the whole configuration of a domain, a single group or a single
@@ -21,6 +23,7 @@ default allow := false
 allow if {
 	input.credentials.is_admin
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 # A system-scoped `admin` — a cloud administrator — may write any group,
@@ -29,6 +32,7 @@ allow if {
 	"admin" in input.credentials.roles
 	input.credentials.system == "all"
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 # An `admin` on any other scope may write any group EXCEPT `assignment`:
@@ -39,6 +43,7 @@ allow if {
 	"admin" in input.credentials.roles
 	not touches_assignment_group
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 # A domain manager may configure the domain their token is scoped to, with the
@@ -48,6 +53,7 @@ allow if {
 	input.credentials.domain_id == input.target.domain_id
 	not touches_assignment_group
 	user_access_token.account_access
+	service_delegation.write_access
 }
 
 # The write addresses the `assignment` group directly (group or option path).
@@ -63,3 +69,5 @@ touches_assignment_group if {
 violation contains {"field": "", "msg": "writing a domain configuration requires system admin or the `manager` role on the domain."} if {
 	not allow
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

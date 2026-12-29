@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # description: Policy for reading one OAuth2 session (refresh token family)
 package identity.oauth2.session.show
 

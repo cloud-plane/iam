@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: List limits
 # description: Policy for listing limits
 package identity.limit.list

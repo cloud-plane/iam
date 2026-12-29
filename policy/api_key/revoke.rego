@@ -1,10 +1,12 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: write
 # description: Policy for the API Key emergency revocation path (ADR 0021 §5.C)
 package identity.api_key.revoke
 
 import data.common.api_key as api_key_common
+import data.common.service_delegation
 
 # Revoke ApiClientResource (POST /v4/api-keys/{client_id}/revoke).
 #
@@ -19,15 +21,18 @@ default allow := false
 
 allow if {
 	"admin" in input.credentials.roles
+	service_delegation.write_access
 }
 
 allow if {
 	input.credentials.is_admin
+	service_delegation.write_access
 }
 
 allow if {
 	api_key_common.own_key
 	"manager" in input.credentials.roles
+	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
@@ -43,3 +48,5 @@ violation contains {"field": "role", "msg": msg} if {
 	not "manager" in input.credentials.roles
 	msg := "revoking an API key requires `manager` role."
 }
+
+violation contains service_delegation.refusal if service_delegation.delegated_service

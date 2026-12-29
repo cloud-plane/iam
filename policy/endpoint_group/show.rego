@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: open
+#   operation: read
 # title: Show endpoint group
 # description: Policy for fetching a single endpoint group
 package identity.endpoint_group.show

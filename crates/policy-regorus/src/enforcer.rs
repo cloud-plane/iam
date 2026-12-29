@@ -24,7 +24,6 @@ use tracing::{Level, debug};
 use openstack_keystone_core::auth::ValidatedSecurityContext;
 use openstack_keystone_core::policy::{
     Credentials, PolicyEnforcer, PolicyError, PolicyEvaluationResult, PolicyInput, Violation,
-    preflight_denial,
 };
 
 use crate::loader::{Entrypoint, PolicySet, RegorusError};
@@ -209,12 +208,9 @@ impl PolicyEnforcer for RegorusPolicyEnforcer {
         let span = tracing::Span::current();
 
         // Mirrors `HttpPolicyEnforcer::enforce`: the same input document and
-        // the same pre-flight checks, only the transport differs.
+        // the same credentials, only the transport differs.
         let result: Result<PolicyEvaluationResult, PolicyError> = (|| {
             let creds: Credentials = credentials.try_into()?;
-            if let Some(denial) = preflight_denial(policy_name, &creds) {
-                return Err(PolicyError::Forbidden(denial));
-            }
             let input = serde_json::to_string(&PolicyInput {
                 credentials: &creds,
                 target,

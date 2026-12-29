@@ -518,6 +518,13 @@ into a JWT for downstream services.
 - Token exchange refuses a service grant subject (`NotDelegated`); the phase 2
   on-behalf-of exchange will add its own variant.
 
+- Read-only at Keystone (ADR 0036 section 8.1), like an on-behalf-of chain:
+  every `allow` rule of a policy declared `operation: write` requires
+  `service_delegation.write_access`. The rule is in Rego only, keyed on
+  `credentials.auth_type`; there is no gate in Rust. A new write policy or rule
+  without the condition lets a service act as the user, so review it as a
+  security change.
+
 ### Service clients (ADR 0036)
 
 `AuthenticationContext::ServiceClient { actor }`: a delegatable service

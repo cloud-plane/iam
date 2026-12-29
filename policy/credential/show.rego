@@ -1,6 +1,7 @@
 # METADATA
 # custom:
 #   account_access: required
+#   operation: read
 # title: Show credential
 # description: Policy for fetching a single credential
 package identity.credential.show
