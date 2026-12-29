@@ -63,3 +63,33 @@ test_forbidden_manager_foreign_project_authorization if {
 test_allowed_admin_system_authorization if {
 	create.allow with input as {"credentials": {"roles": ["admin"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "rules": [{"authorizations": [{"type": "system", "system_id": "all"}]}]}}}
 }
+
+test_allowed_manager_own_domain_group if {
+	create.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "fixed"}, "rules": [{"groups": [{"group_name": "admins", "group_domain_id": "d1"}]}]}}}
+}
+
+test_allowed_manager_default_domain_group if {
+	create.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "fixed"}, "rules": [{"groups": [{"group_name": "admins"}]}]}}}
+}
+
+test_forbidden_manager_foreign_domain_group if {
+	not create.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "fixed"}, "rules": [{"groups": [{"group_name": "admins", "group_domain_id": "d2"}]}]}}}
+	create.violation with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "fixed"}, "rules": [{"groups": [{"group_name": "admins", "group_domain_id": "d2"}]}]}}}
+}
+
+test_allowed_admin_foreign_domain_group if {
+	create.allow with input as {"credentials": {"roles": ["admin"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "fixed"}, "rules": [{"groups": [{"group_name": "admins", "group_domain_id": "d2"}]}]}}}
+}
+
+test_forbidden_manager_foreign_user_domain if {
+	not create.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "fixed"}, "rules": [{"name": "r", "identity": {"identity_mode": "local", "user_name": "x", "user_domain_id": "d2"}}]}}}
+	create.violation with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "fixed"}, "rules": [{"name": "r", "identity": {"identity_mode": "local", "user_name": "x", "user_domain_id": "d2"}}]}}}
+}
+
+test_allowed_manager_own_user_domain if {
+	create.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "fixed"}, "rules": [{"name": "r", "identity": {"identity_mode": "local", "user_name": "x", "user_domain_id": "d1"}}]}}}
+}
+
+test_allowed_admin_foreign_user_domain if {
+	create.allow with input as {"credentials": {"roles": ["admin"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "fixed"}, "rules": [{"name": "r", "identity": {"identity_mode": "local", "user_name": "x", "user_domain_id": "d2"}}]}}}
+}

@@ -196,6 +196,30 @@ pub enum MappingProviderError {
         /// The domain the project belongs to.
         actual: String,
     },
+
+    /// A login matched a rule binding a group of a domain other than the
+    /// ruleset's.
+    #[error(
+        "rule '{rule}' binds a group of domain '{group_domain}' outside ruleset domain '{ruleset_domain}'"
+    )]
+    GroupDomainMismatch {
+        /// The matched rule.
+        rule: String,
+        /// The domain the group binding declares.
+        group_domain: String,
+        /// The domain of the ruleset.
+        ruleset_domain: String,
+    },
+
+    /// The federated user found for a login belongs to another domain than
+    /// the one the login resolved to.
+    #[error("federated user belongs to domain '{user_domain}', not '{login_domain}'")]
+    UserDomainMismatch {
+        /// The domain of the stored user.
+        user_domain: String,
+        /// The domain the matched rule resolved to.
+        login_domain: String,
+    },
 }
 
 impl MappingProviderError {

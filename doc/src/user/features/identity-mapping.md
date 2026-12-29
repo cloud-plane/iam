@@ -116,7 +116,16 @@ Group assignments map the external identity to localized Keystone groups:
 
 - **`group_id`** (required): Immutable group identifier.
 - **`group_name`** (required): Group name, supports template interpolation.
-- **`group_domain_id`** (optional): Domain containing the group.
+- **`group_domain_id`** (optional): Domain containing the group. In a ruleset
+  that belongs to a domain it must be that domain: writing another one requires
+  the `admin` role, and a login matching such a rule is refused. Global rulesets
+  are not restricted.
+
+Writing a rule whose `user_domain_id` is not the ruleset's domain, including a
+claim template, also requires the `admin` role.
+
+In `local` identity mode, a login is refused when the existing federated user
+belongs to another domain than the one the matched rule resolves to.
 - **`strategy`** (default `CreateOrGet`):
   - **`CreateOrGet`**: Creates the group if it does not exist, or retrieves the
     existing one.

@@ -63,6 +63,32 @@ requested_authorization contains auth if {
 # domain / project that belongs to another domain. The scope a mapping grants
 # is minted into tokens without further checks, so a domain `manager` must not
 # be able to widen it beyond their domain.
+requested_rules contains rule if {
+	some rule in input.target.mapping.rules
+}
+
+requested_rules contains mutation.rule if {
+	some mutation in input.target.mapping.mutations
+}
+
+# A group of another domain is reaching outside the ruleset domain too: the
+# login puts the user into it. Without `group_domain_id` the user's domain
+# applies.
+out_of_domain_authorization if {
+	some rule in requested_rules
+	some group in rule.groups
+	object.get(group, "group_domain_id", null) != null
+	group.group_domain_id != ruleset_domain_id
+}
+
+# So is a user of another domain: the login creates or reuses the user there. A
+# claim template can resolve to any allowed domain, so it counts as foreign.
+out_of_domain_authorization if {
+	some rule in requested_rules
+	object.get(rule.identity, "user_domain_id", null) != null
+	rule.identity.user_domain_id != ruleset_domain_id
+}
+
 out_of_domain_authorization if {
 	some auth in requested_authorization
 	auth.type == "system"

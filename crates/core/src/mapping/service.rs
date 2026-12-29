@@ -13,6 +13,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! # Mapping provider
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +21,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Utc;
 use secrecy::ExposeSecret;
-use tracing::debug;
+use tracing::{debug, warn};
 use uuid::Uuid;
 
 use openstack_keystone_config::Config;
@@ -195,6 +196,41 @@ pub struct MappingService {
     pub(super) backend_driver: Arc<dyn MappingBackend>,
 }
 
+/// Refuse a login whose matched rule binds a group outside the ruleset domain.
+///
+/// A global ruleset has no domain and is not restricted. A binding without a
+/// domain resolves to the user's domain.
+fn check_group_domains(
+    ruleset: &MappingRuleSet,
+    match_result: &MatchResult,
+) -> Result<(), MappingProviderError> {
+    let Some(ruleset_domain) = &ruleset.domain_id else {
+        return Ok(());
+    };
+    let foreign = match_result
+        .resolved_group_bindings
+        .iter()
+        .filter_map(|binding| binding.domain_id.as_ref())
+        .find(|domain| *domain != ruleset_domain);
+    match foreign {
+        None => Ok(()),
+        Some(group_domain) => {
+            warn!(
+                mapping_id = %ruleset.mapping_id,
+                rule = %match_result.rule_name,
+                %group_domain,
+                %ruleset_domain,
+                "refusing login: rule binds a group of another domain"
+            );
+            Err(MappingProviderError::GroupDomainMismatch {
+                rule: match_result.rule_name.clone(),
+                group_domain: group_domain.clone(),
+                ruleset_domain: ruleset_domain.clone(),
+            })
+        }
+    }
+}
+
 impl MappingService {
     /// Create a new `MappingService`.
     pub fn new<P: PluginManagerApi>(
@@ -289,6 +325,10 @@ impl MappingService {
         crate::mapping::metrics::MAPPING_METRICS
             .record_evaluation(eval_outcome, eval_started.elapsed().as_secs_f64());
         let match_result = eval_result?.ok_or(MappingProviderError::NoMatchingRule)?;
+
+        // A group of another domain is refused here as well as when the
+        // ruleset is written: a stored ruleset may still hold such a binding.
+        check_group_domains(&ruleset, &match_result)?;
 
         // 4. Resolve identity mode: explicit rule value > source-based default
         let identity_mode = match_result
@@ -433,6 +473,22 @@ impl MappingService {
             )
             .await?;
 
+        // An existing user is found by identity provider and subject alone, so
+        // it may live in a domain this login did not resolve to.
+        if user.domain_id != domain_id {
+            warn!(
+                mapping_id = %ruleset.mapping_id,
+                user_id = %user.id,
+                user_domain = %user.domain_id,
+                login_domain = %domain_id,
+                "refusing login: federated user belongs to another domain"
+            );
+            return Err(MappingProviderError::UserDomainMismatch {
+                user_domain: user.domain_id,
+                login_domain: domain_id,
+            });
+        }
+
         // Always sync group memberships to reflect current claims, not just
         // on first-time creation.
         self.sync_user_groups(state, &user, match_result, idp_id)
@@ -573,47 +629,53 @@ impl MappingService {
         let ctx = ExecutionContext::internal(state);
         let identity_provider = state.provider.get_identity_provider();
 
-        let domain_groups: HashMap<String, String> = identity_provider
-            .list_groups(
-                &ctx,
-                &GroupListParameters {
-                    domain_id: Some(user.domain_id.clone()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .map_err(MappingProviderError::driver)?
-            .into_iter()
-            .map(|g| (g.name.clone(), g.id.clone()))
-            .collect();
-
+        // Group names are unique per domain, so look each binding up in the
+        // domain it would be created in.
+        let mut groups_by_domain: HashMap<String, HashMap<String, String>> = HashMap::new();
         let mut group_ids = HashSet::new();
 
         for binding in &match_result.resolved_group_bindings {
-            if let Some(group_name) = &binding.name {
-                let group_id = if let Some(id) = domain_groups.get(group_name) {
-                    id.clone()
-                } else {
-                    let domain_id = binding
-                        .domain_id
-                        .clone()
-                        .or_else(|| Some(user.domain_id.clone()))
-                        .unwrap_or_default();
-                    let created = identity_provider
-                        .create_group(
+            let Some(group_name) = &binding.name else {
+                continue;
+            };
+            let domain_id = binding.domain_id.as_ref().unwrap_or(&user.domain_id);
+            let domain_groups = match groups_by_domain.entry(domain_id.clone()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(
+                    identity_provider
+                        .list_groups(
                             &ctx,
-                            GroupCreate {
-                                domain_id,
-                                name: group_name.clone(),
+                            &GroupListParameters {
+                                domain_id: Some(domain_id.clone()),
                                 ..Default::default()
                             },
                         )
                         .await
-                        .map_err(MappingProviderError::driver)?;
-                    created.id
-                };
-                group_ids.insert(group_id);
-            }
+                        .map_err(MappingProviderError::driver)?
+                        .into_iter()
+                        .map(|g| (g.name, g.id))
+                        .collect(),
+                ),
+            };
+            let group_id = if let Some(id) = domain_groups.get(group_name) {
+                id.clone()
+            } else {
+                let created = identity_provider
+                    .create_group(
+                        &ctx,
+                        GroupCreate {
+                            domain_id: domain_id.clone(),
+                            name: group_name.clone(),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .map_err(MappingProviderError::driver)?;
+                // A claim may repeat a value.
+                domain_groups.insert(group_name.clone(), created.id.clone());
+                created.id
+            };
+            group_ids.insert(group_id);
         }
 
         if !group_ids.is_empty() {
@@ -3197,5 +3259,272 @@ mod tests {
             _ => panic!("Expected Project scope"),
         }
         assert_eq!(authz.effective_roles().unwrap().len(), 1);
+    }
+
+    /// Log in through a ruleset of `ruleset_domain` whose only rule binds a
+    /// group of `group_domain`. No user or group may be created or looked up
+    /// when the login is refused, so `identity` mocks nothing by default.
+    async fn login_with_group_binding(
+        mode: IdentityMode,
+        ruleset_domain: Option<&str>,
+        group_domain: &str,
+    ) -> Result<AuthenticationResult, MappingProviderError> {
+        let source = IdentitySource::Federation {
+            idp_id: "okta".to_string(),
+        };
+        let ruleset = MappingRuleSet {
+            mapping_id: "test-mapping".to_string(),
+            domain_id: ruleset_domain.map(str::to_string),
+            source: source.clone(),
+            domain_resolution_mode: DomainResolutionMode::Fixed,
+            enabled: true,
+            rules: vec![MappingRule {
+                name: "matching-rule".to_string(),
+                description: None,
+                r#match: MatchCriteria::AllOf(vec![MatchCondition::Condition(
+                    ClaimCondition::Equals {
+                        claim: "sub".to_string(),
+                        value: Value::String("ext-1".to_string()),
+                    },
+                )]),
+                identity: IdentityBinding {
+                    identity_mode: Some(mode),
+                    user_name: "mapped".to_string(),
+                    user_id: None,
+                    user_domain_id: None,
+                    is_system: false,
+                },
+                authorizations: vec![],
+                groups: vec![GroupAssignment {
+                    group_id: None,
+                    group_domain_id: Some(group_domain.to_string()),
+                    group_name: "admins".to_string(),
+                    strategy: None,
+                }],
+            }],
+            ruleset_version: 1,
+        };
+
+        let mut backend = MockMappingBackend::new();
+        backend
+            .expect_get_ruleset_by_source()
+            .returning(move |_, _, _| Ok(Some(ruleset.clone())));
+        backend.expect_get_virtual_user().returning(|_, _| Ok(None));
+        backend
+            .expect_create_virtual_user()
+            .returning(|_, vu| Ok(vu));
+
+        let state = get_mocked_state_with_salt().await;
+        let mut claims = HashMap::new();
+        claims.insert("sub".to_string(), vec!["ext-1".to_string()]);
+
+        MappingService::from_driver(backend)
+            .authenticate_by_mapping(
+                &ExecutionContext::internal(&state),
+                &MappingAuthRequest {
+                    domain_id: ruleset_domain.map(str::to_string),
+                    source,
+                    unique_workload_id: "ext-1".to_string(),
+                    claims,
+                    rule_name: None,
+                },
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_login_refused_for_foreign_domain_group_ephemeral() {
+        let result =
+            login_with_group_binding(IdentityMode::Ephemeral, Some("domain-1"), "domain-2").await;
+
+        assert!(matches!(
+            result,
+            Err(MappingProviderError::GroupDomainMismatch { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_login_refused_for_foreign_domain_group_local() {
+        let result =
+            login_with_group_binding(IdentityMode::Local, Some("domain-1"), "domain-2").await;
+
+        assert!(matches!(
+            result,
+            Err(MappingProviderError::GroupDomainMismatch { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_login_allowed_for_own_domain_group() {
+        let result =
+            login_with_group_binding(IdentityMode::Ephemeral, Some("domain-1"), "domain-1").await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_login_allowed_for_group_in_global_ruleset() {
+        let result = login_with_group_binding(IdentityMode::Ephemeral, None, "domain-2").await;
+
+        assert!(result.is_ok());
+    }
+
+    /// Federation provider mock with an enabled identity provider.
+    fn enabled_idp_mock() -> crate::federation::MockFederationProvider {
+        let mut federation = crate::federation::MockFederationProvider::default();
+        federation
+            .expect_get_identity_provider()
+            .returning(|_, id| {
+                Ok(Some(
+                    openstack_keystone_core_types::federation::IdentityProviderBuilder::default()
+                        .id(id)
+                        .name("okta")
+                        .enabled(true)
+                        .build()
+                        .unwrap(),
+                ))
+            });
+        federation
+    }
+
+    fn user_of_domain(domain_id: &str) -> UserResponse {
+        openstack_keystone_core_types::identity::UserResponseBuilder::default()
+            .id("user-1")
+            .domain_id(domain_id.to_string())
+            .name("mapped".to_string())
+            .enabled(true)
+            .build()
+            .unwrap()
+    }
+
+    /// Local login through a ruleset of `domain-1` that may also place users in
+    /// `domain-2`.
+    async fn local_login(
+        identity: crate::identity::MockIdentityProvider,
+        user_domain_id: Option<&str>,
+        groups: Vec<GroupAssignment>,
+    ) -> Result<AuthenticationResult, MappingProviderError> {
+        let source = IdentitySource::Federation {
+            idp_id: "okta".to_string(),
+        };
+        let ruleset = MappingRuleSet {
+            mapping_id: "test-mapping".to_string(),
+            domain_id: Some("domain-1".to_string()),
+            source: source.clone(),
+            domain_resolution_mode: DomainResolutionMode::ClaimsOrMapping {
+                allowed_domains: vec!["domain-1".to_string(), "domain-2".to_string()],
+            },
+            enabled: true,
+            rules: vec![MappingRule {
+                name: "matching-rule".to_string(),
+                description: None,
+                r#match: MatchCriteria::AllOf(vec![MatchCondition::Condition(
+                    ClaimCondition::Equals {
+                        claim: "sub".to_string(),
+                        value: Value::String("ext-1".to_string()),
+                    },
+                )]),
+                identity: IdentityBinding {
+                    identity_mode: Some(IdentityMode::Local),
+                    user_name: "mapped".to_string(),
+                    user_id: None,
+                    user_domain_id: user_domain_id.map(str::to_string),
+                    is_system: false,
+                },
+                authorizations: vec![],
+                groups,
+            }],
+            ruleset_version: 1,
+        };
+        let mut backend = MockMappingBackend::new();
+        backend
+            .expect_get_ruleset_by_source()
+            .returning(move |_, _, _| Ok(Some(ruleset.clone())));
+
+        let provider = crate::provider::Provider::mocked_builder()
+            .mock_identity(identity)
+            .mock_federation(enabled_idp_mock());
+        let mut cfg = Config::default();
+        cfg.mapping.cluster_salt = Some(SecretString::from("test-salt-for-hmac-derivation!"));
+        let state = get_mocked_state(Some(cfg), Some(provider)).await;
+
+        let mut claims = HashMap::new();
+        claims.insert("sub".to_string(), vec!["ext-1".to_string()]);
+
+        MappingService::from_driver(backend)
+            .authenticate_by_mapping(
+                &ExecutionContext::internal(&state),
+                &MappingAuthRequest {
+                    domain_id: Some("domain-1".to_string()),
+                    source,
+                    unique_workload_id: "ext-1".to_string(),
+                    claims,
+                    rule_name: None,
+                },
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_login_refused_for_federated_user_of_another_domain() {
+        let mut identity = crate::identity::MockIdentityProvider::default();
+        identity.expect_get_user().returning(|_, _| Ok(None));
+        identity
+            .expect_find_federated_user()
+            .returning(|_, _, _| Ok(Some(user_of_domain("domain-2"))));
+        identity
+            .expect_list_groups_of_user()
+            .returning(|_, _| Ok(vec![]));
+        identity.expect_list_groups().returning(|_, _| Ok(vec![]));
+
+        let result = local_login(identity, None, vec![]).await;
+
+        assert!(matches!(
+            result,
+            Err(MappingProviderError::UserDomainMismatch { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_login_joins_existing_group_of_binding_domain() {
+        let mut identity = crate::identity::MockIdentityProvider::default();
+        identity
+            .expect_get_user()
+            .returning(|_, _| Ok(Some(user_of_domain("domain-2"))));
+        identity.expect_list_groups().returning(|_, params| {
+            Ok(if params.domain_id.as_deref() == Some("domain-1") {
+                vec![openstack_keystone_core_types::identity::Group {
+                    id: "group-1".to_string(),
+                    domain_id: "domain-1".to_string(),
+                    name: "admins".to_string(),
+                    ..Default::default()
+                }]
+            } else {
+                vec![]
+            })
+        });
+        identity.expect_create_group().never();
+        identity
+            .expect_set_user_groups_expiring()
+            .times(1)
+            .withf(|_, _, group_ids, _, _| group_ids.len() == 1 && group_ids.contains("group-1"))
+            .returning(|_, _, _, _, _| Ok(()));
+        identity
+            .expect_list_groups_of_user()
+            .returning(|_, _| Ok(vec![]));
+
+        let result = local_login(
+            identity,
+            Some("domain-2"),
+            vec![GroupAssignment {
+                group_id: None,
+                group_domain_id: Some("domain-1".to_string()),
+                group_name: "admins".to_string(),
+                strategy: None,
+            }],
+        )
+        .await;
+
+        assert!(result.is_ok(), "{result:?}");
     }
 }

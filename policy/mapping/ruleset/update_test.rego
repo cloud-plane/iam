@@ -50,3 +50,33 @@ test_forbidden_manager_mutation_foreign_domain_authorization if {
 test_allowed_admin_mutation_system_authorization if {
 	update.allow with input as {"credentials": {"roles": ["admin"], "domain_id": "d1"}, "existing": {"mapping": {"domain_id": "d1", "rules": []}}, "target": {"mapping": {"mutations": [{"operation": "insert", "rule": {"authorizations": [{"type": "system", "system_id": "all"}]}}]}}}
 }
+
+test_forbidden_manager_foreign_domain_group if {
+	not update.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"rules": [{"groups": [{"group_name": "admins", "group_domain_id": "d2"}]}]}}, "existing": {"mapping": {"domain_id": "d1", "rules": []}}}
+	update.violation with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"rules": [{"groups": [{"group_name": "admins", "group_domain_id": "d2"}]}]}}, "existing": {"mapping": {"domain_id": "d1", "rules": []}}}
+}
+
+test_forbidden_manager_mutation_foreign_domain_group if {
+	not update.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"mutations": [{"operation": "insert", "rule": {"groups": [{"group_name": "admins", "group_domain_id": "d2"}]}}]}}, "existing": {"mapping": {"domain_id": "d1", "rules": []}}}
+}
+
+test_allowed_manager_own_domain_group if {
+	update.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"rules": [{"groups": [{"group_name": "admins", "group_domain_id": "d1"}]}]}}, "existing": {"mapping": {"domain_id": "d1", "rules": []}}}
+}
+
+test_forbidden_manager_foreign_user_domain if {
+	not update.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"rules": [{"name": "r", "identity": {"identity_mode": "local", "user_name": "x", "user_domain_id": "d2"}}]}}, "existing": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "claims_or_mapping", "allowed_domains": ["d1", "d2"]}, "rules": []}}}
+	update.violation with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"rules": [{"name": "r", "identity": {"identity_mode": "local", "user_name": "x", "user_domain_id": "d2"}}]}}, "existing": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "claims_or_mapping", "allowed_domains": ["d1", "d2"]}, "rules": []}}}
+}
+
+test_forbidden_manager_claim_user_domain if {
+	not update.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"rules": [{"name": "r", "identity": {"identity_mode": "local", "user_name": "x", "user_domain_id": "${claims.dom}"}}]}}, "existing": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "claims_or_mapping", "allowed_domains": ["d1", "d2"]}, "rules": []}}}
+}
+
+test_forbidden_manager_mutation_foreign_user_domain if {
+	not update.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"mutations": [{"operation": "insert", "rule": {"name": "r", "identity": {"identity_mode": "local", "user_name": "x", "user_domain_id": "d2"}}}]}}, "existing": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "claims_or_mapping", "allowed_domains": ["d1", "d2"]}, "rules": []}}}
+}
+
+test_allowed_manager_default_user_domain if {
+	update.allow with input as {"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"rules": [{"name": "r", "identity": {"identity_mode": "local", "user_name": "x"}}]}}, "existing": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "claims_or_mapping", "allowed_domains": ["d1", "d2"]}, "rules": []}}}
+}

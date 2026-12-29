@@ -28,7 +28,7 @@ import data.common.user_access_token
 # - is_system requires admin.
 # - claims_mode_resolution requires admin.
 # - Authorizations granting system scope or scope in another domain require
-#   admin.
+#   admin, as do groups and users of another domain.
 
 default allow := false
 
@@ -82,7 +82,7 @@ violation contains {"field": "authorizations", "msg": msg} if {
 	mapping_common.out_of_domain_authorization
 	not "admin" in input.credentials.roles
 	not input.credentials.is_admin
-	msg := "granting system scope or scope in another domain requires `admin` role."
+	msg := "granting system scope or reaching into another domain requires `admin` role."
 }
 
 violation contains {"field": "domain_resolution_mode", "msg": msg} if {
