@@ -773,6 +773,8 @@ impl From<MappingProviderError> for KeystoneApiError {
             // authentication failure in this codebase uses).
             MappingProviderError::NoMatchingRule => Self::UnauthorizedNoContext,
             MappingProviderError::DisabledRuleset => Self::UnauthorizedNoContext,
+            MappingProviderError::GroupDomainMismatch { .. } => Self::UnauthorizedNoContext,
+            MappingProviderError::UserDomainMismatch { .. } => Self::UnauthorizedNoContext,
             MappingProviderError::RaftNotAvailable => Self::NotImplemented(
                 "mapping provider requires distributed storage (raft)".to_string(),
             ),
