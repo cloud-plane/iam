@@ -98,6 +98,12 @@ impl Facts {
         if credentials.system.as_deref() == Some("all") {
             facts.system = roles.clone();
         }
+        if credentials.auth_type == "oauth2_access_token" {
+            // A user's own access token has no scope of its own: this one was
+            // bound with `OpenStack-Target`, and a role there does not count
+            // on every resource.
+            facts.anywhere = facts.system.clone();
+        }
         if let Some(id) = &credentials.domain_id {
             facts.domains.insert(id.clone(), roles.clone());
         }
@@ -134,6 +140,14 @@ pub async fn load_facts(
         let roles = authz.effective_roles().unwrap_or_default();
         facts.anywhere = names(roles);
         facts.hold(on, roles);
+        if matches!(
+            ctx.authentication_context(),
+            AuthenticationContext::OAuth2AccessToken { .. }
+        ) {
+            // The scope was asked for with `OpenStack-Target`: a role there
+            // does not count on every resource.
+            facts.anywhere = facts.system.clone();
+        }
         return Ok(facts);
     }
     // A token restriction bounds what may be read; nothing is read for one.
@@ -261,4 +275,45 @@ async fn open_targets(
             .then(|| RoleTarget::Domain(id.clone()))
     });
     Ok(of_projects.chain(of_domains).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::CredentialsBuilder;
+
+    fn credentials(auth_type: &str, system: Option<&str>) -> Credentials {
+        let mut builder = CredentialsBuilder::default();
+        builder
+            .is_admin(false)
+            .user_id("u")
+            .auth_type(auth_type)
+            .is_delegated(false)
+            .roles(vec!["admin".to_string()])
+            .project_id("p");
+        if let Some(system) = system {
+            builder.system(system);
+        }
+        builder.build().expect("credentials")
+    }
+
+    /// A role on the project a token is scoped to counts on every resource.
+    #[test]
+    fn test_bound_scoped_token_keeps_roles_anywhere() {
+        let facts = Facts::bound(&credentials("password", None));
+        assert_eq!(facts.anywhere, BTreeSet::from(["admin".to_string()]));
+        assert!(facts.system.is_empty());
+    }
+
+    /// A user's own access token bound with `OpenStack-Target` does not: only
+    /// its system roles do.
+    #[test]
+    fn test_bound_access_token_counts_system_roles_anywhere() {
+        let facts = Facts::bound(&credentials("oauth2_access_token", None));
+        assert!(facts.anywhere.is_empty());
+        assert_eq!(facts.projects["p"], BTreeSet::from(["admin".to_string()]));
+
+        let facts = Facts::bound(&credentials("oauth2_access_token", Some("all")));
+        assert_eq!(facts.anywhere, BTreeSet::from(["admin".to_string()]));
+    }
 }
