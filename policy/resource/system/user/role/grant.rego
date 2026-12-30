@@ -13,7 +13,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -28,7 +28,7 @@ allow if {
 }
 
 violation contains {"field": "system", "msg": "granting a role to a user on the system requires admin role."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "system", "msg": "granting a role to a user on the system requires system scope for manager role."} if {

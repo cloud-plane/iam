@@ -11,7 +11,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -21,7 +21,7 @@ allow if {
 }
 
 violation contains {"field": "system", "msg": "granting a role to a group on the system requires admin role."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains service_delegation.refusal if service_delegation.delegated_service

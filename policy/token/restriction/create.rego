@@ -38,6 +38,7 @@ allow if {
 	grant.anywhere("member")
 	input.target.restriction.user_id != null
 	input.credentials.user_id == input.target.restriction.user_id
+	token.restriction_in_users_domain
 	service_delegation.write_access
 }
 

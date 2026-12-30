@@ -184,8 +184,9 @@ impl SqlBackend {
     /// Drop the assignments of the domain-specific roles.
     ///
     /// A domain-specific role never shows in the effective assignments (nor in
-    /// a token): only the global roles it implies do, and those stay in the
-    /// list as assignments of their own.
+    /// a token), whether it is assigned or implied by another role: only the
+    /// global roles it implies do, and those stay in the list as assignments
+    /// of their own.
     async fn drop_domain_specific_roles(
         &self,
         state: &ServiceState,
@@ -193,7 +194,6 @@ impl SqlBackend {
     ) -> Result<(), AssignmentProviderError> {
         let ids: BTreeSet<String> = assignments
             .iter()
-            .filter(|a| a.implied_via.is_none())
             .map(|a| a.role_id.clone())
             .collect();
         if ids.is_empty() {
@@ -216,7 +216,7 @@ impl SqlBackend {
             .filter(|role| role.domain_id.is_some())
             .map(|role| role.id)
             .collect();
-        assignments.retain(|a| a.implied_via.is_some() || !domain_specific.contains(&a.role_id));
+        assignments.retain(|a| !domain_specific.contains(&a.role_id));
         Ok(())
     }
 
@@ -1012,7 +1012,7 @@ mod tests {
                 params.ids.as_ref().is_some_and(|ids| {
                     let mut ids = ids.clone();
                     ids.sort();
-                    ids == ["domain_role", "global_role"]
+                    ids == ["domain_role", "global_role", "implied_role"]
                 })
             })
             .returning(|_e, _params| {
@@ -1049,6 +1049,7 @@ mod tests {
             assignment("domain_role", None),
             assignment("global_role", None),
             assignment("implied_role", Some("domain_role")),
+            assignment("domain_role", Some("global_role")),
         ];
 
         SqlBackend::default()

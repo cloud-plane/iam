@@ -9,7 +9,7 @@ import data.identity.project.user.role.grant as role_grant
 import data.identity.role.imply_rule.create as imply_create
 import data.identity.token.token_restriction.create as restriction_create
 
-caller := {"user_id": "u1", "auth_type": "password", "is_delegated": false}
+caller := {"user_id": "u1", "user_domain_id": "d1", "auth_type": "password", "is_delegated": false}
 
 held(part) := object.union(
 	{"system": [], "domains": {}, "projects": {}, "anywhere": [], "global": []},
