@@ -21,5 +21,48 @@
 #   table does not know is refused.
 package common.operation_rules
 
-# No operation is built in: every service brings its own.
-actions := {}
+# Rows another service brings. Rows named `identity:*` are ignored: those are
+# Keystone's own, below.
+extra := {}
+
+external := {action: rules |
+	some action, rules in extra
+	not startswith(action, "identity:")
+}
+
+# Keystone's own operations. A policy of the `identity/*` tree asks
+# `common.operation.holds_action` for them, so who may do what is read in one
+# place. `on: authenticated` needs no role, only a user.
+identity := {
+	"identity:region:show": [{"on": "authenticated"}],
+	"identity:region:list": [{"on": "authenticated"}],
+	"identity:region:create": [{"role": "admin", "on": "anywhere"}],
+	"identity:region:update": [{"role": "admin", "on": "anywhere"}],
+	"identity:region:delete": [{"role": "admin", "on": "anywhere"}],
+	"identity:service:show": _read,
+	"identity:service:list": _read,
+	"identity:service:create": _write,
+	"identity:service:update": _write,
+	"identity:service:delete": _write,
+	"identity:endpoint:show": _read,
+	"identity:endpoint:list": _read,
+	"identity:endpoint:create": _write,
+	"identity:endpoint:update": _write,
+	"identity:endpoint:delete": _write,
+	"identity:endpoint_group:show": _read,
+	"identity:endpoint_group:list": _read,
+	"identity:endpoint_group:create": _write,
+	"identity:endpoint_group:update": _write,
+	"identity:endpoint_group:delete": _write,
+}
+
+# Read by an administrator or a reader of the system.
+_read := [
+	{"role": "admin", "on": "anywhere"},
+	{"role": "reader", "on": "system"},
+]
+
+_write := [{"role": "admin", "on": "anywhere"}]
+
+# The identity rows win over any other.
+actions := object.union(external, identity)

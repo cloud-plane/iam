@@ -215,7 +215,7 @@ project_role_domain_matches_held(role) if {
 	identity_role.own_role_or_global_role_held(role)
 }
 
-domain_matches_scope_held(role) if {
+domain_matches_scope_held(_) if {
 	input.target.assignment.domain_id == null
 }
 
@@ -223,18 +223,18 @@ domain_matches_scope_held(role) if {
 	grant.domain(role, input.target.assignment.domain_id)
 }
 
-project_matches_scope_held(role) if {
+project_matches_scope_held(_) if {
 	input.target.project.domain_id == null
 	input.target.project.domain_id == null
 }
 
-project_matches_scope_held(role) if {
+project_matches_scope_held(_) if {
 	input.target.project != null
 	input.target.project.domain_id != null
 	#grant.domain(role, input.target.project.domain_id)
 }
 
-user_matches_scope_held(role) if {
+user_matches_scope_held(_) if {
 	input.target.user.domain_id == null
 }
 
@@ -242,7 +242,7 @@ user_matches_scope_held(role) if {
 	grant.domain(role, input.target.user.domain_id)
 }
 
-role_matches_scope_held(role) if {
+role_matches_scope_held(_) if {
 	input.target.role.domain_id == null
 }
 

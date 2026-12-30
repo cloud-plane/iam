@@ -6,7 +6,7 @@
 # description: Policy for listing endpoint groups
 package identity.endpoint_group.list
 
-import data.common.grant
+import data.common.operation
 
 # List endpoint groups.
 #
@@ -20,15 +20,9 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	grant.anywhere("admin")
+	operation.holds_action("identity:endpoint_group:list", {})
 }
 
 allow if {
 	input.credentials.is_admin
-}
-
-# METADATA
-# description: "System readers may read endpoint groups"
-allow if {
-	grant.system("reader")
 }

@@ -6,7 +6,7 @@
 # description: Policy for deleting an endpoint group
 package identity.endpoint_group.delete
 
-import data.common.grant
+import data.common.operation
 import data.common.service_delegation
 
 # Delete endpoint group.
@@ -21,7 +21,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	grant.anywhere("admin")
+	operation.holds_action("identity:endpoint_group:delete", {})
 	service_delegation.write_access
 }
 

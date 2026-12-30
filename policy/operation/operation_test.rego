@@ -129,3 +129,22 @@ test_list_without_a_place_needs_the_system if {
 	not list.allow with input as {"credentials": user, "facts": on_project("p1", ["reader"]), "target": query({"project_id": null, "domain_id": null})} with data.common.operation_rules.actions as table
 	list.violation with input as {"credentials": user, "facts": on_domain("d1", ["reader"]), "target": query({})} with data.common.operation_rules.actions as table
 }
+
+# Another service cannot add to or replace the operations of Keystone.
+test_identity_rows_are_not_overridden if {
+	extra := {
+		"identity:service:delete": [{"role": "member", "on": "anywhere"}],
+		"identity:service:fly": [{"role": "member", "on": "anywhere"}],
+		"compute:server:show": [{"role": "reader", "on": "anywhere"}],
+	}
+	not data.common.operation.holds_action("identity:service:delete", {}) with input as {"credentials": user, "facts": held({"anywhere": ["member"]})} with data.common.operation_rules.extra as extra
+	not data.common.operation.holds_action("identity:service:fly", {}) with input as {"credentials": user, "facts": held({"anywhere": ["member"]})} with data.common.operation_rules.extra as extra
+	data.common.operation.holds_action("compute:server:show", {}) with input as {"credentials": user, "facts": held({"anywhere": ["reader"]})} with data.common.operation_rules.extra as extra
+}
+
+test_identity_rows_of_the_catalog if {
+	data.common.operation.holds_action("identity:service:show", {}) with input as {"credentials": user, "facts": on_system(["reader"])}
+	not data.common.operation.holds_action("identity:service:show", {}) with input as {"credentials": user, "facts": on_project("p1", ["admin"])}
+	data.common.operation.holds_action("identity:region:show", {}) with input as {"credentials": {"user_id": "u"}, "facts": held({})}
+	not data.common.operation.holds_action("identity:region:show", {}) with input as {"credentials": {"user_id": ""}, "facts": held({})}
+}

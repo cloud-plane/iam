@@ -62,7 +62,7 @@ own_role_held(role) if {
 	grant.domain(role, input.existing.role.domain_id)
 }
 
-own_role_or_global_role_held(role) if {
+own_role_or_global_role_held(_) if {
 	global_role
 }
 

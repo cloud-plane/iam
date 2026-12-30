@@ -6,7 +6,7 @@
 # description: Policy for listing catalog endpoints
 package identity.endpoint.list
 
-import data.common.grant
+import data.common.operation
 
 # List endpoints.
 #
@@ -22,15 +22,9 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	grant.anywhere("admin")
+	operation.holds_action("identity:endpoint:list", {})
 }
 
 allow if {
 	input.credentials.is_admin
-}
-
-# METADATA
-# description: "'reader' in the system scope can list any endpoints."
-allow if {
-	grant.system("reader")
 }

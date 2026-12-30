@@ -281,8 +281,17 @@ narrowed silently. A rule with `"protected": true` needs `openstack:account` of
 an application. An operation missing from the table is refused. Services acting
 under a delegation never reach `create`, `update` or `delete`.
 
-The table ships empty. How a service supplies its operations is not decided
-yet; it is data, so a deployment may overlay it.
+Keystone's own operations are rows of the same table (`identity:<resource>:<action>`),
+which the `identity/*` policies read through `operation.holds_action`. The
+region, service, endpoint and endpoint group policies are converted: who may do
+what is in `common.operation_rules.identity` and the policy keeps only the
+cases a row cannot express (the cloud administrator flag, the delegation
+guard). A row `{"on": "authenticated"}` needs a user and no role.
+
+Rows of other services go in `common.operation_rules.extra`. Rows named
+`identity:*` there are ignored, so a service cannot change what Keystone allows.
+The table of other services is empty by default. How a service supplies its
+operations is not decided yet; it is data, so a deployment may overlay it.
 
 ### Custom and overridden policies
 

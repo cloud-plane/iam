@@ -6,7 +6,7 @@
 # description: Policy for updating a catalog endpoint
 package identity.endpoint.update
 
-import data.common.grant
+import data.common.operation
 import data.common.service_delegation
 
 # Update endpoint.
@@ -26,7 +26,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	grant.anywhere("admin")
+	operation.holds_action("identity:endpoint:update", {})
 	service_delegation.write_access
 }
 

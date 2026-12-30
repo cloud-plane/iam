@@ -6,7 +6,7 @@
 # description: Policy for creating a catalog region
 package identity.region.create
 
-import data.common.grant
+import data.common.operation
 import data.common.service_delegation
 
 # Create region.
@@ -23,7 +23,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	grant.anywhere("admin")
+	operation.holds_action("identity:region:create", {})
 	service_delegation.write_access
 }
 

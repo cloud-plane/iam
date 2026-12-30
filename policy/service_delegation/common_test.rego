@@ -5,7 +5,6 @@ package test_service_delegation
 import data.identity.user.application_credential.create as application_credential_create
 import data.identity.user.create as user_create
 import data.identity.user.show as user_show
-import data.test_facts
 
 case(auth_type) := {
 	"credentials": {"auth_type": auth_type, "roles": ["admin"], "is_admin": true, "user_id": "u"},

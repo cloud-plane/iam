@@ -6,7 +6,7 @@
 # description: Policy for listing catalog services
 package identity.service.list
 
-import data.common.grant
+import data.common.operation
 
 # List services.
 #
@@ -21,15 +21,9 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	grant.anywhere("admin")
+	operation.holds_action("identity:service:list", {})
 }
 
 allow if {
 	input.credentials.is_admin
-}
-
-# METADATA
-# description: "'reader' in the system scope can list any services."
-allow if {
-	grant.system("reader")
 }

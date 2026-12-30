@@ -6,7 +6,7 @@
 # description: Policy for creating an endpoint group
 package identity.endpoint_group.create
 
-import data.common.grant
+import data.common.operation
 import data.common.service_delegation
 
 # Create endpoint group.
@@ -21,7 +21,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	grant.anywhere("admin")
+	operation.holds_action("identity:endpoint_group:create", {})
 	service_delegation.write_access
 }
 

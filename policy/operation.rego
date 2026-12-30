@@ -13,10 +13,19 @@ import data.common.user_access_token
 rules := operation_rules.actions[input.target.operation]
 
 # A rule of the operation is met for the resource.
-holds(resource) if {
-	some rule in rules
+holds(resource) if holds_action(input.target.operation, resource)
+
+# A rule of the named action is met for the resource.
+holds_action(action, resource) if {
+	some rule in operation_rules.actions[action]
 	held(rule, resource)
 	account_access(rule)
+}
+
+# `on: authenticated` needs a user, no role.
+held(rule, _) if {
+	rule.on == "authenticated"
+	input.credentials.user_id != ""
 }
 
 held(rule, _) if {
