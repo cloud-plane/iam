@@ -204,6 +204,74 @@ The metadata is a declaration, **not** a control: Keystone does not read it.
 Declaring `required` protects nothing unless every `allow` rule of the policy has
 the condition.
 
+### Roles by place (`input.facts`)
+
+Policies read the subject's roles from `input.facts` through `common.grant`,
+not from `input.credentials.roles`. `input.facts` holds role names, with groups,
+implied roles, inheritance and the bounds of a delegation already applied:
+
+| key        | content                                                          |
+| ---------- | ---------------------------------------------------------------- |
+| `system`   | roles held on the system                                         |
+| `domains`  | `{domain id: [role]}` for the domains the resource sits in       |
+| `projects` | `{project id: [role]}` for the projects the resource sits in     |
+| `anywhere` | roles of a scoped token; the system roles for a token with no scope |
+
+A policy relates the resource to its project and domain and asks
+`grant.system(role)`, `grant.domain(role, id)`, `grant.project(role, project)`
+or `grant.anywhere(role)`. A user's own access token has no scope: the handler
+names where the resource sits and Keystone resolves the roles on the system and
+there. A role on one project then does not open a global operation: global
+administration and global reading need a role on the system.
+
+A new policy must not read `input.credentials.roles` or `.system`. A test in
+`crates/policy-regorus` fails for a file that does, and lists the legacy files
+that still do, so the list only shrinks.
+
+**Upgrade Keystone before the policies.** OPA policies are deployed separately.
+A Keystone that sends no `input.facts` matches no role in these policies, so
+role based access is denied (403). During a rolling upgrade keep the old
+policies until every Keystone node is upgraded.
+
+### Limiting a listing (`filters`)
+
+A listing policy decides on the query parameters the caller sent and the grants
+it holds. It declares `filters`, an object of the parameters the listing is
+limited to, for example `{"domain_id": "d1"}`; an empty object leaves it as
+asked. A policy that declares none limits the listing to the domain of the
+caller. `common.list_filters.own_domain(name)` implements the usual rule: a
+caller who is an administrator or reads the system sees every domain, anyone
+else the own one. A domain the query names is judged by `allow`, so asking for
+a foreign one is refused.
+
+### Operations of other services (`operation/*`)
+
+Another service does not need a policy per operation. The entrypoints
+`operation/show`, `list`, `create`, `update` and `delete` decide from a table in
+`common.operation_rules.actions`:
+
+```rego
+actions := {
+	"compute:server:show": [
+		{"role": "reader", "on": "project"},
+		{"role": "reader", "on": "system"},
+	],
+	"compute:server:delete": [{"role": "member", "on": "project"}],
+}
+```
+
+The request names the operation in `input.target.operation` and the resource in
+`input.existing.resource` (`show`, `update`, `delete`) or `input.target.resource`
+(`create`, `update`), with its `domain_id` and `project_id`. A listing passes the
+query in `input.target.query`: a `project_id` or `domain_id` needs the role on
+it, a query naming neither needs the role on the system, and nothing is
+narrowed silently. A rule with `"protected": true` needs `openstack:account` of
+an application. An operation missing from the table is refused. Services acting
+under a delegation never reach `create`, `update` or `delete`.
+
+The table ships empty. How a service supplies its operations is not decided
+yet; it is data, so a deployment may overlay it.
+
 ### Custom and overridden policies
 
 When you override a default policy, or keep an older bundle:
