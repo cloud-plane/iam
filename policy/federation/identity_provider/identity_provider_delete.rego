@@ -25,8 +25,7 @@ allow if {
 }
 
 allow if {
-	common_federation.own_idp
-	grant.anywhere("manager")
+	common_federation.own_idp_held("manager")
 	service_delegation.write_access
 }
 

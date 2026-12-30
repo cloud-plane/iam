@@ -35,8 +35,7 @@ allow if {
 }
 
 allow if {
-	grant.anywhere("manager")
-	token.own_token_restriction
+	token.own_token_restriction_held("manager")
 	service_delegation.write_access
 }
 

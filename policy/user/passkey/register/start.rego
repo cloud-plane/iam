@@ -28,8 +28,7 @@ allow if {
 }
 
 allow if {
-	grant.anywhere("manager")
-	input.credentials.domain_id == input.target.user.domain_id
+	grant.domain("manager", input.target.user.domain_id)
 	user_access_token.account_access
 	service_delegation.write_access
 }

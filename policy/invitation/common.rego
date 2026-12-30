@@ -28,9 +28,7 @@ is_admin(domain_id) if {
 
 is_domain_manager(domain_id) if {
 	not_delegated
-	grant.anywhere("manager")
-	input.credentials.domain_id != null
-	input.credentials.domain_id == domain_id
+	grant.domain("manager", domain_id)
 }
 
 # Create re-checks the caller's current assignments on the domain in the

@@ -28,8 +28,7 @@ allow if {
 }
 
 allow if {
-	identity_domain.own_target
-	grant.anywhere("reader")
+	identity_domain.own_target_held("reader")
 }
 
 violation contains {"field": "domain_id", "msg": "showing k8s_auth instance for other domain requires `admin` role."} if {

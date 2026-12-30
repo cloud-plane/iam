@@ -34,6 +34,5 @@ allow if {
 # METADATA
 # description: "`Manager` is allowed for global roles and roles belonging to the scope domain."
 allow if {
-	grant.anywhere("manager")
-	identity_role.own_role_or_global_role
+	identity_role.own_role_or_global_role_held("manager")
 }

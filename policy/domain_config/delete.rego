@@ -45,8 +45,7 @@ allow if {
 # A domain manager may drop the configuration of the domain their token is
 # scoped to, with the same `assignment` carve-out.
 allow if {
-	grant.anywhere("manager")
-	input.credentials.domain_id == input.target.domain_id
+	grant.domain("manager", input.target.domain_id)
 	not touches_assignment_group
 	service_delegation.write_access
 }

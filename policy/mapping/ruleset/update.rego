@@ -42,8 +42,7 @@ allow if {
 }
 
 allow if {
-	mapping_common.own_ruleset
-	grant.anywhere("manager")
+	mapping_common.own_ruleset_held("manager")
 	not mapping_common.is_system_ruleset
 	not mapping_common.out_of_domain_authorization
 	user_access_token.account_access

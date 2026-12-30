@@ -2,6 +2,8 @@
 # description: Shared predicates for OAuth2 per-domain settings policies (ADR 0043 §1)
 package common.settings
 
+import data.common.grant
+
 mode_rank := {"disabled": 0, "optional": 1, "required": 2}
 
 settings_domain_id := input.existing.oauth2_settings.domain_id
@@ -27,4 +29,9 @@ dpop_lowered if {
 dpop_below_global if {
 	mode_rank[input.target.oauth2_settings.dpop] < mode_rank[input.target.oauth2_settings.global_dpop]
 	input.target.oauth2_settings.dpop != input.existing.oauth2_settings.dpop
+}
+
+own_domain_held(role) if {
+	settings_domain_id != null
+	grant.domain(role, settings_domain_id)
 }

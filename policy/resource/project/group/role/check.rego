@@ -23,8 +23,7 @@ allow if {
 }
 
 allow if {
-	grant.anywhere("reader")
-	assignment.project_group_role_domain_matches
+	assignment.project_group_role_domain_matches_held("reader")
 }
 
 violation contains {"field": "domain_id", "msg": "checking project-group-role assignment requires domain scope matching the domain of all targets."} if {

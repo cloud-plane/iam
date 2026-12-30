@@ -28,8 +28,7 @@ allow if {
 }
 
 allow if {
-	input.existing.oauth2_session.domain_id == input.credentials.domain_id
-	grant.anywhere("manager")
+	grant.domain("manager", input.existing.oauth2_session.domain_id)
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {

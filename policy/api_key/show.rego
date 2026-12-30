@@ -28,8 +28,7 @@ allow if {
 }
 
 allow if {
-	api_key_common.own_key
-	grant.anywhere("manager")
+	api_key_common.own_key_held("manager")
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {

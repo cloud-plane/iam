@@ -35,8 +35,7 @@ allow if {
 }
 
 allow if {
-	settings_common.own_domain
-	grant.anywhere("manager")
+	settings_common.own_domain_held("manager")
 	not settings_common.dpop_lowered
 	not settings_common.dpop_below_global
 	service_delegation.write_access

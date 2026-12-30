@@ -39,8 +39,7 @@ allow if {
 }
 
 allow if {
-	client_common.own_client
-	grant.anywhere("manager")
+	client_common.own_client_held("manager")
 	not input.target.oauth2_client.pre_authorized
 	not client_common.delegation_fields(input.target.oauth2_client)
 	user_access_token.account_access

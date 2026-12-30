@@ -50,8 +50,7 @@ allow if {
 }
 
 allow if {
-	common_federation.own_idp
-	grant.anywhere("manager")
+	common_federation.own_idp_held("manager")
 	user_access_token.account_access
 	service_delegation.write_access
 }

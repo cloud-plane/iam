@@ -24,8 +24,7 @@ allow if {
 }
 
 allow if {
-	client_common.own_client
-	grant.anywhere("manager")
+	client_common.own_client_held("manager")
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {

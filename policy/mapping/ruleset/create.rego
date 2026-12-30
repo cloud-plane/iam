@@ -35,11 +35,10 @@ default allow := false
 
 allow if {
 	not mapping_common.global_ruleset
-	mapping_common.own_ruleset
+	mapping_common.own_ruleset_held("manager")
 	not mapping_common.is_system_ruleset
 	not mapping_common.claims_mode_resolution
 	not mapping_common.out_of_domain_authorization
-	grant.anywhere("manager")
 	user_access_token.account_access
 	service_delegation.write_access
 }

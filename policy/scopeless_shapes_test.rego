@@ -3,6 +3,8 @@ package test_scopeless_shapes
 
 import data.identity.credential.list as credential_list
 import data.identity.credential.show as credential_show
+import data.identity.federation.identity_provider.show as idp_show
+import data.identity.k8s_auth.instance.show as k8s_show
 import data.identity.project.user.role.grant as role_grant
 import data.identity.role.imply_rule.create as imply_create
 import data.identity.token.token_restriction.create as restriction_create
@@ -73,4 +75,17 @@ test_credential_read_refused_to_a_domain_reader if {
 test_imply_rule_by_system_admin_only if {
 	imply_create.allow with input as {"credentials": caller, "facts": system(["admin"])}
 	not imply_create.allow with input as {"credentials": caller, "facts": held({"domains": {"d1": ["admin"]}})}
+}
+
+# A role held on the domain of the resource counts without a scope; a role on
+# another domain, or a project, does not.
+test_domain_role_counts_without_a_scope if {
+	idp_show.allow with input as {"credentials": caller, "facts": held({"domains": {"d1": ["reader"]}}), "target": {"identity_provider": {"domain_id": "d1"}}}
+	not idp_show.allow with input as {"credentials": caller, "facts": held({"domains": {"d2": ["reader"]}}), "target": {"identity_provider": {"domain_id": "d1"}}}
+	not idp_show.allow with input as {"credentials": caller, "facts": held({"projects": {"p1": ["reader"]}}), "target": {"identity_provider": {"domain_id": "d1"}}}
+}
+
+test_k8s_instance_show_by_domain_reader_without_a_scope if {
+	k8s_show.allow with input as {"credentials": caller, "facts": held({"domains": {"d1": ["reader"]}}), "existing": {"instance": {"domain_id": "d1"}}}
+	not k8s_show.allow with input as {"credentials": caller, "facts": held({"domains": {"d2": ["reader"]}}), "existing": {"instance": {"domain_id": "d1"}}}
 }

@@ -25,8 +25,7 @@ allow if {
 }
 
 allow if {
-	settings_common.own_domain
-	grant.anywhere("manager")
+	settings_common.own_domain_held("manager")
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {

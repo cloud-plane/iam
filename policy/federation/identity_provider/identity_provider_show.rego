@@ -34,8 +34,7 @@ allow if {
 }
 
 allow if {
-	common_federation.own_idp
-	grant.anywhere("reader")
+	common_federation.own_idp_held("reader")
 }
 
 allow if {

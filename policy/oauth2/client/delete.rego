@@ -27,8 +27,7 @@ allow if {
 }
 
 allow if {
-	client_common.own_client
-	grant.anywhere("manager")
+	client_common.own_client_held("manager")
 	not client_common.dpop_bound
 	service_delegation.write_access
 }

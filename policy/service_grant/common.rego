@@ -80,9 +80,7 @@ is_project_manager(project_id) if {
 is_domain_manager(domain_id) if {
 	no_actor
 	not input.credentials.is_delegated
-	grant.anywhere("manager")
-	input.credentials.domain_id != null
-	input.credentials.domain_id == domain_id
+	grant.domain("manager", domain_id)
 }
 
 # METADATA

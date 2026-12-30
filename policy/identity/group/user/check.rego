@@ -21,8 +21,7 @@ allow if {
 }
 
 allow if {
-	grant.anywhere("reader")
-	identity_domain.membership_domains_match_domain_scope
+	identity_domain.membership_domains_match_domain_scope_held("reader")
 }
 
 violation contains {"field": "domain_id", "msg": "checking user membership in a group in a domain different to the domain scope requires `admin` role."} if {

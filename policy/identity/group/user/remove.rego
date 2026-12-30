@@ -23,8 +23,7 @@ allow if {
 }
 
 allow if {
-	grant.anywhere("manager")
-	identity_domain.membership_domains_match_domain_scope
+	identity_domain.membership_domains_match_domain_scope_held("manager")
 	service_delegation.write_access
 }
 

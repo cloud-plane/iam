@@ -2,6 +2,8 @@
 # description: Common policies for token operations
 package common.token
 
+import data.common.grant
+
 foreign_token_restriction if {
 	token_restriction_domain_id != null
 	token_restriction_domain_id != input.credentials.domain_id
@@ -20,4 +22,9 @@ token_restriction_domain_id := input.target.restriction.domain_id if {
 
 token_restriction_domain_id := input.existing.restriction.domain_id if {
 	input.existing.restriction.domain_id
+}
+
+own_token_restriction_held(role) if {
+	token_restriction_domain_id != null
+	grant.domain(role, token_restriction_domain_id)
 }

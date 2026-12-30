@@ -24,8 +24,7 @@ default allow := false
 filters := list_filters.own_domain("identity_provider")
 
 allow if {
-	common_federation.own_idp
-	grant.anywhere("reader")
+	common_federation.own_idp_held("reader")
 }
 
 allow if {

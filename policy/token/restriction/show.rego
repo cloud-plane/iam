@@ -28,8 +28,7 @@ allow if {
 }
 
 allow if {
-	token.own_token_restriction
-	grant.anywhere("manager")
+	token.own_token_restriction_held("manager")
 }
 
 violation contains {"field": "domain_id", "msg": "showing token restrictions requires `admin` role."} if {

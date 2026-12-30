@@ -26,8 +26,7 @@ allow if {
 }
 
 allow if {
-	identity_domain.own_target
-	grant.anywhere("reader")
+	identity_domain.own_target_held("reader")
 }
 
 # allow listing when the domain_id is unset. Code is responsible for setting

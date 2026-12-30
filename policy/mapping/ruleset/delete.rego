@@ -32,8 +32,7 @@ allow if {
 }
 
 allow if {
-	mapping_common.own_ruleset
-	grant.anywhere("manager")
+	mapping_common.own_ruleset_held("manager")
 	service_delegation.write_access
 }
 

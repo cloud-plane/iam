@@ -32,8 +32,7 @@ allow if {
 
 # A domain manager may read the domain their token is scoped to.
 allow if {
-	grant.anywhere("manager")
-	input.credentials.domain_id == input.target.domain_id
+	grant.domain("manager", input.target.domain_id)
 }
 
 violation contains {"field": "", "msg": "reading a domain configuration requires system admin, the `reader` role with system scope, or the `manager` role on the domain."} if {

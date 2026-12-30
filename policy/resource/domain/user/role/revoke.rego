@@ -23,8 +23,7 @@ allow if {
 }
 
 allow if {
-	grant.anywhere("manager")
-	assignment.domain_user_role_domain_matches
+	assignment.domain_user_role_domain_matches_held("manager")
 	identity_role.domain_managed_target_role
 	service_delegation.write_access
 }

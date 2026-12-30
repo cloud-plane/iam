@@ -37,8 +37,7 @@ allow if {
 }
 
 allow if {
-	identity_domain.own_target
-	grant.anywhere("manager")
+	identity_domain.own_target_held("manager")
 	user_access_token.account_access
 	service_delegation.write_access
 }

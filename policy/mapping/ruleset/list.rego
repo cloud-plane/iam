@@ -34,8 +34,7 @@ allow if {
 }
 
 allow if {
-	mapping_common.own_ruleset
-	grant.anywhere("reader")
+	mapping_common.own_ruleset_held("reader")
 }
 
 allow if {

@@ -38,8 +38,7 @@ allow if {
 
 allow if {
 	input.existing.oauth2_client.confidential
-	client_common.own_client
-	grant.anywhere("manager")
+	client_common.own_client_held("manager")
 	user_access_token.account_access
 	service_delegation.write_access
 }
