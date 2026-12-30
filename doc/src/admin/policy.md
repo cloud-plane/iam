@@ -224,6 +224,18 @@ names where the resource sits and Keystone resolves the roles on the system and
 there. A role on one project then does not open a global operation: global
 administration and global reading need a role on the system.
 
+Keystone fills `input.facts` for a user's own access token without a scope in
+one place, `ScopelessFacts`, wrapped around the policy enforcer. It reads the
+domains and projects out of `input.target` and `input.existing` (the keys
+`domain_id`, `project_id`, `tenant_id`, `domain.id`, `project.id` and the
+`scope.domain.id` and `scope.project.id` query keys of a role assignment
+listing), resolves the roles of the user live on the system and on them, and
+passes those. A caller can only name a place by naming a resource in it. A place
+that does not exist holds nothing and at most 64 places are read for one
+decision. A resource that carries none of these keys, such as one identified
+only by its owner, is decided on the system roles and the policy's own owner
+rules.
+
 A new policy must not read `input.credentials.roles` or `.system`. A test in
 `crates/policy-regorus` fails for a file that does, and lists the legacy files
 that still do, so the list only shrinks.

@@ -38,6 +38,7 @@ use crate::policy::{HttpPolicyEnforcer, PolicyEnforcer};
 use crate::provider::Provider;
 use openstack_keystone_core::error::KeystoneError;
 use openstack_keystone_core::keystone::{ServiceState, SpiffeHealthStatus};
+use openstack_keystone_core::policy_places::ScopelessFacts;
 use openstack_keystone_credential_driver_sql::fernet::FernetKeyRepository;
 use openstack_keystone_distributed_storage::config::{
     DistributedStorageConfiguration, RaftTlsConfiguration,
@@ -70,7 +71,11 @@ pub async fn run(
 
     let provider = Provider::new(&cfg, &plugin_manager, k8s_http_client, nova_http_client)?;
     debug!("Central provider manager initialized.");
-    let policy = init_policy_enforcer(&cfg, &token).await?;
+    // A user's own access token without a scope gets its roles where the
+    // resource of each request sits.
+    let policy = Arc::new(ScopelessFacts::new(
+        init_policy_enforcer(&cfg, &token).await?,
+    ));
     debug!("Policy enforcer started.");
     debug_elapsed(startup_timer, "policy_enforcer");
 
@@ -97,12 +102,13 @@ pub async fn run(
             cfg_mgr,
             conn,
             provider,
-            policy,
+            policy.clone(),
             audit_dispatcher,
             storage_for_service,
         )
         .await?,
     );
+    policy.bind(&state);
     state.db.set_poll_connection(poll_conn);
     debug_elapsed(startup_timer, "ServiceState creation");
 

@@ -119,6 +119,7 @@ pub mod plugin_manager;
 pub mod policy;
 pub mod policy_grants;
 pub mod policy_metrics;
+pub mod policy_places;
 pub mod policy_store;
 pub mod projection_cache;
 pub(crate) mod projection_cache_metrics;

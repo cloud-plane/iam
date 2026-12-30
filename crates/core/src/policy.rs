@@ -60,6 +60,10 @@ pub enum PolicyError {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
 
+    /// The roles of the subject could not be read for the decision.
+    #[error("reading the roles of the subject: {0}")]
+    Lookup(String),
+
     /// The security context must be resolved before the use.
     #[error("security context is not resolved")]
     SecurityContextNotResolved,
