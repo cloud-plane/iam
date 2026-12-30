@@ -779,3 +779,173 @@ async fn test_facts_of_an_older_keystone_decide_like_those_it_sends() {
     }
     assert!(differ.is_empty(), "{}", differ.join("\n"));
 }
+
+/// Every policy of the tree decides as the one of `OLD_POLICY_DIR` (the
+/// policies of `main`, `tools/policy-equivalence.sh` extracts them) for tokens
+/// with a scope: the same `allow` and the same violations, over every
+/// credential and resource shape below. What changed on purpose is listed in
+/// `INTENDED`.
+#[test]
+#[ignore = "needs OLD_POLICY_DIR with the policy tree to compare with"]
+fn test_decisions_equal_those_of_the_old_tree() {
+    use std::collections::BTreeMap;
+
+    // Policies whose answer changed on purpose, and why.
+    const INTENDED: &[&str] = &[];
+
+    let old_dir = std::env::var("OLD_POLICY_DIR").expect("OLD_POLICY_DIR");
+    let old = RegorusPolicyEnforcer::new(Path::new(&old_dir)).unwrap();
+    let new = enforcer();
+
+    let role_sets: [&[&str]; 9] = [
+        &["admin"],
+        &["manager"],
+        &["member"],
+        &["reader"],
+        &["service"],
+        &["scim_provisioner"],
+        &["admin", "reader"],
+        &["manager", "reader"],
+        &["member", "reader"],
+    ];
+    // (scope, key of the scope, extra credentials)
+    let mut credentials: Vec<serde_json::Value> = Vec::new();
+    let auths = [
+        ("password", false),
+        ("application_credential", true),
+        ("service_grant", true),
+    ];
+    for (auth, delegated) in auths {
+        let base = |extra: serde_json::Value| {
+            let mut c = json!({
+                "is_admin": false, "user_id": "u1", "auth_type": auth,
+                "is_delegated": delegated,
+            });
+            if delegated {
+                c["delegated_project_id"] = json!("p");
+            }
+            for (k, v) in extra.as_object().unwrap() {
+                c[k] = v.clone();
+            }
+            c
+        };
+        credentials.push(base(json!({"roles": []})));
+        for roles in role_sets {
+            credentials.push(base(json!({"roles": roles, "system": "all"})));
+            credentials.push(base(
+                json!({"roles": roles, "domain_id": "d", "system": null}),
+            ));
+            credentials.push(base(json!({
+                "roles": roles, "project_id": "p", "project_domain_id": "d", "system": null,
+            })));
+        }
+    }
+    credentials.push(json!({"is_admin": true, "roles": [], "user_id": "u1",
+        "auth_type": "password", "is_delegated": false}));
+
+    let mut resources: Vec<serde_json::Value> = Vec::new();
+    for domain in [json!("d"), json!("other"), json!(null)] {
+        for owner in ["u1", "u2"] {
+            for project in ["p"] {
+                resources.push(json!({
+                    "id": owner, "user_id": owner, "domain_id": domain,
+                    "user": {"id": owner, "domain_id": domain},
+                    "group": {"id": "g", "domain_id": domain},
+                    "project": {"id": project, "domain_id": domain},
+                    "domain": {"id": domain},
+                    "role": {"id": "r", "name": "member", "domain_id": domain},
+                    "credential": {"user_id": owner, "project_id": project},
+                    "trust": {"trustor_user_id": owner, "project_id": project},
+                    "application_credential": {"user_id": owner},
+                    "api_key": {"domain_id": domain},
+                    "oauth2_client": {"domain_id": domain, "confidential": true},
+                    "service_grant": {"grantor_user_id": owner, "domain_id": domain},
+                    "identity_link": {"domain_id": domain, "is_system": false},
+                    "identity_provider": {"domain_id": domain},
+                    "mapping": {"domain_id": domain},
+                    "instance": {"domain_id": domain},
+                    "invitation": {"domain_id": domain},
+                    "restriction": {"domain_id": domain, "user_id": owner},
+                    "assignment": {"domain_id": domain},
+                    "scim_realm": {"domain_id": domain},
+                    "oauth2_session": {"domain_id": domain},
+                    "settings": {"domain_id": domain},
+                    "identity_provider_id": "idp",
+                }));
+            }
+        }
+    }
+
+    let names = new.policy_names();
+    let mut differ: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut compared = 0usize;
+    for name in names.iter().filter(|n| old.contains(n)) {
+        for creds in &credentials {
+            for res in &resources {
+                // Where the handler puts the resource: the new one in `target`
+                // (create, grant, list, update), the stored one in `existing`
+                // (show, delete, revoke, update).
+                let null = serde_json::Value::Null;
+                let in_target = (res.clone(), null.clone());
+                let in_existing = (null.clone(), res.clone());
+                let in_both = (res.clone(), res.clone());
+                let placements: Vec<&(serde_json::Value, serde_json::Value)> =
+                    match name.rsplit('/').next().unwrap_or_default() {
+                        "create" | "list" | "grant" | "add" => vec![&in_target],
+                        "show" | "delete" | "check" | "revoke" | "remove" => vec![&in_existing],
+                        "update" => vec![&in_both],
+                        _ => vec![&in_target, &in_existing, &in_both],
+                    };
+                for (target, existing) in placements.into_iter().cloned() {
+                    let input =
+                        json!({"credentials": creds, "target": target, "existing": existing});
+                    let (Ok(a), Ok(b)) =
+                        (old.evaluate(name, input.clone()), new.evaluate(name, input))
+                    else {
+                        continue;
+                    };
+                    compared += 1;
+                    let set = |r: &openstack_keystone_core::policy::PolicyEvaluationResult| {
+                        r.violations
+                            .iter()
+                            .flatten()
+                            .map(|v| format!("{:?}: {}", v.field, v.msg))
+                            .collect::<std::collections::BTreeSet<_>>()
+                    };
+                    let (va, vb) = (set(&a), set(&b));
+                    // Violations are only read for a denial.
+                    let same = a.allow() == b.allow() && (a.allow() || va == vb);
+                    if !same {
+                        let entry = differ.entry(name.clone()).or_default();
+                        if entry.len() < 3 {
+                            entry.push(format!(
+                                "old {} {:?} / new {} {:?} for {} on domain {}",
+                                a.allow(),
+                                va,
+                                b.allow(),
+                                vb,
+                                creds,
+                                res["domain_id"],
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("compared {compared} decisions in {} policies", names.len());
+    let unexpected: Vec<_> = differ
+        .iter()
+        .filter(|(name, _)| !INTENDED.contains(&name.as_str()))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "{} policies differ:\n{}",
+        unexpected.len(),
+        unexpected
+            .iter()
+            .map(|(n, d)| format!("{n}\n  {}", d.join("\n  ")))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}

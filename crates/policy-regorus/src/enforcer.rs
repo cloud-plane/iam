@@ -68,6 +68,13 @@ impl RegorusPolicyEnforcer {
         self.policies.load().len()
     }
 
+    /// The names of the loaded entrypoints (`identity/role/show`), sorted.
+    pub fn policy_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.policies.load().entrypoints.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
     /// Whether the policy (`identity/role/show`) is loaded.
     pub fn contains(&self, policy_name: &str) -> bool {
         self.policies.load().contains(policy_name)
