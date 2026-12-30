@@ -5,6 +5,7 @@
 # description: Policy for viewing identity user details
 package identity.user.show
 
+import data.common.grant
 import data.common.identity_domain
 
 # Show user.
@@ -23,7 +24,7 @@ import data.common.identity_domain
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -31,23 +32,21 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	grant.domain("reader", input.existing.user.domain_id)
 }
 
 violation contains {"field": "domain_id", "msg": "reading a user in domain different to the domain scope requires `admin` role."} if {
-	not "admin" in input.credentials.roles
-	"manager" in input.credentials.roles
+	not grant.anywhere("admin")
+	grant.anywhere("manager")
 	not identity_domain.domain_matches_domain_scope
 }
 
 violation contains {"field": "domain_id", "msg": "reading a user requires a reader role with the domain scope."} if {
-	not "admin" in input.credentials.roles
-	not "reader" in input.credentials.roles
+	not grant.anywhere("admin")
+	not grant.anywhere("reader")
 	identity_domain.domain_matches_domain_scope
 }

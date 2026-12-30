@@ -5,6 +5,7 @@
 # description: Policy for updating projects
 package identity.resource.project.update
 
+import data.common.grant
 import data.common.identity_domain
 import data.common.service_delegation
 
@@ -32,20 +33,26 @@ allow if {
 }
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	service_delegation.write_access
 }
 
 allow if {
-	"manager" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	grant.domain("manager", input.existing.project.domain_id)
+	not moves_to_unmanaged
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "updating a project requires system admin or `manager` role in the domain scope."} if {
 	not input.credentials.is_admin
-	not "manager" in input.credentials.roles
+	not grant.anywhere("manager")
 	identity_domain.domain_matches_domain_scope
 }
 
 violation contains service_delegation.refusal if service_delegation.delegated_service
+
+moves_to_unmanaged if {
+	domain := input.target.project.domain_id
+	domain != null
+	not grant.domain("manager", domain)
+}

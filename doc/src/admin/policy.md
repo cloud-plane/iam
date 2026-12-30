@@ -204,6 +204,17 @@ The metadata is a declaration, **not** a control: Keystone does not read it.
 Declaring `required` protects nothing unless every `allow` rule of the policy has
 the condition.
 
+### Roles by place (`input.facts`)
+
+The user, project and role assignment list policies read the subject's roles
+from `input.facts` through `common.grant`, not from `input.credentials.roles`.
+Keystone sends it since the same release as these policies.
+
+**Upgrade Keystone before the policies.** OPA policies are deployed separately.
+A Keystone that sends no `input.facts` matches no role in these policies, so
+role based access is denied (403). During a rolling upgrade keep the old
+policies until every Keystone node is upgraded.
+
 ### Custom and overridden policies
 
 When you override a default policy, or keep an older bundle:

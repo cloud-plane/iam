@@ -199,7 +199,7 @@ fn test_rego_test_suites_pass() {
             .chain(
                 files
                     .iter()
-                    .filter(|f| !f.is_test && imported.contains(f.package.as_str())),
+                    .filter(|f| imported.contains(f.package.as_str())),
             )
             .chain(tests.iter().copied())
             .filter(|f| seen.insert(f.path.clone()))
@@ -632,4 +632,33 @@ async fn test_policies_behave_as_their_account_access_declares() {
         .map(|(name, _)| name.as_str())
         .collect();
     assert_eq!(refused, protected);
+}
+
+/// SPIKE: a handler that passes no facts still gets a decision for a scoped
+/// token: they are derived from the roles of its scope.
+#[tokio::test]
+async fn test_scoped_token_decides_on_facts_of_its_scope() {
+    use openstack_keystone_core::policy::PolicyEnforcer;
+    let e = enforcer();
+    let manager = bound_user(
+        AuthenticationContext::Password,
+        ScopeInfo::Domain(DomainRef {
+            id: "d".into(),
+            name: "d".into(),
+            enabled: true,
+        }),
+        &["manager"],
+    );
+    let allowed = async |domain: &str| {
+        e.enforce(
+            "identity/user/create",
+            &manager,
+            json!({"user": {"domain_id": domain}}),
+            None,
+        )
+        .await
+        .is_ok()
+    };
+    assert!(allowed("d").await);
+    assert!(!allowed("other").await);
 }

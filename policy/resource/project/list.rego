@@ -5,6 +5,7 @@
 # description: Policy for listing projects
 package identity.resource.project.list
 
+import data.common.grant
 import data.common.identity_domain
 
 # List projects.
@@ -25,21 +26,19 @@ allow if {
 }
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	grant.domain("reader", input.target.project.domain_id)
 }
 
 violation contains {"field": "domain_id", "msg": "listing projects requires system admin or `reader` role with system scope or domain scope."} if {
 	not input.credentials.is_admin
-	not "reader" in input.credentials.roles
+	not grant.anywhere("reader")
 	identity_domain.domain_matches_domain_scope
 }

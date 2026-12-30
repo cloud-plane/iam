@@ -46,6 +46,40 @@ impl Deref for Auth {
     }
 }
 
+/// SPIKE: authentication for a handler that hands the requested target to the
+/// policy. A user's own access token is not bound to it, so holding no role on
+/// the target is for the policy to judge. Other credentials keep their scope,
+/// and a header naming another one is refused as by [`Auth`].
+#[derive(Debug, Clone)]
+pub struct TargetedAuth {
+    /// The authenticated subject.
+    pub subject: ValidatedSecurityContext,
+    /// The target named by a scope-less access token.
+    pub target: Option<RequestTarget>,
+}
+
+/// Request extension asking [`Auth`] to keep the target instead of binding it.
+#[derive(Clone)]
+struct KeepTarget(Option<RequestTarget>);
+
+impl<S> FromRequestParts<S> for TargetedAuth
+where
+    ServiceState: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = KeystoneApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        parts.extensions.insert(KeepTarget(None));
+        let Auth(subject) = Auth::from_request_parts(parts, state).await?;
+        let target = parts
+            .extensions
+            .remove::<KeepTarget>()
+            .and_then(|kept| kept.0);
+        Ok(Self { subject, target })
+    }
+}
+
 impl<S> FromRequestParts<S> for Auth
 where
     ServiceState: FromRef<S>,
@@ -84,7 +118,12 @@ where
             if let Some(vsc) = parts.extensions.get::<ValidatedSecurityContext>() {
                 vsc.fully_resolved()?;
                 enforce_access_rules(vsc, parts)?;
-                return Ok(Auth(vsc.clone()));
+                let mut vsc = vsc.clone();
+                if parts.extensions.get::<KeepTarget>().is_some() {
+                    vsc =
+                        apply_requested_target(&ServiceState::from_ref(state), parts, vsc).await?;
+                }
+                return Ok(Auth(vsc));
             }
         }
 
@@ -349,7 +388,7 @@ where
 /// alone.
 pub(crate) async fn apply_requested_target(
     state: &ServiceState,
-    parts: &Parts,
+    parts: &mut Parts,
     vsc: ValidatedSecurityContext,
 ) -> Result<ValidatedSecurityContext, KeystoneApiError> {
     use crate::auth::request_target::bind_target;
@@ -369,6 +408,16 @@ pub(crate) async fn apply_requested_target(
         .and_then(|v| {
             RequestTarget::parse(v).map_err(|e| KeystoneApiError::BadRequest(e.to_string()))
         })?;
+    let scopeless = matches!(
+        vsc.authentication_context(),
+        AuthenticationContext::OAuth2AccessToken { .. }
+    ) && vsc
+        .authorization()
+        .is_none_or(|a| matches!(a.scope, ScopeInfo::Unscoped));
+    if scopeless && let Some(kept) = parts.extensions.get_mut::<KeepTarget>() {
+        kept.0 = Some(target);
+        return Ok(vsc);
+    }
     bind_target(state, &vsc, &target)
         .await
         .map_err(target_error)

@@ -12,4 +12,4 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //! # API authentication handling
-pub use openstack_keystone_core::api::auth::Auth;
+pub use openstack_keystone_core::api::auth::{Auth, TargetedAuth};

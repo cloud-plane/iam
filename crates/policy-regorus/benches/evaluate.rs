@@ -152,13 +152,19 @@ fn bench(c: &mut Criterion) {
 
 /// The complete flow a handler pays through the [`PolicyEnforcer`] trait:
 /// credentials conversion, delegation pre-check, input serialization, parse,
-/// evaluation and result handling. Current layout only: the layout comparison
-/// is the engine level above.
+/// evaluation and result handling.
 ///
 /// `enforce` takes owned `serde_json` trees (what the mock and the HTTP
-/// enforcer need), `enforce_serialized` borrows the caller's objects.
+/// enforcer need), `enforce_serialized` borrows the caller's objects. Each
+/// layout decides with the same code; only piloted policies declare `grants`.
 fn bench_trait(c: &mut Criterion) {
-    let enforcer = RegorusPolicyEnforcer::new(&current_dir()).expect("policies compile");
+    for (layout, dir) in layouts() {
+        bench_enforce(c, layout, &dir);
+    }
+}
+
+fn bench_enforce(c: &mut Criterion, layout: &str, dir: &Path) {
+    let enforcer = RegorusPolicyEnforcer::new(dir).expect("policies compile");
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("runtime");
@@ -173,12 +179,14 @@ fn bench_trait(c: &mut Criterion) {
     }});
     let project = json!({"project": {"id": "project_id", "domain_id": "domain_id"}});
     let role = json!({"role": {"id": "r", "domain_id": "domain_id"}});
+    let user = json!({"user": {"id": "uid", "domain_id": "domain_id"}});
     let cases = [
         ("identity/auth/token/show", &token),
         ("identity/resource/project/show", &project),
         ("identity/role/show", &role),
+        ("identity/user/show", &user),
     ];
-    let mut g = c.benchmark_group("trait");
+    let mut g = c.benchmark_group(format!("trait-{layout}"));
     for (policy, existing) in cases {
         // A denial would measure the error path: fail loudly instead.
         rt.block_on(enforcer.enforce(policy, &vsc, json!(null), Some(existing.clone())))
@@ -207,5 +215,72 @@ fn bench_trait(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, bench, bench_trait);
+/// SPIKE: the whole grant list passed as data, against roles (baseline). Serialize, parse
+/// and evaluate. Needs `POLICY_BASELINE_DIR` and
+/// `DATA_POLICY_DIR` (the baseline overlaid with `tests/data_policy`).
+fn bench_grants(c: &mut Criterion) {
+    let (Some(old), Some(data)) = (
+        std::env::var_os("POLICY_BASELINE_DIR"),
+        std::env::var_os("DATA_POLICY_DIR"),
+    ) else {
+        return;
+    };
+    let load = |dir: PathBuf| RegorusPolicyEnforcer::new(&dir).expect("policies compile");
+    let old = load(old.into());
+    let data = load(data.into());
+    let creds = json!({"is_admin": false, "user_id": "0123456789abcdef0123456789abcdef",
+        "system": null, "domain_id": "domain_id", "project_id": null,
+        "auth_type": "password", "is_delegated": false});
+    let mut g = c.benchmark_group("grants");
+    for (policy, kind) in [
+        ("identity/user/show", "user"),
+        ("identity/resource/project/show", "project"),
+    ] {
+        let existing = json!({kind: {"id": "x", "domain_id": "domain_id"}});
+        let run = |g: &mut criterion::BenchmarkGroup<'_, criterion::measurement::WallTime>,
+                   name: String,
+                   enforcer: &RegorusPolicyEnforcer,
+                   input: serde_json::Value| {
+            let allowed = enforcer
+                .evaluate(policy, input.clone())
+                .expect("evaluate")
+                .allow;
+            assert!(allowed, "`{name}` must allow the fixture");
+            let bytes = serde_json::to_string(&input).expect("serialize").len();
+            eprintln!("INPUT {name}: {bytes} bytes");
+            g.bench_function(name, |b| {
+                b.iter(|| {
+                    let input = serde_json::to_string(black_box(&input)).expect("serialize");
+                    enforcer.evaluate_json(policy, &input)
+                })
+            });
+        };
+        let mut roles = creds.clone();
+        roles["roles"] = json!(["reader"]);
+        run(
+            &mut g,
+            format!("{policy} roles"),
+            &old,
+            json!({"credentials": roles, "target": null, "existing": existing}),
+        );
+        for n in [1usize, 10, 100, 1000] {
+            let mut projects = serde_json::Map::new();
+            for i in 1..n {
+                projects.insert(format!("{i:032x}"), json!(["member", "reader"]));
+            }
+            let facts = json!({"system": [], "domains": {"domain_id": ["reader"]},
+                "projects": projects, "anywhere": ["member", "reader"]});
+            run(
+                &mut g,
+                format!("{policy} data {n}"),
+                &data,
+                json!({"credentials": creds, "facts": facts,
+                    "target": null, "existing": existing}),
+            );
+        }
+    }
+    g.finish();
+}
+
+criterion_group!(benches, bench, bench_trait, bench_grants);
 criterion_main!(benches);

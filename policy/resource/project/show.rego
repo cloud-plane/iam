@@ -5,6 +5,7 @@
 # description: Policy for showing project details
 package identity.resource.project.show
 
+import data.common.grant
 import data.common.identity_domain
 import data.common.tag as tag
 
@@ -27,17 +28,15 @@ allow if {
 }
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	grant.domain("reader", input.existing.project.domain_id)
 }
 
 # A caller scoped to the project itself may show it, as in python-keystone
@@ -49,12 +48,12 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": "showing a project in a domain different from the domain scope requires system admin."} if {
 	not input.credentials.is_admin
-	"reader" in input.credentials.roles
+	grant.anywhere("reader")
 	not identity_domain.domain_matches_domain_scope
 }
 
 violation contains {"field": "domain_id", "msg": "showing a project requires system admin or `reader` role with system scope or domain scope."} if {
 	not input.credentials.is_admin
-	not "reader" in input.credentials.roles
+	not grant.anywhere("reader")
 	identity_domain.domain_matches_domain_scope
 }

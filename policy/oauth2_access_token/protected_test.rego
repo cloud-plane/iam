@@ -34,6 +34,7 @@ import data.identity.user.application_credential.create as user_application_cred
 import data.identity.user.passkey.register.finish as user_passkey_register_finish
 import data.identity.user.passkey.register.start as user_passkey_register_start
 import data.identity.user.update as user_update
+import data.test_facts
 
 as_app(case, scopes) := object.union(case, {"credentials": {
 	"auth_type": "oauth2_access_token",
@@ -322,9 +323,9 @@ user_update_cases := [
 
 test_user_update_account_access if {
 	every case in user_update_cases {
-		user_update.allow with input as case
-		not user_update.allow with input as as_app(case, ["openstack:api"])
-		user_update.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		user_update.allow with input as test_facts.bound(case)
+		not user_update.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		user_update.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 

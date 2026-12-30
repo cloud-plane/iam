@@ -29,6 +29,7 @@ use openstack_keystone_core_types::trust::Trust;
 
 use crate::auth::ValidatedSecurityContext;
 use crate::error::BuilderError;
+use crate::policy_grants::Facts;
 
 /// Policy related error.
 #[derive(Debug, Error)]
@@ -192,6 +193,10 @@ pub struct PolicyInput<'a> {
     pub target: &'a (dyn erased_serde::Serialize + Send + Sync),
     /// The stored object before the action.
     pub existing: Option<&'a (dyn erased_serde::Serialize + Send + Sync)>,
+    /// SPIKE: the roles held where the resource sits, see
+    /// [`crate::policy_grants::load_facts`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facts: Option<&'a Facts>,
 }
 
 #[async_trait]
@@ -239,6 +244,19 @@ pub trait PolicyEnforcer: Send + Sync {
             .await
     }
 
+    /// SPIKE: like [`Self::enforce`], for a policy deciding on `facts`. An
+    /// enforcer that does not pass them on must refuse.
+    async fn enforce_with_facts(
+        &self,
+        _policy_name: &'static str,
+        _credentials: &ValidatedSecurityContext,
+        _facts: &Facts,
+        _target: Value,
+        _existing: Option<Value>,
+    ) -> Result<PolicyEvaluationResult, PolicyError> {
+        Err(PolicyError::Dummy)
+    }
+
     /// Performs a health check of the policy enforcer.
     ///
     /// # Returns
@@ -281,6 +299,15 @@ mock! {
             &self,
             policy_name: &'static str,
             credentials: &ValidatedSecurityContext,
+            target: Value,
+            existing: Option<Value>
+        ) -> Result<PolicyEvaluationResult, PolicyError>;
+
+        async fn enforce_with_facts(
+            &self,
+            policy_name: &'static str,
+            credentials: &ValidatedSecurityContext,
+            facts: &Facts,
             target: Value,
             existing: Option<Value>
         ) -> Result<PolicyEvaluationResult, PolicyError>;
@@ -557,9 +584,12 @@ impl TryFrom<&ValidatedSecurityContext> for Credentials {
             }
             if !matches!(authz.scope, ScopeInfo::Unscoped) {
                 if let Some(roles) = &authz.effective_roles() {
+                    // A domain-specific role only bundles others by
+                    // implication; its name must not match a rule.
                     builder.roles(
                         roles
                             .iter()
+                            .filter(|role| role.domain_id.is_none())
                             .filter_map(|role| role.name.clone())
                             .collect::<Vec<_>>(),
                     );
@@ -795,6 +825,7 @@ mod tests {
 
         for existing in [Some(&existing), None] {
             let borrowed = serde_json::to_value(PolicyInput {
+                facts: None,
                 credentials: &creds,
                 target: &target,
                 existing: existing.map(|v| v as _),
@@ -807,6 +838,46 @@ mod tests {
             });
             assert_eq!(borrowed, expected);
         }
+    }
+
+    /// A domain-specific role never counts: it may carry the name of a global
+    /// one, such as `admin`.
+    #[test]
+    fn credentials_leave_out_domain_specific_roles() {
+        let authz = AuthzInfoBuilder::default()
+            .roles(vec![
+                RoleRef {
+                    id: "member".to_string(),
+                    name: Some("member".to_string()),
+                    domain_id: None,
+                },
+                RoleRef {
+                    id: "local-admin".to_string(),
+                    name: Some("admin".to_string()),
+                    domain_id: Some("domain_id".to_string()),
+                },
+            ])
+            .scope(ScopeInfo::System("all".to_string()))
+            .build()
+            .unwrap();
+        let result = AuthenticationResultBuilder::default()
+            .context(AuthenticationContext::Password)
+            .principal(PrincipalInfo {
+                identity: IdentityInfo::User(
+                    UserIdentityInfoBuilder::default()
+                        .user_id("user-1")
+                        .build()
+                        .unwrap(),
+                ),
+            })
+            .authorization(authz)
+            .build()
+            .unwrap();
+        let vsc = ValidatedSecurityContext::test_new(SecurityContext::try_from(result).unwrap());
+
+        let credentials = Credentials::try_from(&vsc).unwrap();
+
+        assert_eq!(credentials.roles, ["member"]);
     }
 
     #[test]
