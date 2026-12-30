@@ -19,7 +19,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -39,12 +39,12 @@ allow if {
 }
 
 violation contains {"field": "domain_id", "msg": "disabling a SCIM user in a domain different to the domain scope requires `admin` role."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not identity_domain.domain_matches_domain_scope
 }
 
 violation contains {"field": "roles", "msg": "disabling a SCIM user requires a scim_provisioner or manager role with the domain scope."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("manager")
 	not grant.anywhere("scim_provisioner")
 	identity_domain.domain_matches_domain_scope

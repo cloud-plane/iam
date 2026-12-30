@@ -20,7 +20,7 @@ import data.common.token
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {
@@ -33,5 +33,5 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": "showing token restrictions requires `admin` role."} if {
 	token.foreign_token_restriction
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }

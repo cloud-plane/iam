@@ -26,7 +26,7 @@ allow if {
 }
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {

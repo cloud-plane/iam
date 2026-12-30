@@ -41,7 +41,7 @@ sign_in_access if user_access_token.account_access
 
 allow if {
 	revocation_common.fresh
-	grant.anywhere("admin")
+	grant.global("admin")
 	sign_in_access
 	service_delegation.write_access
 }
@@ -62,13 +62,13 @@ allow if {
 }
 
 violation contains {"field": "domain_id", "msg": "updating a user in domain different to the domain scope requires `admin` role."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	grant.anywhere("manager")
 	input.existing.user.domain_id != input.credentials.domain_id
 }
 
 violation contains {"field": "domain_id", "msg": "updating a user requires a manager role with the domain scope."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("manager")
 	identity_domain.domain_matches_domain_scope
 }

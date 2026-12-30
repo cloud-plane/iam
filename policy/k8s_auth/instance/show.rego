@@ -24,7 +24,7 @@ import data.common.identity_domain
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {
@@ -33,7 +33,7 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": "showing k8s_auth instance for other domain requires `admin` role."} if {
 	identity_domain.foreign_target
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "showing k8s_auth instance requires `reader` role."} if {

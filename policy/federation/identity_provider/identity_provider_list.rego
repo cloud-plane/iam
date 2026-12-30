@@ -33,12 +33,12 @@ allow if {
 }
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 violation contains {"field": "domain_id", "msg": "listing federated identity providers owned by other domain requires `admin` role."} if {
 	common_federation.foreign_idp
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "listing federated identity providers owned by the domain requires `reader` role."} if {

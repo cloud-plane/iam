@@ -25,7 +25,7 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -38,7 +38,7 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": "creating k8s_auth instance for other domain requires `admin` role."} if {
 	identity_domain.foreign_target
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "creating k8s_auth instance requires `manager` role."} if {

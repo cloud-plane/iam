@@ -419,6 +419,7 @@ mod tests {
         assert!(seen[1]["domains"].get("d1").is_none());
         // Only system roles count anywhere, and the subject holds none.
         assert_eq!(seen[0]["anywhere"], json!([]));
+        assert_eq!(seen[0]["global"], json!([]));
     }
 
     /// Before the state is bound, and for any other credential, nothing is

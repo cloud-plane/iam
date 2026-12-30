@@ -15,7 +15,7 @@ import data.common.grant
 # of the system.
 cross_domain if input.credentials.is_admin
 
-cross_domain if grant.anywhere("admin")
+cross_domain if grant.global("admin")
 
 cross_domain if grant.system("reader")
 

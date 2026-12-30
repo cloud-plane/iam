@@ -22,7 +22,7 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }

@@ -594,7 +594,7 @@ mod tests {
     #[tokio::test]
     async fn test_grant_resolves_roles_on_the_project_and_its_domain() {
         let both = serde_json::json!({"system": ["member"], "domains": {"d1": ["manager"]},
-            "projects": {"p1": ["member"]}, "anywhere": ["member"]});
+            "projects": {"p1": ["member"]}, "anywhere": ["member"], "global": ["member"]});
         for target in [None, Some("project=\"p1\""), Some("domain=\"d1\"")] {
             assert_eq!(
                 grant_scopeless(target, true, 1).await,

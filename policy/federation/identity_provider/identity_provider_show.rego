@@ -30,7 +30,7 @@ import data.common.grant
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {
@@ -44,7 +44,7 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": "fetching identity provider details owned by other domain requires `admin` role."} if {
 	common_federation.foreign_idp
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "fetching own identity provider details requires `reader`."} if {

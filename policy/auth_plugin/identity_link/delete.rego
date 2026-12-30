@@ -48,7 +48,7 @@ allow if {
 allow if {
 	not input.target.identity_link.is_system
 	input.target.identity_link.domain_id == input.credentials.domain_id
-	grant.anywhere("admin")
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }

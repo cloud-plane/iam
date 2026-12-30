@@ -24,7 +24,7 @@ default allow := false
 
 allow if {
 	input.existing.oauth2_client.confidential
-	grant.anywhere("admin")
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -51,7 +51,7 @@ violation contains {"field": "confidential", "msg": msg} if {
 violation contains {"field": "domain_id", "msg": msg} if {
 	input.existing.oauth2_client.confidential
 	client_common.foreign_client
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "rotating an OAuth2 client secret in another domain requires `admin` role."
 }
@@ -59,7 +59,7 @@ violation contains {"field": "domain_id", "msg": msg} if {
 violation contains {"field": "role", "msg": msg} if {
 	input.existing.oauth2_client.confidential
 	client_common.own_client
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("manager")
 	msg := "rotating an OAuth2 client secret requires `manager` role."
 }

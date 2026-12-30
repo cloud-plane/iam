@@ -154,7 +154,7 @@ pub(crate) mod testing {
     pub(crate) type Seen = Arc<Mutex<Vec<Value>>>;
 
     pub(crate) fn system_only() -> Value {
-        json!({"system": ["member"], "domains": {}, "projects": {}, "anywhere": ["member"]})
+        json!({"system": ["member"], "domains": {}, "projects": {}, "anywhere": ["member"], "global": ["member"]})
     }
 
     /// State answering the role lookup of the caller and recording what the

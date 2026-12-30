@@ -1,7 +1,6 @@
 package test_service_grant_list
 
 import data.identity.service_grant.list
-import data.test_facts
 
 user(extra) := object.union(
 	{
@@ -19,7 +18,7 @@ user(extra) := object.union(
 )
 
 check(creds, filters) if {
-	list.allow with input as test_facts.bound({"credentials": creds, "target": {"service_grant": filters}})
+	list.allow with input as {"credentials": creds, "target": {"service_grant": filters}}
 }
 
 test_admin_unfiltered if {

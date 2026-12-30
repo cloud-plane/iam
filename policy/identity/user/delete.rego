@@ -27,7 +27,7 @@ default allow := false
 
 allow if {
 	revocation_common.fresh
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -44,13 +44,13 @@ allow if {
 }
 
 violation contains {"field": "domain_id", "msg": "removing a user in domain different to the domain scope requires `admin` role."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	grant.anywhere("manager")
 	not identity_domain.domain_matches_domain_scope
 }
 
 violation contains {"field": "domain_id", "msg": "removing a user requires a manager role with the domain scope."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("manager")
 	identity_domain.domain_matches_domain_scope
 }

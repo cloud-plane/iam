@@ -20,7 +20,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -35,13 +35,13 @@ allow if {
 }
 
 violation contains {"field": "domain_id", "msg": "purging a SCIM resource in a domain different to the domain scope requires `admin` role."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	grant.anywhere("manager")
 	input.existing.scim_realm.domain_id != input.credentials.domain_id
 }
 
 violation contains {"field": "domain_id", "msg": "purging a SCIM resource requires a manager role with the domain scope."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("manager")
 	identity_domain.domain_matches_domain_scope
 }

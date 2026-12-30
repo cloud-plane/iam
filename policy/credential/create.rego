@@ -45,7 +45,7 @@ default allow := false
 
 allow if {
 	revocation_common.fresh
-	grant.anywhere("admin")
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }

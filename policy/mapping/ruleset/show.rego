@@ -22,7 +22,7 @@ import data.common.mapping as mapping_common
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {
@@ -40,21 +40,21 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.foreign_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "showing mapping ruleset for other domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	mapping_common.own_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("reader")
 	msg := "showing own mapping ruleset requires `reader` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	mapping_common.global_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("reader")
 	msg := "showing global mapping ruleset requires `reader` role."
 }

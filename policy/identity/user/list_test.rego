@@ -1,25 +1,24 @@
 package test_user_list
 
 import data.identity.user.list
-import data.test_facts
 
-none := {"system": [], "domains": {}, "projects": {}, "anywhere": []}
+none := {"system": [], "domains": {}, "projects": {}, "anywhere": [], "global": []}
 
-system_reader := {"system": ["reader"], "domains": {}, "projects": {}, "anywhere": ["reader"]}
+system_reader := {"system": ["reader"], "domains": {}, "projects": {}, "anywhere": ["reader"], "global": ["reader"]}
 
-reader_of_d1 := {"system": [], "domains": {"d1": ["reader"]}, "projects": {}, "anywhere": []}
+reader_of_d1 := {"system": [], "domains": {"d1": ["reader"]}, "projects": {}, "anywhere": [], "global": []}
 
 # A project administrator with a scope-less token: nothing held where the
 # query points.
-project_admin := {"system": [], "domains": {}, "projects": {}, "anywhere": []}
+project_admin := {"system": [], "domains": {}, "projects": {}, "anywhere": [], "global": []}
 
 # A token scoped to a project keeps its roles on every resource.
-scoped_admin := {"system": [], "domains": {}, "projects": {"p": ["admin"]}, "anywhere": ["admin"]}
+scoped_admin := {"system": [], "domains": {}, "projects": {"p": ["admin"]}, "anywhere": ["admin"], "global": ["admin"]}
 
-scoped_reader := {"system": [], "domains": {}, "projects": {"p": ["reader"]}, "anywhere": ["reader"]}
+scoped_reader := {"system": [], "domains": {}, "projects": {"p": ["reader"]}, "anywhere": ["reader"], "global": ["reader"]}
 
 allowed(facts, creds, query) if {
-	list.allow with input as test_facts.bound({"credentials": creds, "facts": facts, "target": {"user": query}})
+	list.allow with input as {"credentials": creds, "facts": facts, "target": {"user": query}}
 }
 
 test_system_reader_lists_everything_and_one_domain if {
@@ -48,11 +47,11 @@ test_scoped_tokens_as_before if {
 }
 
 test_domain_manager_refusal_is_explained if {
-	facts := {"system": [], "domains": {"d1": ["manager"]}, "projects": {}, "anywhere": ["manager"]}
-	msgs := {v.msg | some v in list.violation} with input as test_facts.bound({
+	facts := {"system": [], "domains": {"d1": ["manager"]}, "projects": {}, "anywhere": ["manager"], "global": []}
+	msgs := {v.msg | some v in list.violation} with input as {
 		"credentials": {"domain_id": "d1"},
 		"facts": facts,
 		"target": {"user": {"domain_id": "d2"}},
-	})
+	}
 	msgs == {"listing users in domain different to the domain scope requires `admin` role."}
 }

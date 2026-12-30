@@ -230,7 +230,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_resolves_roles_where_the_restriction_applies() {
         let both = serde_json::json!({"system": ["member"], "domains": {"d1": ["manager"]},
-            "projects": {"p1": ["member"]}, "anywhere": ["member"]});
+            "projects": {"p1": ["member"]}, "anywhere": ["member"], "global": ["member"]});
         for target in [None, Some("domain=\"d1\""), Some("project=\"p1\"")] {
             assert_eq!(
                 create_scopeless(target, 1).await,

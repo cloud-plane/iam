@@ -27,7 +27,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 

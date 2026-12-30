@@ -18,7 +18,7 @@ import data.common.grant
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {

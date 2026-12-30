@@ -344,7 +344,7 @@ mod tests {
     #[tokio::test]
     async fn test_show_resolves_roles_where_the_credential_sits() {
         let both = serde_json::json!({"system": ["member"], "domains": {},
-            "projects": {"p1": ["member"]}, "anywhere": ["member"]});
+            "projects": {"p1": ["member"]}, "anywhere": ["member"], "global": ["member"]});
         for target in [None, Some("project=\"p1\"")] {
             assert_eq!(
                 show_scopeless(target, true).await,

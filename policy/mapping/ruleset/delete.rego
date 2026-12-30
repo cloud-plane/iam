@@ -22,7 +22,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -38,21 +38,21 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.foreign_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "deleting mapping ruleset for other domain requires `admin` role."
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.global_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "deleting global mapping ruleset requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	mapping_common.own_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("manager")
 	msg := "deleting mapping ruleset requires `manager` role."
 }

@@ -17,7 +17,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -34,21 +34,21 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	client_common.foreign_client
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "revoking an OAuth2 client in another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	client_common.own_client
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("manager")
 	msg := "revoking an OAuth2 client requires `manager` role."
 }
 
 violation contains {"field": "dpop_bound_access_tokens", "msg": msg} if {
 	client_common.dpop_bound
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "revoking a DPoP-bound OAuth2 client requires `admin` role."
 }

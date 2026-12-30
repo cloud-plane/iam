@@ -28,7 +28,7 @@ import data.common.identity_domain
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {
@@ -49,7 +49,7 @@ allow if {
 }
 
 violation contains {"field": "user_id", "msg": "listing projects of a user requires `admin`, a `reader` role with system or the user domain scope, or being the user itself."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	not grant.anywhere("reader")
 	not input.credentials.user_id == input.existing.user.id

@@ -12,7 +12,7 @@ import data.common.grant
 # METADATA
 # description: "True when the caller holds `admin`."
 is_admin if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 is_admin if {

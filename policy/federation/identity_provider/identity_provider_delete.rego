@@ -20,7 +20,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -31,12 +31,12 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": "deleting the global identity provider requires `admin` role."} if {
 	common_federation.global_idp
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "deleting the identity provider owned by the other domain requires `admin` role."} if {
 	common_federation.foreign_idp
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "deleting the identity provider requires `manager` role."} if {

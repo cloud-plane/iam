@@ -37,7 +37,7 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -61,49 +61,49 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	client_common.foreign_client
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "updating an OAuth2 client in another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	client_common.own_client
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("manager")
 	msg := "updating an OAuth2 client requires `manager` role."
 }
 
 violation contains {"field": "pre_authorized", "msg": msg} if {
 	input.target.oauth2_client.pre_authorized
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "setting pre_authorized on an OAuth2 client requires `admin` role."
 }
 
 violation contains {"field": "pre_authorized", "msg": msg} if {
 	input.existing.oauth2_client.pre_authorized
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "editing an already pre_authorized OAuth2 client requires `admin` role."
 }
 
 violation contains {"field": "delegation", "msg": msg} if {
 	client_common.delegation_fields(input.target.oauth2_client)
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "changing the delegation of an OAuth2 client requires `admin` role."
 }
 
 violation contains {"field": "delegation", "msg": msg} if {
 	client_common.delegation_fields(input.existing.oauth2_client)
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "editing a delegatable service client requires `admin` role."
 }
 
 violation contains {"field": "dpop_bound_access_tokens", "msg": msg} if {
 	client_common.dpop_lowered
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "turning off dpop_bound_access_tokens on an OAuth2 client requires `admin` role."
 }

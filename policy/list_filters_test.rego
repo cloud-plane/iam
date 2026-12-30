@@ -2,7 +2,7 @@ package test_list_filters
 
 import data.common.list_filters
 
-held(system, anywhere) := {"system": system, "domains": {}, "projects": {}, "anywhere": anywhere}
+held(system, global) := {"system": system, "domains": {}, "projects": {}, "anywhere": global, "global": global}
 
 creds := {"user_domain_id": "d1", "is_admin": false}
 

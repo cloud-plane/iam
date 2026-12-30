@@ -55,7 +55,8 @@ fn with_facts(mut input: serde_json::Value) -> serde_json::Value {
         "system": if creds["system"] == "all" { roles.clone() } else { json!([]) },
         "domains": place("domain_id"),
         "projects": place("project_id"),
-        "anywhere": roles,
+        "anywhere": roles.clone(),
+        "global": roles,
     });
     input
 }
@@ -706,6 +707,8 @@ fn test_policies_do_not_read_the_roles_of_the_token() {
         .unwrap()
         .into_iter()
         .filter(|f| !f.is_test)
+        // `common.grant` derives the facts of an older Keystone from them.
+        .filter(|f| f.package != "common.grant")
         .filter(|f| {
             let source = std::fs::read_to_string(&f.path).unwrap();
             ["input.credentials.roles", "input.credentials.system"]
@@ -723,4 +726,56 @@ fn test_policies_do_not_read_the_roles_of_the_token() {
         reading.is_empty(),
         "decide on `input.facts` through `common.grant`: {reading:?}"
     );
+}
+
+/// A Keystone that sends no `input.facts` is decided on the facts of its token
+/// scope, derived in `common.grant`: the same as those the current Keystone
+/// sends for a token with a scope. Checked over every policy for password and
+/// application tokens.
+#[tokio::test]
+async fn test_facts_of_an_older_keystone_decide_like_those_it_sends() {
+    use openstack_keystone_core::policy::{Credentials, PolicyEnforcer};
+    let e = enforcer();
+    let resource = json!({
+        "id": "user-1", "user_id": "user-1", "domain_id": "d",
+        "user": {"id": "user-1", "domain_id": "d"},
+        "project": {"id": "p", "domain_id": "d"},
+        "role": {"id": "r", "domain_id": "d"},
+        "group": {"domain_id": "d"},
+        "credential": {"user_id": "user-1"},
+        "identity_provider": {"domain_id": "d"},
+        "mapping": {"domain_id": "d"},
+        "instance": {"domain_id": "d"},
+        "restriction": {"domain_id": "d", "user_id": "user-1"},
+    });
+    let mut contexts = owner_and_role_holders(AuthenticationContext::Password);
+    contexts.extend(owner_and_role_holders(app(&[
+        "openstack:api",
+        "openstack:account",
+    ])));
+    let mut differ = Vec::new();
+    for f in scan(&policy_dir()).unwrap() {
+        if f.is_test || !f.is_entrypoint {
+            continue;
+        }
+        let name: &'static str = f.package.replace('.', "/").leak();
+        for token in &contexts {
+            let sent = e
+                .enforce(name, token, resource.clone(), Some(resource.clone()))
+                .await
+                .is_ok();
+            let credentials = Credentials::try_from(token).unwrap();
+            let older = e
+                .evaluate(
+                    name,
+                    json!({"credentials": credentials, "target": resource, "existing": resource}),
+                )
+                .unwrap()
+                .allow();
+            if sent != older {
+                differ.push(format!("{name}: sent {sent}, derived {older}"));
+            }
+        }
+    }
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
 }

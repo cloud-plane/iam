@@ -29,7 +29,7 @@ allow if {
 }
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 

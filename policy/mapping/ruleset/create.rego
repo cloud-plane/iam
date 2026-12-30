@@ -44,7 +44,7 @@ allow if {
 }
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -59,35 +59,35 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.global_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "creating a global mapping ruleset requires `admin` role."
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.foreign_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "creating a mapping ruleset for another domain requires `admin` role."
 }
 
 violation contains {"field": "is_system", "msg": msg} if {
 	mapping_common.is_system_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "creating a system mapping ruleset requires `admin` role."
 }
 
 violation contains {"field": "authorizations", "msg": msg} if {
 	mapping_common.out_of_domain_authorization
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "granting system scope or reaching into another domain requires `admin` role."
 }
 
 violation contains {"field": "domain_resolution_mode", "msg": msg} if {
 	mapping_common.claims_mode_resolution
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "claims-based domain resolution mode requires `admin` role."
 }
@@ -96,7 +96,7 @@ violation contains {"field": "role", "msg": msg} if {
 	mapping_common.own_ruleset
 	not mapping_common.is_system_ruleset
 	not mapping_common.claims_mode_resolution
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	not grant.anywhere("manager")
 	msg := "creating a mapping ruleset requires `manager` role."

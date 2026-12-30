@@ -22,7 +22,7 @@ default allow := false
 filters := list_filters.own_domain("instance")
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {
@@ -38,7 +38,7 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": "listing k8s_auth instance for other domain requires `admin` role."} if {
 	identity_domain.foreign_target
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "listing k8s_auth instance requires `reader` role."} if {

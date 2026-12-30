@@ -18,7 +18,7 @@ import data.common.identity_domain
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {
@@ -26,12 +26,12 @@ allow if {
 }
 
 violation contains {"field": "domain_id", "msg": "listing users of a group in a domain different to the domain scope requires `admin` role."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	grant.anywhere("reader")
 	not identity_domain.domain_matches_domain_scope
 }
 
 violation contains {"field": "domain_id", "msg": "listing users of a group requires a reader role with the domain scope."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("reader")
 }

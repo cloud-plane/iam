@@ -25,13 +25,13 @@ table := {
 	"compute:any:show": [{"role": "admin", "on": "anywhere"}],
 }
 
-held(part) := object.union({"system": [], "domains": {}, "projects": {}, "anywhere": []}, part)
+held(part) := object.union({"system": [], "domains": {}, "projects": {}, "anywhere": [], "global": []}, part)
 
 on_project(project, roles) := held({"projects": {project: roles}})
 
 on_domain(domain, roles) := held({"domains": {domain: roles}})
 
-on_system(roles) := held({"system": roles, "anywhere": roles})
+on_system(roles) := held({"system": roles, "anywhere": roles, "global": roles})
 
 user := {"auth_type": "password", "oauth2_scopes": [], "is_delegated": false}
 
@@ -64,7 +64,7 @@ test_no_table_refuses_everything if {
 }
 
 test_anywhere_counts_roles_of_a_scoped_token if {
-	show.allow with input as {"credentials": user, "facts": held({"anywhere": ["admin"]}), "target": {"operation": "compute:any:show"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+	show.allow with input as {"credentials": user, "facts": held({"anywhere": ["admin"], "global": []}), "target": {"operation": "compute:any:show"}, "existing": server("p1")} with data.common.operation_rules.actions as table
 }
 
 # Without a scope `anywhere` is the system: a project admin gets nothing.
@@ -137,9 +137,9 @@ test_identity_rows_are_not_overridden if {
 		"identity:service:fly": [{"role": "member", "on": "anywhere"}],
 		"compute:server:show": [{"role": "reader", "on": "anywhere"}],
 	}
-	not data.common.operation.holds_action("identity:service:delete", {}) with input as {"credentials": user, "facts": held({"anywhere": ["member"]})} with data.common.operation_rules.extra as extra
-	not data.common.operation.holds_action("identity:service:fly", {}) with input as {"credentials": user, "facts": held({"anywhere": ["member"]})} with data.common.operation_rules.extra as extra
-	data.common.operation.holds_action("compute:server:show", {}) with input as {"credentials": user, "facts": held({"anywhere": ["reader"]})} with data.common.operation_rules.extra as extra
+	not data.common.operation.holds_action("identity:service:delete", {}) with input as {"credentials": user, "facts": held({"anywhere": ["member"], "global": []})} with data.common.operation_rules.extra as extra
+	not data.common.operation.holds_action("identity:service:fly", {}) with input as {"credentials": user, "facts": held({"anywhere": ["member"], "global": []})} with data.common.operation_rules.extra as extra
+	data.common.operation.holds_action("compute:server:show", {}) with input as {"credentials": user, "facts": held({"anywhere": ["reader"], "global": []})} with data.common.operation_rules.extra as extra
 }
 
 test_identity_rows_of_the_catalog if {

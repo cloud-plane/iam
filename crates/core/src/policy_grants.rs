@@ -51,9 +51,14 @@ pub struct Facts {
     system: BTreeSet<String>,
     domains: BTreeMap<String, BTreeSet<String>>,
     projects: BTreeMap<String, BTreeSet<String>>,
-    /// The roles that count on any resource: those of a scoped token, or
-    /// without a scope only those on the system.
+    /// The roles of a scoped token, counted on the resources of its scope; the
+    /// system roles without a scope.
     anywhere: BTreeSet<String>,
+    /// The roles that count on every resource, for the global operations: the
+    /// roles of a token scoped by its credential (an `admin` of any project is a
+    /// cloud administrator, as it always was), the system roles for a user's own
+    /// access token.
+    global: BTreeSet<String>,
 }
 
 impl Facts {
@@ -90,6 +95,7 @@ impl Facts {
         let roles: BTreeSet<String> = credentials.roles.iter().cloned().collect();
         let mut facts = Self {
             anywhere: roles.clone(),
+            global: roles.clone(),
             ..Default::default()
         };
         if roles.is_empty() {
@@ -102,7 +108,7 @@ impl Facts {
             // A user's own access token has no scope of its own: this one was
             // bound with `OpenStack-Target`, and a role there does not count
             // on every resource.
-            facts.anywhere = facts.system.clone();
+            facts.global = facts.system.clone();
         }
         if let Some(id) = &credentials.domain_id {
             facts.domains.insert(id.clone(), roles.clone());
@@ -139,6 +145,7 @@ pub async fn load_facts(
     if let Some(on) = bound {
         let roles = authz.effective_roles().unwrap_or_default();
         facts.anywhere = names(roles);
+        facts.global = facts.anywhere.clone();
         facts.hold(on, roles);
         if matches!(
             ctx.authentication_context(),
@@ -146,7 +153,7 @@ pub async fn load_facts(
         ) {
             // The scope was asked for with `OpenStack-Target`: a role there
             // does not count on every resource.
-            facts.anywhere = facts.system.clone();
+            facts.global = facts.system.clone();
         }
         return Ok(facts);
     }
@@ -172,6 +179,7 @@ pub async fn load_facts(
         facts.hold(target, &roles(assignments)?);
     }
     facts.anywhere = facts.system.clone();
+    facts.global = facts.system.clone();
     Ok(facts)
 }
 
@@ -302,6 +310,7 @@ mod tests {
     fn test_bound_scoped_token_keeps_roles_anywhere() {
         let facts = Facts::bound(&credentials("password", None));
         assert_eq!(facts.anywhere, BTreeSet::from(["admin".to_string()]));
+        assert_eq!(facts.global, BTreeSet::from(["admin".to_string()]));
         assert!(facts.system.is_empty());
     }
 
@@ -310,10 +319,12 @@ mod tests {
     #[test]
     fn test_bound_access_token_counts_system_roles_anywhere() {
         let facts = Facts::bound(&credentials("oauth2_access_token", None));
-        assert!(facts.anywhere.is_empty());
+        assert!(facts.global.is_empty());
+        // The roles of the scope still count on its resources.
+        assert_eq!(facts.anywhere, BTreeSet::from(["admin".to_string()]));
         assert_eq!(facts.projects["p"], BTreeSet::from(["admin".to_string()]));
 
         let facts = Facts::bound(&credentials("oauth2_access_token", Some("all")));
-        assert_eq!(facts.anywhere, BTreeSet::from(["admin".to_string()]));
+        assert_eq!(facts.global, BTreeSet::from(["admin".to_string()]));
     }
 }

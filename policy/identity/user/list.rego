@@ -24,7 +24,7 @@ allow if {
 }
 
 # The token roles of a scoped token, or the system roles without a scope.
-allow if grant.anywhere("admin")
+allow if grant.global("admin")
 
 allow if grant.system("reader")
 
@@ -45,13 +45,13 @@ allow if grant.domain("reader", input.target.user.domain_id)
 #}
 
 violation contains {"field": "domain_id", "msg": "listing users in domain different to the domain scope requires `admin` role."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	grant.anywhere("manager")
 	not identity_domain.domain_matches_domain_scope
 }
 
 violation contains {"field": "domain_id", "msg": "listing users requires a reader role with the domain scope."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.domain("reader", input.target.user.domain_id)
 	identity_domain.domain_matches_domain_scope
 }

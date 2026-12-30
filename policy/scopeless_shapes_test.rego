@@ -12,11 +12,11 @@ import data.identity.token.token_restriction.create as restriction_create
 caller := {"user_id": "u1", "auth_type": "password", "is_delegated": false}
 
 held(part) := object.union(
-	{"system": [], "domains": {}, "projects": {}, "anywhere": []},
+	{"system": [], "domains": {}, "projects": {}, "anywhere": [], "global": []},
 	part,
 )
 
-system(roles) := held({"system": roles, "anywhere": roles})
+system(roles) := held({"system": roles, "anywhere": roles, "global": roles})
 
 grant_target(project_domain, role_domain, name) := {
 	"user": {"domain_id": "other"},

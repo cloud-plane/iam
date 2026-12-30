@@ -21,7 +21,7 @@ default allow := false
 # METADATA
 # description: "`Admin` role is allowed"
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 # METADATA
@@ -37,6 +37,6 @@ allow if {
 }
 
 violation contains {"field": "", "msg": "showing a role imply rule requires `admin` role or `reader` role with system scope."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 }

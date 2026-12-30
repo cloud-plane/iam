@@ -44,7 +44,7 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -57,12 +57,12 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": "updating identity provider for other domain requires `admin` role."} if {
 	common_federation.foreign_idp
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "updating global identity provider requires `admin` role."} if {
 	common_federation.global_idp
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "updating identity provider requires `manager` role."} if {

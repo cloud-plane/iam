@@ -21,7 +21,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -37,14 +37,14 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	api_key_common.foreign_key
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "revoking an API key in another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	api_key_common.own_key
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("manager")
 	msg := "revoking an API key requires `manager` role."
 }

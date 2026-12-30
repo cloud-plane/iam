@@ -762,7 +762,7 @@ mod tests {
     #[tokio::test]
     async fn test_list_reads_roles_once_per_page() {
         let page = serde_json::json!({"system": ["member"], "domains": {},
-            "projects": {"p1": ["member"]}, "anywhere": ["member"]});
+            "projects": {"p1": ["member"]}, "anywhere": ["member"], "global": ["member"]});
         for target in [None, Some("system-scope=\"all\"")] {
             assert_eq!(
                 list_scopeless(target).await,

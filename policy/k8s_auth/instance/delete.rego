@@ -20,7 +20,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -31,7 +31,7 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": "deleting k8s_auth instance for other domain requires `admin` role."} if {
 	identity_domain.foreign_target
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "deleting k8s_auth instance requires `manager` role."} if {

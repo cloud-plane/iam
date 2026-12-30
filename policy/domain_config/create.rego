@@ -40,7 +40,7 @@ allow if {
 # for cloud admins, and must not be satisfiable by a domain- or project-scoped
 # token (ADR 0034 §6).
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	not touches_assignment_group
 	user_access_token.account_access
 	service_delegation.write_access

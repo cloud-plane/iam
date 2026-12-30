@@ -21,7 +21,7 @@ is_admin(domain_id) if {
 
 is_admin(domain_id) if {
 	not_delegated
-	grant.anywhere("admin")
+	grant.global("admin")
 	input.credentials.domain_id != null
 	input.credentials.domain_id == domain_id
 }

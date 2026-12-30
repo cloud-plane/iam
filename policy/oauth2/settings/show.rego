@@ -17,7 +17,7 @@ import data.common.settings as settings_common
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {
@@ -30,14 +30,14 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	settings_common.foreign_domain
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "showing the OAuth2 settings of another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	settings_common.own_domain
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("manager")
 	msg := "showing the OAuth2 settings of a domain requires `manager` role."
 }

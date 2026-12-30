@@ -37,7 +37,7 @@ allow if {
 # so it is still reachable — that only reverts the domain to the global driver,
 # which mints nothing.
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	not touches_assignment_group
 	service_delegation.write_access
 }

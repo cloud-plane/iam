@@ -10,7 +10,7 @@ import data.common.grant
 default allow := false
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {
@@ -22,7 +22,7 @@ allow if {
 }
 
 violation contains {"field": "system", "msg": "listing system-group-role assignment requires admin role."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 }
 
 violation contains {"field": "system", "msg": "listing system-group-role assignment requires system scope for reader role."} if {

@@ -20,7 +20,7 @@ default allow := false
 # METADATA
 # description: "`Admin` role is allowed"
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -32,7 +32,7 @@ allow if {
 }
 
 violation contains {"field": "", "msg": "deleting a role imply rule requires `admin` role."} if {
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 }
 

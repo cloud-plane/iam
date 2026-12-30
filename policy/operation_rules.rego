@@ -9,8 +9,9 @@
 #
 #     role       name of the role
 #     on         where it has to be held: `system`, `domain` (the domain the
-#                resource belongs to), `project` (the project it belongs to) or
-#                `anywhere` (any resource, see `common.grant.anywhere`)
+#                resource belongs to), `project` (the project it belongs to),
+#                `global` (any resource, see `common.grant.global`) or
+#                `anywhere` (the scope of the token, see `common.grant.anywhere`)
 #     protected  optional, true for an operation that reveals a secret or
 #                changes who can act as the user later: an application needs
 #                `openstack:account` for it
@@ -36,9 +37,9 @@ external := {action: rules |
 identity := {
 	"identity:region:show": [{"on": "authenticated"}],
 	"identity:region:list": [{"on": "authenticated"}],
-	"identity:region:create": [{"role": "admin", "on": "anywhere"}],
-	"identity:region:update": [{"role": "admin", "on": "anywhere"}],
-	"identity:region:delete": [{"role": "admin", "on": "anywhere"}],
+	"identity:region:create": [{"role": "admin", "on": "global"}],
+	"identity:region:update": [{"role": "admin", "on": "global"}],
+	"identity:region:delete": [{"role": "admin", "on": "global"}],
 	"identity:service:show": _read,
 	"identity:service:list": _read,
 	"identity:service:create": _write,
@@ -58,11 +59,11 @@ identity := {
 
 # Read by an administrator or a reader of the system.
 _read := [
-	{"role": "admin", "on": "anywhere"},
+	{"role": "admin", "on": "global"},
 	{"role": "reader", "on": "system"},
 ]
 
-_write := [{"role": "admin", "on": "anywhere"}]
+_write := [{"role": "admin", "on": "global"}]
 
 # The identity rows win over any other.
 actions := object.union(external, identity)

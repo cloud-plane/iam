@@ -26,7 +26,7 @@ default allow := false
 filters := list_filters.own_domain("mapping")
 
 allow if {
-	grant.anywhere("admin")
+	grant.global("admin")
 }
 
 allow if {
@@ -44,21 +44,21 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.foreign_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "listing mapping rulesets for other domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	mapping_common.own_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("reader")
 	msg := "listing own mapping rulesets requires `reader` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	mapping_common.global_ruleset
-	not grant.anywhere("admin")
+	not grant.global("admin")
 	not grant.anywhere("reader")
 	msg := "listing global mapping rulesets requires `reader` role."
 }

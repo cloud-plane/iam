@@ -34,6 +34,11 @@ held(rule, _) if {
 }
 
 held(rule, _) if {
+	rule.on == "global"
+	grant.global(rule.role)
+}
+
+held(rule, _) if {
 	rule.on == "system"
 	grant.system(rule.role)
 }
@@ -65,11 +70,10 @@ mutation_allowed if {
 	data.common.service_delegation.write_access
 }
 
-# A rule that counts for any resource: on the system, or `anywhere` which is
-# the system without a scope.
+# A rule that counts for any resource: on the system, or `global`.
 holds_everywhere if {
 	some rule in rules
-	rule.on in {"system", "anywhere"}
+	rule.on in {"system", "global"}
 	held(rule, {})
 	account_access(rule)
 }
