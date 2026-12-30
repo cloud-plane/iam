@@ -81,7 +81,8 @@ pub(super) async fn list(
     if provider_list_params.domain_id.is_none() {
         provider_list_params.domain_id = match res.domain_filter() {
             DomainFilter::Any => None,
-            DomainFilter::Own => user_auth.principal().domain_id(),
+            // A caller without a domain sees nothing: no domain has this id.
+            DomainFilter::Own => Some(user_auth.principal().domain_id().unwrap_or_default()),
             DomainFilter::Domain(id) => Some(id),
         };
     }

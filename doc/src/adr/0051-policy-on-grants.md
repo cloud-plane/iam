@@ -59,6 +59,10 @@ operations to the policy engine without writing Rego for each.
   as before.
 - Facts hold names only. Domain-specific roles never reach the token roles or the
   effective assignments, also when implied by another role.
+- A system reader (or the cloud administrator flag) lists across domains in the
+  identity provider, mapping ruleset and k8s instance listings, which main
+  limited to `admin`. A caller without a domain sees an empty own-domain listing.
+- A token restriction made by a member stays in the user's domain.
 - A scopeless token costs one batched role lookup per decision, for the places
   the request names; policies of resources without a place do not need it.
 - How a service delivers its table of operations to Keystone is open.

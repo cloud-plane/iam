@@ -311,8 +311,12 @@ async fn projects_with_parents(
 ) -> Result<HashMap<String, Project>, AssignmentProviderError> {
     let mut projects: HashMap<String, Project> = HashMap::new();
     let mut wanted = ids;
+    // Every id is asked for once: a parent that has no row (or is hidden)
+    // must not be asked for again.
+    let mut asked: HashSet<String> = HashSet::new();
     // An empty `ids` filter would list every project.
     while !wanted.is_empty() {
+        asked.extend(wanted.iter().cloned());
         let found = exec
             .state()
             .provider
@@ -332,8 +336,10 @@ async fn projects_with_parents(
             .values()
             .filter_map(|project| {
                 let parent = project.parent_id.as_ref()?;
-                (parent != &project.domain_id && !projects.contains_key(parent))
-                    .then(|| parent.clone())
+                (parent != &project.domain_id
+                    && !projects.contains_key(parent)
+                    && !asked.contains(parent))
+                .then(|| parent.clone())
             })
             .collect();
     }

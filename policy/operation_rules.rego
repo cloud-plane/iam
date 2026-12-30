@@ -24,7 +24,9 @@ package common.operation_rules
 
 # Rows another service brings. Rows named `identity:*` are ignored: those are
 # Keystone's own, below.
-extra := {}
+extra := data.services.operation_rules
+
+default extra := {}
 
 # Rows of other services. Only a row that names a role and a place that
 # counts it is kept: a row opening the operation to every user

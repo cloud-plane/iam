@@ -791,7 +791,8 @@ fn test_decisions_equal_those_of_the_old_tree() {
     use std::collections::BTreeMap;
 
     // Policies whose answer changed on purpose, and why.
-    const INTENDED: &[&str] = &[];
+    // A member may make a restriction for themselves only in their own domain.
+    const INTENDED: &[&str] = &["identity/token/token_restriction/create"];
 
     let old_dir = std::env::var("OLD_POLICY_DIR").expect("OLD_POLICY_DIR");
     let old = RegorusPolicyEnforcer::new(Path::new(&old_dir)).unwrap();
@@ -818,7 +819,7 @@ fn test_decisions_equal_those_of_the_old_tree() {
     for (auth, delegated) in auths {
         let base = |extra: serde_json::Value| {
             let mut c = json!({
-                "is_admin": false, "user_id": "u1", "auth_type": auth,
+                "is_admin": false, "user_id": "u1", "user_domain_id": "d", "auth_type": auth,
                 "is_delegated": delegated,
             });
             if delegated {

@@ -249,7 +249,7 @@ keeps working. A scopeless user token gets no role from an older Keystone.
 `global` holds the roles that count on every resource (admin rules use it).
 For a password or application credential token it equals the roles of the
 scope; for a user's own access token it is the system roles. Rows of other
-services in `common.operation_rules.extra` are validated and the table is OPA
+services in `data.services.operation_rules` are validated and the table is OPA
 data: do not expose OPA's management API to anyone who may not change policy.
 
 ### Limiting a listing (`filters`)
@@ -295,7 +295,7 @@ what is in `common.operation_rules.identity` and the policy keeps only the
 cases a row cannot express (the cloud administrator flag, the delegation
 guard). A row `{"on": "authenticated"}` needs a user and no role.
 
-Rows of other services go in `common.operation_rules.extra`. Rows named
+Rows of other services go in `data.services.operation_rules`. Rows named
 `identity:*` there are ignored, so a service cannot change what Keystone allows.
 The table of other services is empty by default. How a service supplies its
 operations is not decided yet; it is data, so a deployment may overlay it.

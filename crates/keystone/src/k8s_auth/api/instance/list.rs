@@ -72,7 +72,8 @@ pub(super) async fn list(
 
     let domain_id = if query.domain_id.as_ref().is_none() {
         match res.domain_filter() {
-            DomainFilter::Own => user_auth.principal().domain_id(),
+            // A caller without a domain sees nothing: no domain has this id.
+            DomainFilter::Own => Some(user_auth.principal().domain_id().unwrap_or_default()),
             DomainFilter::Domain(id) => Some(id),
             // User can see other domain's resources and query is empty - leave
             // it empty

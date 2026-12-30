@@ -63,7 +63,7 @@ own_role_held(role) if {
 }
 
 own_role_or_global_role_held(role) if {
-	grant.anywhere(role)
+	grant.global(role)
 	global_role
 }
 
