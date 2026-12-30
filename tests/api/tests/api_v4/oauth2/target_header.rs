@@ -163,8 +163,12 @@ async fn test_openstack_target_binds_user_api_token() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // No target: the unscoped token has no roles to decide on.
-    let (status, _) = get_as(&token, &list_path, None).await?;
+    // No target: the unscoped token holds no roles of its own, but the query
+    // names the domain, so the roles are resolved there. A listing that names
+    // no place has none to resolve and is refused.
+    let (status, body) = get_as(&token, &list_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = get_as(&token, "v3/projects", None).await?;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     // Targets the user holds no roles on, and one that does not exist, are
