@@ -1,0 +1,131 @@
+# The `operation/*` entrypoints decide from the table of operations and the
+# grants of the caller, for a token with or without a scope.
+package test_operation
+
+import data.operation.create
+import data.operation.delete
+import data.operation.list
+import data.operation.show
+import data.operation.update
+
+table := {
+	"compute:server:show": [
+		{"role": "reader", "on": "project"},
+		{"role": "reader", "on": "system"},
+	],
+	"compute:server:list": [
+		{"role": "reader", "on": "project"},
+		{"role": "reader", "on": "domain"},
+		{"role": "reader", "on": "system"},
+	],
+	"compute:server:create": [{"role": "member", "on": "project"}],
+	"compute:server:update": [{"role": "member", "on": "project"}],
+	"compute:server:delete": [{"role": "member", "on": "project"}, {"role": "admin", "on": "system"}],
+	"compute:keypair:show": [{"role": "member", "on": "project", "protected": true}],
+	"compute:any:show": [{"role": "admin", "on": "anywhere"}],
+}
+
+held(part) := object.union({"system": [], "domains": {}, "projects": {}, "anywhere": []}, part)
+
+on_project(project, roles) := held({"projects": {project: roles}})
+
+on_domain(domain, roles) := held({"domains": {domain: roles}})
+
+on_system(roles) := held({"system": roles, "anywhere": roles})
+
+user := {"auth_type": "password", "oauth2_scopes": [], "is_delegated": false}
+
+server(project) := {"resource": {"id": "s", "project_id": project, "domain_id": "d1"}}
+
+test_show_by_reader_of_the_project if {
+	show.allow with input as {"credentials": user, "facts": on_project("p1", ["reader"]), "target": {"operation": "compute:server:show"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+}
+
+test_show_refused_on_another_project if {
+	not show.allow with input as {"credentials": user, "facts": on_project("p2", ["reader"]), "target": {"operation": "compute:server:show"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+}
+
+test_show_by_system_reader if {
+	show.allow with input as {"credentials": user, "facts": on_system(["reader"]), "target": {"operation": "compute:server:show"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+}
+
+# A domain role does not reach a project rule that names no domain.
+test_show_refused_to_a_domain_reader if {
+	not show.allow with input as {"credentials": user, "facts": on_domain("d1", ["reader"]), "target": {"operation": "compute:server:show"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+}
+
+test_unknown_operation_is_refused if {
+	not show.allow with input as {"credentials": user, "facts": on_system(["admin"]), "target": {"operation": "compute:server:fly"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+	show.violation with input as {"credentials": user, "facts": on_system(["admin"]), "target": {"operation": "compute:server:fly"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+}
+
+test_no_table_refuses_everything if {
+	not show.allow with input as {"credentials": user, "facts": on_system(["admin"]), "target": {"operation": "compute:server:show"}, "existing": server("p1")}
+}
+
+test_anywhere_counts_roles_of_a_scoped_token if {
+	show.allow with input as {"credentials": user, "facts": held({"anywhere": ["admin"]}), "target": {"operation": "compute:any:show"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+}
+
+# Without a scope `anywhere` is the system: a project admin gets nothing.
+test_anywhere_is_the_system_without_a_scope if {
+	not show.allow with input as {"credentials": user, "facts": on_project("p1", ["admin"]), "target": {"operation": "compute:any:show"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+}
+
+test_create_by_member_of_the_project if {
+	create.allow with input as {"credentials": user, "facts": on_project("p1", ["member"]), "target": {"operation": "compute:server:create", "resource": {"project_id": "p1"}}} with data.common.operation_rules.actions as table
+	not create.allow with input as {"credentials": user, "facts": on_project("p1", ["member"]), "target": {"operation": "compute:server:create", "resource": {"project_id": "p2"}}} with data.common.operation_rules.actions as table
+	not create.allow with input as {"credentials": user, "facts": on_project("p1", ["reader"]), "target": {"operation": "compute:server:create", "resource": {"project_id": "p1"}}} with data.common.operation_rules.actions as table
+}
+
+test_services_under_a_delegation_do_not_write if {
+	every auth_type in ["service_grant", "on_behalf_of"] {
+		not create.allow with input as {"credentials": {"auth_type": auth_type, "oauth2_scopes": []}, "facts": on_project("p1", ["member"]), "target": {"operation": "compute:server:create", "resource": {"project_id": "p1"}}} with data.common.operation_rules.actions as table
+		not delete.allow with input as {"credentials": {"auth_type": auth_type, "oauth2_scopes": []}, "facts": on_project("p1", ["member"]), "target": {"operation": "compute:server:delete"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+		show.allow with input as {"credentials": {"auth_type": auth_type, "oauth2_scopes": []}, "facts": on_project("p1", ["reader"]), "target": {"operation": "compute:server:show"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+	}
+}
+
+test_delete if {
+	delete.allow with input as {"credentials": user, "facts": on_project("p1", ["member"]), "target": {"operation": "compute:server:delete"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+	delete.allow with input as {"credentials": user, "facts": on_system(["admin"]), "target": {"operation": "compute:server:delete"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+	not delete.allow with input as {"credentials": user, "facts": on_project("p2", ["member"]), "target": {"operation": "compute:server:delete"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+}
+
+# Moving a resource needs the role where it ends up as well.
+test_update_needs_the_role_on_both_projects if {
+	update.allow with input as {"credentials": user, "facts": on_project("p1", ["member"]), "target": {"operation": "compute:server:update", "resource": {"name": "x"}}, "existing": server("p1")} with data.common.operation_rules.actions as table
+	not update.allow with input as {"credentials": user, "facts": on_project("p1", ["member"]), "target": {"operation": "compute:server:update", "resource": {"project_id": "p2"}}, "existing": server("p1")} with data.common.operation_rules.actions as table
+	update.allow with input as {"credentials": user, "facts": held({"projects": {"p1": ["member"], "p2": ["member"]}}), "target": {"operation": "compute:server:update", "resource": {"project_id": "p2"}}, "existing": server("p1")} with data.common.operation_rules.actions as table
+}
+
+protected(scopes) := {"credentials": {"auth_type": "oauth2_access_token", "oauth2_scopes": scopes}, "facts": on_project("p1", ["member"]), "target": {"operation": "compute:keypair:show"}, "existing": server("p1")}
+
+test_protected_operation_needs_account_access_of_an_application if {
+	show.allow with input as protected(["openstack:api", "openstack:account"]) with data.common.operation_rules.actions as table
+	not show.allow with input as protected(["openstack:api"]) with data.common.operation_rules.actions as table
+	show.allow with input as {"credentials": user, "facts": on_project("p1", ["member"]), "target": {"operation": "compute:keypair:show"}, "existing": server("p1")} with data.common.operation_rules.actions as table
+}
+
+query(q) := {"operation": "compute:server:list", "query": q}
+
+test_list_names_the_place if {
+	list.allow with input as {"credentials": user, "facts": on_project("p1", ["reader"]), "target": query({"project_id": "p1"})} with data.common.operation_rules.actions as table
+	list.allow with input as {"credentials": user, "facts": on_domain("d1", ["reader"]), "target": query({"domain_id": "d1"})} with data.common.operation_rules.actions as table
+	not list.allow with input as {"credentials": user, "facts": on_domain("d1", ["reader"]), "target": query({"domain_id": "d2"})} with data.common.operation_rules.actions as table
+	not list.allow with input as {"credentials": user, "facts": on_project("p2", ["reader"]), "target": query({"project_id": "p1"})} with data.common.operation_rules.actions as table
+}
+
+# The decision is for the project when the query names both: a domain reader
+# does not pass for a project of another domain.
+test_list_project_wins_over_domain if {
+	not list.allow with input as {"credentials": user, "facts": on_domain("d1", ["reader"]), "target": query({"project_id": "p9", "domain_id": "d1"})} with data.common.operation_rules.actions as table
+}
+
+# A query naming no place is global: only a role on the system counts.
+test_list_without_a_place_needs_the_system if {
+	list.allow with input as {"credentials": user, "facts": on_system(["reader"]), "target": query({})} with data.common.operation_rules.actions as table
+	not list.allow with input as {"credentials": user, "facts": on_domain("d1", ["reader"]), "target": query({})} with data.common.operation_rules.actions as table
+	not list.allow with input as {"credentials": user, "facts": on_project("p1", ["reader"]), "target": query({"project_id": null, "domain_id": null})} with data.common.operation_rules.actions as table
+	list.violation with input as {"credentials": user, "facts": on_domain("d1", ["reader"]), "target": query({})} with data.common.operation_rules.actions as table
+}
