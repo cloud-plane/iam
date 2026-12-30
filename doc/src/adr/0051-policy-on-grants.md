@@ -47,7 +47,8 @@ operations to the policy engine without writing Rego for each.
    test pins the derived facts to the ones Keystone sends.
 7. Rows of other services are validated: a row needs a role and a place that
    counts it (`system`, `domain`, `project`, `global`, `anywhere`); `authenticated`
-   and unknown places are dropped, and `identity:*` rows are ignored. OPA's
+   and unknown places are dropped, and `identity:*` rows are ignored. Under a delegation, a row that counts a role
+   `anywhere` or `global` holds only on the project the delegation is bound to. OPA's
    management API must not be reachable by anyone who may not change policy,
    since the table is OPA data.
 

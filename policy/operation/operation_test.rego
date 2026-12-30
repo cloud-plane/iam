@@ -162,11 +162,21 @@ test_invalid_external_rows_are_dropped if {
 	actions["compute:server:list"] == []
 	actions["compute:server:show"] == []
 	actions["compute:server:create"] == []
-	actions["compute:server:delete"] == [{"role": "admin", "on": "global"}]
+	actions["compute:server:delete"] == [{"role": "admin", "on": "global", "external": true}]
 }
 
 # A query naming a project and a domain needs the role on both.
 test_list_with_project_and_domain_needs_both if {
 	not list.allow with input as {"credentials": user, "facts": on_project("p1", ["reader"]), "target": query({"project_id": "p1", "domain_id": "d1"})} with data.common.operation_rules.actions as table
 	list.allow with input as {"credentials": user, "facts": on_project("p1", ["reader"]), "target": query({"project_id": "p1"})} with data.common.operation_rules.actions as table
+}
+
+# A credential delegated to one project does not reach the others through a
+# row of another service that counts the role everywhere.
+test_delegation_bounds_external_rows if {
+	extra := {"compute:server:show": [{"role": "reader", "on": "global"}]}
+	app := {"auth_type": "application_credential", "is_delegated": true, "delegated_project_id": "p1", "user_id": "u"}
+	data.common.operation.holds_action("compute:server:show", {"project_id": "p1"}) with input as {"credentials": app, "facts": held({"global": ["reader"]})} with data.common.operation_rules.extra as extra
+	not data.common.operation.holds_action("compute:server:show", {"project_id": "p2"}) with input as {"credentials": app, "facts": held({"global": ["reader"]})} with data.common.operation_rules.extra as extra
+	not data.common.operation.holds_action("compute:server:show", {}) with input as {"credentials": app, "facts": held({"global": ["reader"]})} with data.common.operation_rules.extra as extra
 }

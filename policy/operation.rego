@@ -28,14 +28,28 @@ held(rule, _) if {
 	input.credentials.user_id != ""
 }
 
-held(rule, _) if {
+held(rule, resource) if {
 	rule.on == "anywhere"
 	grant.anywhere(rule.role)
+	delegation_bound(rule, resource)
 }
 
-held(rule, _) if {
+held(rule, resource) if {
 	rule.on == "global"
 	grant.global(rule.role)
+	delegation_bound(rule, resource)
+}
+
+# A row of another service that counts a role on every resource would let a
+# credential delegated to one project reach the others. Under a delegation it
+# holds only on the project the delegation is bound to.
+delegation_bound(rule, _) if not rule.external
+
+delegation_bound(_, _) if not input.credentials.is_delegated
+
+delegation_bound(_, resource) if {
+	input.credentials.is_delegated
+	resource.project_id == input.credentials.delegated_project_id
 }
 
 held(rule, _) if {

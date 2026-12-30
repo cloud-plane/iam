@@ -36,7 +36,7 @@ default extra := {}
 external := {action: valid |
 	some action, rules in extra
 	not startswith(action, "identity:")
-	valid := [rule |
+	valid := [object.union(rule, {"external": true}) |
 		some rule in rules
 		_valid_row(rule)
 	]

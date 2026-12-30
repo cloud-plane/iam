@@ -75,6 +75,16 @@ impl RegorusPolicyEnforcer {
         names
     }
 
+    /// Whether the policy decides on facts. A policy that does not reads no
+    /// role, so nothing has to be loaded for it.
+    pub fn reads_facts(&self, policy_name: &str) -> bool {
+        self.policies
+            .load()
+            .entrypoints
+            .get(policy_name)
+            .is_none_or(|e| e.reads_facts)
+    }
+
     /// Whether the policy (`identity/role/show`) is loaded.
     pub fn contains(&self, policy_name: &str) -> bool {
         self.policies.load().contains(policy_name)
@@ -241,6 +251,10 @@ impl RegorusPolicyEnforcer {
 
 #[async_trait::async_trait]
 impl PolicyEnforcer for RegorusPolicyEnforcer {
+    fn uses_facts(&self, policy_name: &str) -> bool {
+        self.reads_facts(policy_name)
+    }
+
     async fn enforce(
         &self,
         policy_name: &'static str,

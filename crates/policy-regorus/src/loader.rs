@@ -57,6 +57,8 @@ pub(crate) struct Entrypoint {
     pub allow: regorus::CompiledPolicy,
     pub violation: Option<regorus::CompiledPolicy>,
     pub filters: Option<regorus::CompiledPolicy>,
+    /// The policy reaches `common.grant`, so it decides on facts.
+    pub reads_facts: bool,
 }
 
 /// A compiled, immutable set of policies.
@@ -76,6 +78,26 @@ pub(crate) struct SourceFile {
     /// The module defines a top-level `allow` rule.
     pub is_entrypoint: bool,
     pub is_test: bool,
+    /// Packages the module imports (`common.grant`).
+    pub imports: Vec<String>,
+}
+
+/// Whether the package reaches `common.grant` through its imports.
+fn reaches_grant(package: &str, files: &[SourceFile]) -> bool {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut todo = vec![package];
+    while let Some(next) = todo.pop() {
+        if !seen.insert(next) {
+            continue;
+        }
+        if next == "common.grant" {
+            return true;
+        }
+        for f in files.iter().filter(|f| f.package == next) {
+            todo.extend(f.imports.iter().map(String::as_str));
+        }
+    }
+    false
 }
 
 impl PolicySet {
@@ -115,7 +137,8 @@ impl PolicySet {
                 helpers.iter().copied().chain(modules.iter().copied()),
             )?;
             let declares = |rule: &str| modules.iter().any(|f| f.rules.contains(rule));
-            let ep = compile_entrypoint(package, engine, declares)?;
+            let mut ep = compile_entrypoint(package, engine, declares)?;
+            ep.reads_facts = reaches_grant(package, &files);
             entrypoints.insert(package.replace('.', "/"), ep);
         }
         debug!(count = entrypoints.len(), "compiled policy entrypoints");
@@ -172,6 +195,7 @@ fn compile_entrypoint(
         allow,
         violation,
         filters,
+        reads_facts: true,
     })
 }
 
@@ -251,6 +275,11 @@ pub(crate) fn scan(dir: &Path) -> Result<Vec<SourceFile>, RegorusError> {
                     rules,
                     is_entrypoint,
                     is_test,
+                    imports: src
+                        .lines()
+                        .filter_map(|l| l.strip_prefix("import data."))
+                        .map(|i| i.split_whitespace().next().unwrap_or_default().to_string())
+                        .collect(),
                 });
             }
         }

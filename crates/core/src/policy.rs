@@ -261,6 +261,13 @@ pub trait PolicyEnforcer: Send + Sync {
         Err(PolicyError::Dummy)
     }
 
+    /// Whether the policy decides on facts. An enforcer that cannot tell says
+    /// yes; one that can lets a caller skip loading the roles for a policy
+    /// that reads none.
+    fn uses_facts(&self, _policy_name: &str) -> bool {
+        true
+    }
+
     /// Performs a health check of the policy enforcer.
     ///
     /// # Returns
@@ -656,7 +663,14 @@ pub struct PolicyEvaluationResult {
     /// leaves the listing as asked (the caller may see every domain); `None`
     /// means the policy sets nothing and the handler limits the listing to the
     /// domain of the caller.
-    #[serde(default)]
+    ///
+    /// An older bundle answers with the boolean `can_see_other_domain_resources`:
+    /// `true` reads as no filter and `false` as none set.
+    #[serde(
+        default,
+        alias = "can_see_other_domain_resources",
+        deserialize_with = "filters_or_legacy_flag"
+    )]
     pub filters: Option<serde_json::Map<String, Value>>,
     /// List of violations.
     #[serde(rename = "violation")]
@@ -1515,5 +1529,45 @@ mod tests {
             api_err,
             openstack_keystone_api_types::error::KeystoneApiError::InternalError(_)
         ));
+    }
+}
+
+fn filters_or_legacy_flag<'de, D>(
+    deserializer: D,
+) -> Result<Option<serde_json::Map<String, Value>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    match Option::<Value>::deserialize(deserializer)? {
+        Some(Value::Object(map)) => Ok(Some(map)),
+        Some(Value::Bool(true)) => Ok(Some(serde_json::Map::new())),
+        None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(None),
+        Some(other) => Err(serde::de::Error::custom(format!(
+            "filters must be an object, got {other}"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod filters_compat_tests {
+    use super::*;
+
+    #[test]
+    fn test_filters_and_the_legacy_flag() {
+        let read = |v: Value| serde_json::from_value::<PolicyEvaluationResult>(v).unwrap();
+        assert_eq!(None, read(serde_json::json!({"allow": true})).filters);
+        assert_eq!(
+            Some(serde_json::Map::new()),
+            read(serde_json::json!({"allow": true, "can_see_other_domain_resources": true}))
+                .filters
+        );
+        assert_eq!(
+            None,
+            read(serde_json::json!({"allow": true, "can_see_other_domain_resources": false}))
+                .filters
+        );
+        let f = read(serde_json::json!({"allow": true, "filters": {"domain_id": "d"}})).filters;
+        assert_eq!(Some("d"), f.as_ref().and_then(|f| f["domain_id"].as_str()));
     }
 }

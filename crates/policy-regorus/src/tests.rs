@@ -839,6 +839,13 @@ fn test_decisions_equal_those_of_the_old_tree() {
             credentials.push(base(json!({
                 "roles": roles, "project_id": "p", "project_domain_id": "d", "system": null,
             })));
+            // Scope in a domain other than the one of the user.
+            credentials.push(base(
+                json!({"roles": roles, "domain_id": "other", "system": null}),
+            ));
+            credentials.push(base(json!({
+                "roles": roles, "project_id": "p", "project_domain_id": "other", "system": null,
+            })));
         }
     }
     credentials.push(json!({"is_admin": true, "roles": [], "user_id": "u1",
@@ -948,5 +955,110 @@ fn test_decisions_equal_those_of_the_old_tree() {
             .map(|(n, d)| format!("{n}\n  {}", d.join("\n  ")))
             .collect::<Vec<_>>()
             .join("\n")
+    );
+}
+
+/// A policy reads facts exactly when it reaches `common.grant`.
+#[test]
+fn test_reads_facts_follows_the_imports() {
+    let enforcer = enforcer();
+    let (with, without): (Vec<_>, Vec<_>) = enforcer
+        .policy_names()
+        .into_iter()
+        .partition(|n| enforcer.reads_facts(n));
+    assert!(with.iter().any(|n| n == "identity/role/show"), "{with:?}");
+    assert!(!without.is_empty(), "every policy reads facts");
+    // Those that do not may not name a role or facts at all.
+    for name in &without {
+        let path = format!("{}/../../policy/{}.rego", env!("CARGO_MANIFEST_DIR"), name);
+        if let Ok(src) = std::fs::read_to_string(&path) {
+            assert!(!src.contains("input.facts"), "{name}");
+        }
+    }
+}
+
+/// The files that still match the resource against the scope of the token
+/// (`input.credentials.domain_id`, `.project_id`, `.project_domain_id`), and how
+/// often. For a token without a scope these are null, so such a rule never
+/// matches and fails closed, but the place of a resource belongs in the facts
+/// (`grant.domain(role, id)`). A file may not read more than listed and a new
+/// file may not read them; convert a file, then lower its number.
+const SCOPE_READS: &[(&str, usize)] = &[
+    ("api_key/common.rego", 2),
+    ("assignment/common.rego", 28),
+    ("auth_plugin/identity_link/create.rego", 2),
+    ("auth_plugin/identity_link/delete.rego", 2),
+    ("credential/common.rego", 1),
+    ("credential/show.rego", 1),
+    ("federation/common.rego", 4),
+    ("identity/user/list.rego", 1),
+    ("identity/user/update.rego", 1),
+    ("identity_domain.rego", 7),
+    ("identity_role.rego", 2),
+    ("invitation/common.rego", 2),
+    ("limit/list.rego", 2),
+    ("limit/model.rego", 2),
+    ("limit/show.rego", 6),
+    ("mapping/common.rego", 2),
+    ("oauth2/client/common.rego", 2),
+    ("oauth2/revocation/create.rego", 2),
+    ("oauth2/session/list.rego", 2),
+    ("oauth2/session/show.rego", 2),
+    ("oauth2/settings/common.rego", 2),
+    ("registered_limit/list.rego", 2),
+    ("registered_limit/show.rego", 2),
+    ("resource/domain/show.rego", 1),
+    ("resource/project/tag/common.rego", 3),
+    ("scim_realm/disable.rego", 1),
+    ("scim_realm/purge.rego", 1),
+    ("service_grant/common.rego", 3),
+    ("token/common.rego", 2),
+    ("trust/common.rego", 1),
+];
+
+#[test]
+fn test_policies_do_not_read_the_scope_of_the_token_more() {
+    let policy_dir = policy_dir();
+    let needles = [
+        "input.credentials.domain_id",
+        "input.credentials.project_id",
+        "input.credentials.project_domain_id",
+    ];
+    let mut more = Vec::new();
+    for f in scan(&policy_dir)
+        .unwrap()
+        .into_iter()
+        .filter(|f| !f.is_test)
+    {
+        let source = std::fs::read_to_string(&f.path).unwrap();
+        let count: usize = needles
+            .iter()
+            .map(|needle| {
+                source
+                    .match_indices(needle)
+                    .filter(|(at, _)| {
+                        !source[at + needle.len()..]
+                            .starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                    })
+                    .count()
+            })
+            .sum();
+        let name = f
+            .path
+            .strip_prefix(&policy_dir)
+            .unwrap_or(&f.path)
+            .to_string_lossy()
+            .into_owned();
+        let allowed = SCOPE_READS
+            .iter()
+            .find(|(p, _)| *p == name)
+            .map_or(0, |(_, n)| *n);
+        if count > allowed {
+            more.push(format!("{name}: {count} > {allowed}"));
+        }
+    }
+    assert!(
+        more.is_empty(),
+        "ask the facts through `common.grant`, not the scope of the token: {more:?}"
     );
 }

@@ -143,7 +143,8 @@ impl PolicyEnforcer for ScopelessFacts {
         target: Value,
         existing: Option<Value>,
     ) -> Result<PolicyEvaluationResult, PolicyError> {
-        if !is_scopeless_token(credentials) {
+        // A policy that reads no facts needs no role lookup.
+        if !is_scopeless_token(credentials) || !self.inner.uses_facts(policy_name) {
             return self
                 .inner
                 .enforce(policy_name, credentials, target, existing)
@@ -185,6 +186,10 @@ impl PolicyEnforcer for ScopelessFacts {
         let existing = existing.map(serde_json::to_value).transpose()?;
         self.enforce(policy_name, credentials, target, existing)
             .await
+    }
+
+    fn uses_facts(&self, policy_name: &str) -> bool {
+        self.inner.uses_facts(policy_name)
     }
 
     async fn enforce_with_facts(
