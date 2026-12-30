@@ -42,6 +42,43 @@ pub mod tests {
     use crate::policy::{MockPolicy, PolicyError, PolicyEvaluationResult};
     use crate::provider::ProviderBuilder;
 
+    /// A user's own `openstack:api` token: unscoped and role-free.
+    pub fn test_fixture_scopeless() -> ValidatedSecurityContext {
+        let user = openstack_keystone_core_types::identity::UserResponseBuilder::default()
+            .id("uid")
+            .domain_id("domain_id")
+            .enabled(true)
+            .name("testuser")
+            .build()
+            .unwrap();
+        let sc = SecurityContext::test_build()
+            .authentication_context(AuthenticationContext::OAuth2AccessToken {
+                scopes: vec!["openstack:api".to_string()],
+            })
+            .principal(PrincipalInfo {
+                identity: IdentityInfo::User(
+                    UserIdentityInfoBuilder::default()
+                        .user_id("uid")
+                        .user(user)
+                        .user_domain(openstack_keystone_core_types::resource::DomainRef {
+                            id: "domain_id".to_string(),
+                            name: "domain_name".to_string(),
+                            enabled: true,
+                        })
+                        .build()
+                        .unwrap(),
+                ),
+            })
+            .authorization(
+                AuthzInfoBuilder::default()
+                    .scope(ScopeInfo::Unscoped)
+                    .build()
+                    .unwrap(),
+            )
+            .build();
+        ValidatedSecurityContext::test_new(sc)
+    }
+
     /// Build a project-scoped ValidatedSecurityContext with admin role for unit
     /// tests.
     ///
@@ -269,6 +306,16 @@ pub mod tests {
             });
 
         policy_enforcer_mock
+            .expect_enforce_with_facts()
+            .returning(move |_, _, _, _, _| {
+                if policy_allow {
+                    Ok(PolicyEvaluationResult::allowed())
+                } else {
+                    Err(PolicyError::Forbidden(PolicyEvaluationResult::forbidden()))
+                }
+            });
+
+        policy_enforcer_mock
             .expect_health_check()
             .returning(|| Ok(()));
 
@@ -346,6 +393,18 @@ pub mod tests {
 
     #[async_trait::async_trait]
     impl crate::policy::PolicyEnforcer for CapturingPolicy {
+        async fn enforce_with_facts(
+            &self,
+            policy_name: &'static str,
+            credentials: &ValidatedSecurityContext,
+            _facts: &crate::policy_grants::Facts,
+            target: serde_json::Value,
+            existing: Option<serde_json::Value>,
+        ) -> Result<PolicyEvaluationResult, PolicyError> {
+            self.enforce(policy_name, credentials, target, existing)
+                .await
+        }
+
         async fn enforce(
             &self,
             policy_name: &'static str,

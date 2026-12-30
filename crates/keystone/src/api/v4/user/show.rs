@@ -19,12 +19,13 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::policy_grants::Place;
 
 use super::types::{User, UserResponse};
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::with_self_link;
 use crate::api::error::KeystoneApiError;
+use crate::api::target::enforce_existing;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -41,7 +42,10 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[tracing::instrument(name = "api::user_get", level = "debug", skip(state))]
 pub(super) async fn show(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     OriginalUri(original_url): OriginalUri,
     Path(user_id): Path<String>,
     State(state): State<ServiceState>,
@@ -52,15 +56,17 @@ pub(super) async fn show(
         .get_user(&ExecutionContext::from_auth(&state, &user_auth), &user_id)
         .await?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/user/show",
-            &user_auth,
-            &serde_json::Value::Null,
-            Some(&policy_object!({"user": current})),
-        )
-        .await?;
+    enforce_existing(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        current
+            .as_ref()
+            .map(|user| Place::Domain(user.domain_id.clone())),
+        "identity/user/show",
+        serde_json::json!({"user": current}),
+    )
+    .await?;
 
     match current {
         Some(current) => Ok((

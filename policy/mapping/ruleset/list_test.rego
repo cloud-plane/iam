@@ -4,12 +4,12 @@ import data.identity.mapping.ruleset.list
 
 test_allowed_admin if {
 	list.allow with input as {"credentials": {"roles": ["admin"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d2"}}}
-	list.can_see_other_domain_resources with input as {"credentials": {"roles": ["admin"]}}
+	list.filters == {} with input as {"credentials": {"roles": ["admin"]}, "facts": {"system": [], "domains": {}, "projects": {}, "anywhere": ["admin"]}, "target": {"mapping": {}}}
 }
 
 test_allowed_is_admin if {
 	list.allow with input as {"credentials": {"is_admin": true}, "target": {"mapping": {"domain_id": "d2"}}}
-	list.can_see_other_domain_resources with input as {"credentials": {"is_admin": true}}
+	list.filters == {} with input as {"credentials": {"is_admin": true}, "target": {"mapping": {}}}
 }
 
 test_allowed_reader_own if {

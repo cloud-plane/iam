@@ -5,6 +5,7 @@
 # description: Policy for listing mapping rulesets
 package identity.mapping.ruleset.list
 
+import data.common.list_filters
 import data.common.mapping as mapping_common
 
 # List MappingRuleSets.
@@ -17,21 +18,11 @@ import data.common.mapping as mapping_common
 #
 # The `input.existing` is null.
 #
-# can_see_other_domain_resources indicates to the handler whether the caller
-# is allowed to query rulesets belonging to other domains.
+# `filters` tells the handler what the listing is limited to: the domain of the
+# caller unless it may look at other domains (`common.list_filters`).
 default allow := false
 
-default can_see_other_domain_resources := false
-
-can_see_other_domain_resources if {
-	"admin" in input.credentials.roles
-	true
-}
-
-can_see_other_domain_resources if {
-	input.credentials.is_admin
-	true
-}
+filters := list_filters.own_domain("mapping")
 
 allow if {
 	"admin" in input.credentials.roles

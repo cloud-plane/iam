@@ -199,7 +199,7 @@ fn test_rego_test_suites_pass() {
             .chain(
                 files
                     .iter()
-                    .filter(|f| !f.is_test && imported.contains(f.package.as_str())),
+                    .filter(|f| imported.contains(f.package.as_str())),
             )
             .chain(tests.iter().copied())
             .filter(|f| seen.insert(f.path.clone()))
@@ -250,7 +250,7 @@ fn dump_decisions() {
                 Ok(r) => json!({
                     "allow": r.allow,
                     "violation": r.violations,
-                    "can_see_other_domain_resources": r.can_see_other_domain_resources,
+                    "filters": r.filters,
                 }),
                 Err(err) => {
                     eprintln!("ERROR {name}: {err:?}");
@@ -283,11 +283,7 @@ mod loader {
         );
         let set = PolicySet::load(dir.path()).unwrap();
         assert!(set.entrypoints["p/a"].violation.is_some());
-        assert!(
-            set.entrypoints["p/a"]
-                .can_see_other_domain_resources
-                .is_none()
-        );
+        assert!(set.entrypoints["p/a"].filters.is_none());
     }
 
     #[test]
@@ -632,4 +628,78 @@ async fn test_policies_behave_as_their_account_access_declares() {
         .map(|(name, _)| name.as_str())
         .collect();
     assert_eq!(refused, protected);
+}
+
+/// A handler that passes no facts still gets a decision for a scoped
+/// token: they are derived from the roles of its scope.
+#[tokio::test]
+async fn test_scoped_token_decides_on_facts_of_its_scope() {
+    use openstack_keystone_core::policy::PolicyEnforcer;
+    let e = enforcer();
+    let manager = bound_user(
+        AuthenticationContext::Password,
+        ScopeInfo::Domain(DomainRef {
+            id: "d".into(),
+            name: "d".into(),
+            enabled: true,
+        }),
+        &["manager"],
+    );
+    let allowed = async |domain: &str| {
+        e.enforce(
+            "identity/user/create",
+            &manager,
+            json!({"user": {"domain_id": domain}}),
+            None,
+        )
+        .await
+        .is_ok()
+    };
+    assert!(allowed("d").await);
+    assert!(!allowed("other").await);
+}
+
+/// Policies decide on `input.facts` (`common.grant`), not on the roles of the
+/// token. A rule reading `input.credentials.roles` or `.system` matches nothing
+/// for a token without a scope, and a rule written as an exception to one fails
+/// open there. The files still reading them are listed in
+/// `legacy_role_readers.txt`; the list only shrinks. A new policy asks
+/// `common.grant`.
+#[test]
+fn test_policies_do_not_read_the_roles_of_the_token() {
+    let listed: std::collections::BTreeSet<String> = include_str!("../legacy_role_readers.txt")
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let root = policy_dir();
+    let reading: std::collections::BTreeSet<String> = scan(&root)
+        .unwrap()
+        .into_iter()
+        .filter(|f| !f.is_test)
+        .filter(|f| {
+            let source = std::fs::read_to_string(&f.path).unwrap();
+            ["input.credentials.roles", "input.credentials.system"]
+                .iter()
+                .any(|needle| {
+                    source.match_indices(needle).any(|(at, _)| {
+                        !source[at + needle.len()..]
+                            .starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                    })
+                })
+        })
+        .map(|f| {
+            let rel = f.path.strip_prefix(root.parent().unwrap()).unwrap();
+            rel.to_string_lossy().into_owned()
+        })
+        .collect();
+    let new: Vec<_> = reading.difference(&listed).collect();
+    assert!(
+        new.is_empty(),
+        "decide on `input.facts` through `common.grant`: {new:?}"
+    );
+    let converted: Vec<_> = listed.difference(&reading).collect();
+    assert!(
+        converted.is_empty(),
+        "no longer read the roles of the token, remove from legacy_role_readers.txt: {converted:?}"
+    );
 }

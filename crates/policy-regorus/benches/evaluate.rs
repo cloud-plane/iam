@@ -152,13 +152,19 @@ fn bench(c: &mut Criterion) {
 
 /// The complete flow a handler pays through the [`PolicyEnforcer`] trait:
 /// credentials conversion, delegation pre-check, input serialization, parse,
-/// evaluation and result handling. Current layout only: the layout comparison
-/// is the engine level above.
+/// evaluation and result handling.
 ///
 /// `enforce` takes owned `serde_json` trees (what the mock and the HTTP
-/// enforcer need), `enforce_serialized` borrows the caller's objects.
+/// enforcer need), `enforce_serialized` borrows the caller's objects. Each
+/// layout decides with the same code; only piloted policies declare `grants`.
 fn bench_trait(c: &mut Criterion) {
-    let enforcer = RegorusPolicyEnforcer::new(&current_dir()).expect("policies compile");
+    for (layout, dir) in layouts() {
+        bench_enforce(c, layout, &dir);
+    }
+}
+
+fn bench_enforce(c: &mut Criterion, layout: &str, dir: &Path) {
+    let enforcer = RegorusPolicyEnforcer::new(dir).expect("policies compile");
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("runtime");
@@ -173,12 +179,14 @@ fn bench_trait(c: &mut Criterion) {
     }});
     let project = json!({"project": {"id": "project_id", "domain_id": "domain_id"}});
     let role = json!({"role": {"id": "r", "domain_id": "domain_id"}});
+    let user = json!({"user": {"id": "uid", "domain_id": "domain_id"}});
     let cases = [
         ("identity/auth/token/show", &token),
         ("identity/resource/project/show", &project),
         ("identity/role/show", &role),
+        ("identity/user/show", &user),
     ];
-    let mut g = c.benchmark_group("trait");
+    let mut g = c.benchmark_group(format!("trait-{layout}"));
     for (policy, existing) in cases {
         // A denial would measure the error path: fail loudly instead.
         rt.block_on(enforcer.enforce(policy, &vsc, json!(null), Some(existing.clone())))

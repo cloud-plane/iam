@@ -5,6 +5,7 @@
 # description: Policy for creating projects
 package identity.resource.project.create
 
+import data.common.grant
 import data.common.identity_domain
 import data.common.service_delegation
 
@@ -28,19 +29,18 @@ allow if {
 }
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	service_delegation.write_access
 }
 
 allow if {
-	"manager" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	grant.domain("manager", input.target.project.domain_id)
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "creating a project requires system admin or `manager` role in the domain scope."} if {
 	not input.credentials.is_admin
-	not "manager" in input.credentials.roles
+	not grant.anywhere("manager")
 	identity_domain.domain_matches_domain_scope
 }
 

@@ -56,7 +56,7 @@ pub enum RegorusError {
 pub(crate) struct Entrypoint {
     pub allow: regorus::CompiledPolicy,
     pub violation: Option<regorus::CompiledPolicy>,
-    pub can_see_other_domain_resources: Option<regorus::CompiledPolicy>,
+    pub filters: Option<regorus::CompiledPolicy>,
 }
 
 /// A compiled, immutable set of policies.
@@ -167,11 +167,11 @@ fn compile_entrypoint(
         }
     };
     let violation = optional("violation")?;
-    let can_see_other_domain_resources = optional("can_see_other_domain_resources")?;
+    let filters = optional("filters")?;
     Ok(Entrypoint {
         allow,
         violation,
-        can_see_other_domain_resources,
+        filters,
     })
 }
 

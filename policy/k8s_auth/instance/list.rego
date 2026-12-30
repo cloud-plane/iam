@@ -6,6 +6,7 @@
 package identity.k8s_auth.instance.list
 
 import data.common.identity_domain
+import data.common.list_filters
 
 # List k8s auth instances.
 #
@@ -17,9 +18,7 @@ import data.common.identity_domain
 #
 default allow := false
 
-can_see_other_domain_resources if {
-	"admin" in input.credentials.roles
-}
+filters := list_filters.own_domain("instance")
 
 allow if {
 	"admin" in input.credentials.roles

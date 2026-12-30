@@ -6,6 +6,7 @@
 package identity.federation.identity_provider.list
 
 import data.common.federation as common_federation
+import data.common.list_filters
 
 # List identity providers
 #
@@ -19,11 +20,7 @@ import data.common.federation as common_federation
 #
 default allow := false
 
-default can_see_other_domain_resources := false
-
-can_see_other_domain_resources if {
-	"admin" in input.credentials.roles
-}
+filters := list_filters.own_domain("identity_provider")
 
 allow if {
 	common_federation.own_idp

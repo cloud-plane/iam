@@ -19,7 +19,7 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::policy::{DomainFilter, policy_object};
 use validator::Validate;
 
 use openstack_keystone_core::auth::ExecutionContext;
@@ -71,12 +71,12 @@ pub(super) async fn list(
         .await?;
 
     let domain_id = if query.domain_id.as_ref().is_none() {
-        if !res.can_see_other_domain_resources.is_some_and(|x| x) {
-            user_auth.principal().domain_id()
-        } else {
+        match res.domain_filter() {
+            DomainFilter::Own => user_auth.principal().domain_id(),
+            DomainFilter::Domain(id) => Some(id),
             // User can see other domain's resources and query is empty - leave
             // it empty
-            None
+            DomainFilter::Any => None,
         }
     } else {
         // The policy is expected to verify whether the user is allowed to see

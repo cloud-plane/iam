@@ -11,6 +11,7 @@
 // limitations under the License.
 //
 // SPDX-License-Identifier: Apache-2.0
+use openstack_keystone_core::policy_grants::Facts;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -86,37 +87,7 @@ impl HttpPolicyEnforcer {
     }
 }
 
-#[async_trait::async_trait]
-impl PolicyEnforcer for HttpPolicyEnforcer {
-    /// Enforces a policy decision using OPA.
-    ///
-    /// # Parameters
-    /// * `policy_name` - The name of the policy to evaluate.
-    /// * `credentials` - The SecurityContext of the request.
-    /// * `target` - The object the action is acting upon (new object for
-    ///   create, patch for update, query params for list, `Value::Null` for
-    ///   show/delete).
-    /// * `existing` - The existing/stored object before the action (for update
-    ///   operations), or `None`.
-    ///
-    /// # Returns
-    /// A `Result` containing the `PolicyEvaluationResult`, or a `PolicyError`.
-    async fn enforce(
-        &self,
-        policy_name: &'static str,
-        credentials: &ValidatedSecurityContext,
-        target: Value,
-        existing: Option<Value>,
-    ) -> Result<PolicyEvaluationResult, PolicyError> {
-        self.enforce_serialized(
-            policy_name,
-            credentials,
-            &target,
-            existing.as_ref().map(|v| v as _),
-        )
-        .await
-    }
-
+impl HttpPolicyEnforcer {
     #[tracing::instrument(
         name = "policy.enforce",
         skip_all,
@@ -129,10 +100,11 @@ impl PolicyEnforcer for HttpPolicyEnforcer {
         err(Debug),
         level = Level::DEBUG
     )]
-    async fn enforce_serialized(
+    async fn decide(
         &self,
         policy_name: &'static str,
         credentials: &ValidatedSecurityContext,
+        facts: Option<&Facts>,
         target: &(dyn erased_serde::Serialize + Send + Sync),
         existing: Option<&(dyn erased_serde::Serialize + Send + Sync)>,
     ) -> Result<PolicyEvaluationResult, PolicyError> {
@@ -148,14 +120,17 @@ impl PolicyEnforcer for HttpPolicyEnforcer {
             // Convert SecurityContext into Credentials object that is passed to
             // OPA
             let creds: Credentials = credentials.try_into()?;
+            let bound = facts.is_none().then(|| Facts::bound(&creds));
+            let facts = facts.or(bound.as_ref());
+
+            debug!("checking policy decision with OPA using http");
+            let url = self.base_url.join(policy_name.as_ref())?;
             let input = PolicyInput {
+                facts,
                 credentials: &creds,
                 target,
                 existing,
             };
-
-            debug!("checking policy decision with OPA using http");
-            let url = self.base_url.join(policy_name.as_ref())?;
             // Separate span so a trace tells the OPA round trip apart from
             // building the input and handling the decision.
             let res: PolicyEvaluationResult = async {
@@ -197,6 +172,67 @@ impl PolicyEnforcer for HttpPolicyEnforcer {
         openstack_keystone_core::policy_metrics::record_decision("http", &result, elapsed);
 
         result
+    }
+}
+
+#[async_trait::async_trait]
+impl PolicyEnforcer for HttpPolicyEnforcer {
+    /// Enforces a policy decision using OPA.
+    ///
+    /// # Parameters
+    /// * `policy_name` - The name of the policy to evaluate.
+    /// * `credentials` - The SecurityContext of the request.
+    /// * `target` - The object the action is acting upon (new object for
+    ///   create, patch for update, query params for list, `Value::Null` for
+    ///   show/delete).
+    /// * `existing` - The existing/stored object before the action (for update
+    ///   operations), or `None`.
+    ///
+    /// # Returns
+    /// A `Result` containing the `PolicyEvaluationResult`, or a `PolicyError`.
+    async fn enforce(
+        &self,
+        policy_name: &'static str,
+        credentials: &ValidatedSecurityContext,
+        target: Value,
+        existing: Option<Value>,
+    ) -> Result<PolicyEvaluationResult, PolicyError> {
+        self.enforce_serialized(
+            policy_name,
+            credentials,
+            &target,
+            existing.as_ref().map(|v| v as _),
+        )
+        .await
+    }
+
+    async fn enforce_serialized(
+        &self,
+        policy_name: &'static str,
+        credentials: &ValidatedSecurityContext,
+        target: &(dyn erased_serde::Serialize + Send + Sync),
+        existing: Option<&(dyn erased_serde::Serialize + Send + Sync)>,
+    ) -> Result<PolicyEvaluationResult, PolicyError> {
+        self.decide(policy_name, credentials, None, target, existing)
+            .await
+    }
+
+    async fn enforce_with_facts(
+        &self,
+        policy_name: &'static str,
+        credentials: &ValidatedSecurityContext,
+        facts: &Facts,
+        target: Value,
+        existing: Option<Value>,
+    ) -> Result<PolicyEvaluationResult, PolicyError> {
+        self.decide(
+            policy_name,
+            credentials,
+            Some(facts),
+            &target,
+            existing.as_ref().map(|v| v as _),
+        )
+        .await
     }
 
     /// Performs a health check on the OPA server.

@@ -35,6 +35,7 @@ pub(crate) mod common;
 pub mod error;
 pub mod health;
 mod json_rejection;
+pub(crate) mod target;
 pub mod types;
 pub mod v3;
 pub mod v4;
@@ -128,7 +129,7 @@ pub(crate) mod tests {
     pub use openstack_keystone_core::api::tests::{
         get_capturing_state, get_capturing_state_with_config, get_mocked_state,
         get_mocked_state_with_config, get_state_with_mock_policy, get_state_with_policy,
-        test_fixture_scoped,
+        test_fixture_scoped, test_fixture_scopeless,
     };
 
     use std::net::SocketAddr;

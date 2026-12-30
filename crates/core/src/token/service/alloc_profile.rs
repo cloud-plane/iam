@@ -195,6 +195,7 @@ async fn run_stages(
     // features other crates of the workspace switch on.
     let (_, stats) = measure(|| {
         serde_json::to_string(&PolicyInput {
+            facts: None,
             credentials: &credentials,
             target: &Value::Null,
             existing: Some(&crate::policy_object!({"token": token_response})),

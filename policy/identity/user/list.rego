@@ -5,6 +5,7 @@
 # description: Policy for listing users
 package identity.user.list
 
+import data.common.grant
 import data.common.identity_domain
 
 # List users.
@@ -19,22 +20,17 @@ import data.common.identity_domain
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
-}
-
-allow if {
 	input.credentials.is_admin
 }
 
-allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
-}
+# The token roles of a scoped token, or the system roles without a scope.
+allow if grant.anywhere("admin")
 
-allow if {
-	"reader" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
-}
+allow if grant.system("reader")
+
+# `domain_id` is the filter the listing runs with: given by the caller, or
+# taken from `OpenStack-Target`.
+allow if grant.domain("reader", input.target.user.domain_id)
 
 #allow if {
 #  response := http.send({
@@ -49,13 +45,13 @@ allow if {
 #}
 
 violation contains {"field": "domain_id", "msg": "listing users in domain different to the domain scope requires `admin` role."} if {
-	not "admin" in input.credentials.roles
-	"manager" in input.credentials.roles
+	not grant.anywhere("admin")
+	grant.anywhere("manager")
 	not identity_domain.domain_matches_domain_scope
 }
 
 violation contains {"field": "domain_id", "msg": "listing users requires a reader role with the domain scope."} if {
-	not "admin" in input.credentials.roles
-	not "reader" in input.credentials.roles
+	not grant.anywhere("admin")
+	not grant.domain("reader", input.target.user.domain_id)
 	identity_domain.domain_matches_domain_scope
 }

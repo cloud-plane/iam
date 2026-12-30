@@ -25,6 +25,7 @@ use openstack_keystone_core::auth::ValidatedSecurityContext;
 use openstack_keystone_core::policy::{
     Credentials, PolicyEnforcer, PolicyError, PolicyEvaluationResult, PolicyInput, Violation,
 };
+use openstack_keystone_core::policy_grants::Facts;
 
 use crate::loader::{Entrypoint, PolicySet, RegorusError};
 
@@ -145,10 +146,18 @@ fn evaluate_entrypoint(
 ) -> Result<PolicyEvaluationResult, PolicyError> {
     // `allow` is `default false`; anything but an explicit `true` is a deny.
     let allow = matches!(eval_rule(&ep.allow, &input)?, regorus::Value::Bool(true));
-    let can_see_other_domain_resources = match &ep.can_see_other_domain_resources {
+    let filters = match &ep.filters {
         Some(p) => match eval_rule(p, &input)? {
-            regorus::Value::Bool(b) => Some(b),
-            _ => None,
+            regorus::Value::Undefined | regorus::Value::Null => None,
+            v => match serde_json::from_str::<Value>(
+                &v.to_json_str()
+                    .map_err(|e| PolicyError::Compilation(eyre_report(e)))?,
+            )? {
+                Value::Object(map) => Some(map),
+                // Anything but an object sets nothing: the handler limits
+                // the listing to the domain of the caller.
+                _ => None,
+            },
         },
         None => None,
     };
@@ -167,29 +176,12 @@ fn evaluate_entrypoint(
     };
     Ok(PolicyEvaluationResult {
         allow,
-        can_see_other_domain_resources,
+        filters,
         violations,
     })
 }
 
-#[async_trait::async_trait]
-impl PolicyEnforcer for RegorusPolicyEnforcer {
-    async fn enforce(
-        &self,
-        policy_name: &'static str,
-        credentials: &ValidatedSecurityContext,
-        target: Value,
-        existing: Option<Value>,
-    ) -> Result<PolicyEvaluationResult, PolicyError> {
-        self.enforce_serialized(
-            policy_name,
-            credentials,
-            &target,
-            existing.as_ref().map(|v| v as _),
-        )
-        .await
-    }
-
+impl RegorusPolicyEnforcer {
     #[tracing::instrument(
         name = "policy.enforce",
         skip_all,
@@ -197,10 +189,11 @@ impl PolicyEnforcer for RegorusPolicyEnforcer {
         err(Debug),
         level = Level::DEBUG
     )]
-    async fn enforce_serialized(
+    fn decide(
         &self,
         policy_name: &'static str,
         credentials: &ValidatedSecurityContext,
+        facts: Option<&Facts>,
         target: &(dyn erased_serde::Serialize + Send + Sync),
         existing: Option<&(dyn erased_serde::Serialize + Send + Sync)>,
     ) -> Result<PolicyEvaluationResult, PolicyError> {
@@ -211,7 +204,9 @@ impl PolicyEnforcer for RegorusPolicyEnforcer {
         // the same credentials, only the transport differs.
         let result: Result<PolicyEvaluationResult, PolicyError> = (|| {
             let creds: Credentials = credentials.try_into()?;
+            let bound = facts.is_none().then(|| Facts::bound(&creds));
             let input = serde_json::to_string(&PolicyInput {
+                facts: facts.or(bound.as_ref()),
                 credentials: &creds,
                 target,
                 existing,
@@ -234,6 +229,52 @@ impl PolicyEnforcer for RegorusPolicyEnforcer {
         span.record("duration_ms", elapsed.as_millis());
         openstack_keystone_core::policy_metrics::record_decision(TRANSPORT, &result, elapsed);
         result
+    }
+}
+
+#[async_trait::async_trait]
+impl PolicyEnforcer for RegorusPolicyEnforcer {
+    async fn enforce(
+        &self,
+        policy_name: &'static str,
+        credentials: &ValidatedSecurityContext,
+        target: Value,
+        existing: Option<Value>,
+    ) -> Result<PolicyEvaluationResult, PolicyError> {
+        self.enforce_serialized(
+            policy_name,
+            credentials,
+            &target,
+            existing.as_ref().map(|v| v as _),
+        )
+        .await
+    }
+
+    async fn enforce_serialized(
+        &self,
+        policy_name: &'static str,
+        credentials: &ValidatedSecurityContext,
+        target: &(dyn erased_serde::Serialize + Send + Sync),
+        existing: Option<&(dyn erased_serde::Serialize + Send + Sync)>,
+    ) -> Result<PolicyEvaluationResult, PolicyError> {
+        self.decide(policy_name, credentials, None, target, existing)
+    }
+
+    async fn enforce_with_facts(
+        &self,
+        policy_name: &'static str,
+        credentials: &ValidatedSecurityContext,
+        facts: &Facts,
+        target: Value,
+        existing: Option<Value>,
+    ) -> Result<PolicyEvaluationResult, PolicyError> {
+        self.decide(
+            policy_name,
+            credentials,
+            Some(facts),
+            &target,
+            existing.as_ref().map(|v| v as _),
+        )
     }
 
     async fn health_check(&self) -> Result<(), PolicyError> {

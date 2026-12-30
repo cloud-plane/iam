@@ -29,6 +29,7 @@ use openstack_keystone_core_types::trust::Trust;
 
 use crate::auth::ValidatedSecurityContext;
 use crate::error::BuilderError;
+use crate::policy_grants::Facts;
 
 /// Policy related error.
 #[derive(Debug, Error)]
@@ -192,6 +193,10 @@ pub struct PolicyInput<'a> {
     pub target: &'a (dyn erased_serde::Serialize + Send + Sync),
     /// The stored object before the action.
     pub existing: Option<&'a (dyn erased_serde::Serialize + Send + Sync)>,
+    /// The roles held where the resource sits, see
+    /// [`crate::policy_grants::load_facts`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facts: Option<&'a Facts>,
 }
 
 #[async_trait]
@@ -237,6 +242,19 @@ pub trait PolicyEnforcer: Send + Sync {
         let existing = existing.map(serde_json::to_value).transpose()?;
         self.enforce(policy_name, credentials, target, existing)
             .await
+    }
+
+    /// Like [`Self::enforce`], for a policy deciding on `facts`. An
+    /// enforcer that does not pass them on must refuse.
+    async fn enforce_with_facts(
+        &self,
+        _policy_name: &'static str,
+        _credentials: &ValidatedSecurityContext,
+        _facts: &Facts,
+        _target: Value,
+        _existing: Option<Value>,
+    ) -> Result<PolicyEvaluationResult, PolicyError> {
+        Err(PolicyError::Dummy)
     }
 
     /// Performs a health check of the policy enforcer.
@@ -285,6 +303,15 @@ mock! {
             existing: Option<Value>
         ) -> Result<PolicyEvaluationResult, PolicyError>;
 
+        async fn enforce_with_facts(
+            &self,
+            policy_name: &'static str,
+            credentials: &ValidatedSecurityContext,
+            facts: &Facts,
+            target: Value,
+            existing: Option<Value>
+        ) -> Result<PolicyEvaluationResult, PolicyError>;
+
         async fn health_check(&self) -> Result<(), PolicyError>;
     }
 }
@@ -306,6 +333,12 @@ pub struct Credentials {
 
     /// User ID.
     pub user_id: String,
+
+    /// Domain the user belongs to, whatever the scope. `None` for a principal
+    /// without a domain (a workload).
+    #[builder(default)]
+    #[serde(default)]
+    pub user_domain_id: Option<String>,
 
     /// List of roles the principal has on the scope.
     #[builder(default)]
@@ -456,6 +489,9 @@ impl TryFrom<&ValidatedSecurityContext> for Credentials {
     fn try_from(sc: &ValidatedSecurityContext) -> Result<Self, Self::Error> {
         let mut builder = CredentialsBuilder::default();
         builder.user_id(sc.principal().get_user_id());
+        if let Some(domain_id) = sc.principal().domain_id() {
+            builder.user_domain_id(domain_id);
+        }
         builder.is_admin(sc.is_admin());
         builder.auth_type(sc.authentication_context().auth_type());
         builder.is_delegated(sc.authentication_context().is_delegated());
@@ -557,9 +593,12 @@ impl TryFrom<&ValidatedSecurityContext> for Credentials {
             }
             if !matches!(authz.scope, ScopeInfo::Unscoped) {
                 if let Some(roles) = &authz.effective_roles() {
+                    // A domain-specific role only bundles others by
+                    // implication; its name must not match a rule.
                     builder.roles(
                         roles
                             .iter()
+                            .filter(|role| role.domain_id.is_none())
                             .filter_map(|role| role.name.clone())
                             .collect::<Vec<_>>(),
                     );
@@ -605,12 +644,48 @@ pub struct OpaResponse {
 pub struct PolicyEvaluationResult {
     /// Whether the user is allowed to perform the request or not.
     pub allow: bool,
-    /// Whether the user is allowed to see resources of other domains.
+    /// Query parameters the policy sets for a listing, by name
+    /// (`{"domain_id": "..."}`).
+    ///
+    /// The policy decides on the query the caller sent and on the grants it
+    /// holds, and says here what the listing is limited to. An empty object
+    /// leaves the listing as asked (the caller may see every domain); `None`
+    /// means the policy sets nothing and the handler limits the listing to the
+    /// domain of the caller.
     #[serde(default)]
-    pub can_see_other_domain_resources: Option<bool>,
+    pub filters: Option<serde_json::Map<String, Value>>,
     /// List of violations.
     #[serde(rename = "violation")]
     pub violations: Option<Vec<Violation>>,
+}
+
+/// What a listing is limited to by the policy, see
+/// [`PolicyEvaluationResult::filters`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DomainFilter {
+    /// The policy sets nothing: the listing covers every domain.
+    Any,
+    /// The listing is limited to the domain of the caller.
+    Own,
+    /// The listing is limited to the domain the policy names.
+    Domain(String),
+}
+
+impl PolicyEvaluationResult {
+    /// The domain a listing that names none is limited to.
+    ///
+    /// `None` from the policy limits the listing to the caller: a policy that
+    /// does not decide must not widen it.
+    pub fn domain_filter(&self) -> DomainFilter {
+        match &self.filters {
+            None => DomainFilter::Own,
+            Some(filters) => match filters.get("domain_id") {
+                Some(Value::String(id)) => DomainFilter::Domain(id.clone()),
+                Some(_) => DomainFilter::Own,
+                None => DomainFilter::Any,
+            },
+        }
+    }
 }
 
 impl std::fmt::Display for PolicyEvaluationResult {
@@ -667,7 +742,7 @@ impl PolicyEvaluationResult {
     pub fn allowed() -> Self {
         Self {
             allow: true,
-            can_see_other_domain_resources: None,
+            filters: None,
             violations: None,
         }
     }
@@ -680,7 +755,7 @@ impl PolicyEvaluationResult {
     pub fn allowed_admin() -> Self {
         Self {
             allow: true,
-            can_see_other_domain_resources: Some(true),
+            filters: Some(serde_json::Map::new()),
             violations: None,
         }
     }
@@ -693,7 +768,7 @@ impl PolicyEvaluationResult {
     pub fn forbidden() -> Self {
         Self {
             allow: false,
-            can_see_other_domain_resources: Some(false),
+            filters: None,
             violations: None,
         }
     }
@@ -795,6 +870,7 @@ mod tests {
 
         for existing in [Some(&existing), None] {
             let borrowed = serde_json::to_value(PolicyInput {
+                facts: None,
                 credentials: &creds,
                 target: &target,
                 existing: existing.map(|v| v as _),
@@ -807,6 +883,46 @@ mod tests {
             });
             assert_eq!(borrowed, expected);
         }
+    }
+
+    /// A domain-specific role never counts: it may carry the name of a global
+    /// one, such as `admin`.
+    #[test]
+    fn credentials_leave_out_domain_specific_roles() {
+        let authz = AuthzInfoBuilder::default()
+            .roles(vec![
+                RoleRef {
+                    id: "member".to_string(),
+                    name: Some("member".to_string()),
+                    domain_id: None,
+                },
+                RoleRef {
+                    id: "local-admin".to_string(),
+                    name: Some("admin".to_string()),
+                    domain_id: Some("domain_id".to_string()),
+                },
+            ])
+            .scope(ScopeInfo::System("all".to_string()))
+            .build()
+            .unwrap();
+        let result = AuthenticationResultBuilder::default()
+            .context(AuthenticationContext::Password)
+            .principal(PrincipalInfo {
+                identity: IdentityInfo::User(
+                    UserIdentityInfoBuilder::default()
+                        .user_id("user-1")
+                        .build()
+                        .unwrap(),
+                ),
+            })
+            .authorization(authz)
+            .build()
+            .unwrap();
+        let vsc = ValidatedSecurityContext::test_new(SecurityContext::try_from(result).unwrap());
+
+        let credentials = Credentials::try_from(&vsc).unwrap();
+
+        assert_eq!(credentials.roles, ["member"]);
     }
 
     #[test]
@@ -1307,14 +1423,14 @@ mod tests {
     fn policy_evaluation_result_valid_reflects_empty_violations() {
         let no_violations = PolicyEvaluationResult {
             allow: true,
-            can_see_other_domain_resources: None,
+            filters: None,
             violations: Some(vec![]),
         };
         assert!(no_violations.valid());
 
         let has_violations = PolicyEvaluationResult {
             allow: false,
-            can_see_other_domain_resources: None,
+            filters: None,
             violations: Some(vec![Violation {
                 msg: "denied".to_string(),
                 field: None,
@@ -1324,7 +1440,7 @@ mod tests {
 
         let never_evaluated = PolicyEvaluationResult {
             allow: false,
-            can_see_other_domain_resources: None,
+            filters: None,
             violations: None,
         };
         assert!(!never_evaluated.valid());
@@ -1336,14 +1452,14 @@ mod tests {
     fn policy_evaluation_result_allow_reflects_field() {
         let allowed = PolicyEvaluationResult {
             allow: true,
-            can_see_other_domain_resources: None,
+            filters: None,
             violations: None,
         };
         assert!(allowed.allow());
 
         let denied = PolicyEvaluationResult {
             allow: false,
-            can_see_other_domain_resources: None,
+            filters: None,
             violations: None,
         };
         assert!(!denied.allow());
@@ -1355,7 +1471,7 @@ mod tests {
     fn policy_evaluation_result_display_formats_violation_messages() {
         let result = PolicyEvaluationResult {
             allow: false,
-            can_see_other_domain_resources: None,
+            filters: None,
             violations: Some(vec![
                 Violation {
                     msg: "first".to_string(),
