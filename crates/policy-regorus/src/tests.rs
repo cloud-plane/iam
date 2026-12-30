@@ -653,10 +653,12 @@ async fn test_policies_behave_as_their_account_access_declares() {
     ])))
     .await;
 
-    // With the scope an application reaches what the user reaches.
-    assert_eq!(with, user);
+    // With the scope an application reaches what the user reaches, except
+    // what asks for a role on any resource: a token bound with
+    // `OpenStack-Target` counts only its system roles there.
+    assert!(with.is_subset(&user), "{:?}", with.difference(&user));
     // Without it, it is refused exactly what is declared as not open.
-    let refused: Vec<&str> = user.difference(&without).copied().collect();
+    let refused: Vec<&str> = with.difference(&without).copied().collect();
     let protected: Vec<&str> = declared
         .iter()
         .filter(|(_, class)| class.as_deref() != Some("open"))
