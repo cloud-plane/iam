@@ -50,9 +50,9 @@ credential_show_cases := [
 
 test_credential_show_account_access if {
 	every case in credential_show_cases {
-		credential_show.allow with input as case
-		not credential_show.allow with input as as_app(case, ["openstack:api"])
-		credential_show.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		credential_show.allow with input as test_facts.bound(case)
+		not credential_show.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		credential_show.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -65,9 +65,9 @@ credential_list_cases := [
 
 test_credential_list_account_access if {
 	every case in credential_list_cases {
-		credential_list.allow with input as case
-		not credential_list.allow with input as as_app(case, ["openstack:api"])
-		credential_list.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		credential_list.allow with input as test_facts.bound(case)
+		not credential_list.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		credential_list.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 

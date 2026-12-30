@@ -26,3 +26,5 @@ domain(role, id) if role in input.facts.domains[id]
 project(role, p) if role in input.facts.projects[p.id]
 
 any_on_project(p) if count(input.facts.projects[p.id]) > 0
+
+any_on_domain(id) if count(input.facts.domains[id]) > 0

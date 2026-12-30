@@ -104,6 +104,55 @@ fn resources(policy: &str) -> Vec<(Value, Value)> {
             .map(|q| (json!({"assignment": q}), Value::Null))
             .collect();
     }
+    match policy {
+        "identity/project/user/role/grant" => {
+            for project in &domains {
+                for role in &domains {
+                    for name in ["admin", "manager", "member", "other"] {
+                        out.push((
+                            json!({"user": {"id": "u2", "domain_id": "d2"},
+                                "project": {"id": "p1", "domain_id": project},
+                                "role": {"domain_id": role, "name": name}}),
+                            Value::Null,
+                        ));
+                    }
+                }
+            }
+            return out;
+        }
+        "identity/token/token_restriction/create" => {
+            for d in &domains {
+                for user in [json!("u1"), json!("u2"), Value::Null] {
+                    out.push((
+                        json!({"restriction": {"domain_id": d, "user_id": user}}),
+                        Value::Null,
+                    ));
+                }
+            }
+            return out;
+        }
+        "identity/credential/show" => {
+            for user in ["u1", "u2"] {
+                for project in [json!("p1"), json!("p2"), Value::Null] {
+                    out.push((
+                        Value::Null,
+                        json!({"credential": {"user_id": user, "project_id": project}}),
+                    ));
+                }
+            }
+            return out;
+        }
+        "identity/credential/list" => {
+            return [json!("u1"), json!("u2"), Value::Null]
+                .into_iter()
+                .map(|user| (json!({"credential": {"user_id": user}}), Value::Null))
+                .collect();
+        }
+        "identity/role/imply_rule/create" => {
+            return vec![(json!({"role_imply_rule": {}}), Value::Null)];
+        }
+        _ => {}
+    }
     for d in &domains {
         match policy {
             "identity/resource/project/list" | "identity/resource/project/create" => {
@@ -150,6 +199,15 @@ fn resources(policy: &str) -> Vec<(Value, Value)> {
     out
 }
 
+/// Policies converted in the live tree only.
+const FACTS_ONLY: [&str; 5] = [
+    "identity/project/user/role/grant",
+    "identity/token/token_restriction/create",
+    "identity/credential/show",
+    "identity/credential/list",
+    "identity/role/imply_rule/create",
+];
+
 fn messages(v: Option<Vec<Violation>>) -> BTreeSet<String> {
     v.unwrap_or_default().into_iter().map(|v| v.msg).collect()
 }
@@ -192,7 +250,7 @@ fn overlay(from: &Path, to: &Path) -> Result<()> {
 #[ignore = "needs OLD_POLICY_DIR with the origin/main policy tree"]
 fn live_policies_decide_as_before() -> Result<()> {
     let new_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../policy");
-    compare(&new_dir)
+    compare(&new_dir, &FACTS_ONLY)
 }
 
 #[test]
@@ -204,10 +262,10 @@ fn data_policies_decide_as_before() -> Result<()> {
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data_policy"),
         dir.path(),
     )?;
-    compare(dir.path())
+    compare(dir.path(), &[])
 }
 
-fn compare(new_dir: &Path) -> Result<()> {
+fn compare(new_dir: &Path, extra: &[&str]) -> Result<()> {
     let old_dir = PathBuf::from(std::env::var("OLD_POLICY_DIR")?);
     let old = RegorusPolicyEnforcer::new(&old_dir)?;
     let new = RegorusPolicyEnforcer::new(new_dir)?;
@@ -220,7 +278,8 @@ fn compare(new_dir: &Path) -> Result<()> {
         .flat_map(|r| {
             ["show", "list", "create", "update", "delete"].map(|op| format!("identity/{r}/{op}"))
         })
-        .chain(["identity/assignment/list".to_string()]);
+        .chain(["identity/assignment/list".to_string()])
+        .chain(extra.iter().map(|p| p.to_string()));
     for policy in policies {
         for c in &creds {
             let mut new_creds = c.clone();

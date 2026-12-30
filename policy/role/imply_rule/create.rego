@@ -6,6 +6,7 @@
 # description: Policy for creating a role imply rule
 package identity.role.imply_rule.create
 
+import data.common.grant
 import data.common.service_delegation
 
 # Create role imply rule.
@@ -21,7 +22,7 @@ default allow := false
 # METADATA
 # description: "`Admin` role is allowed"
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	service_delegation.write_access
 }
 
@@ -33,7 +34,7 @@ allow if {
 }
 
 violation contains {"field": "", "msg": "creating a role imply rule requires `admin` role."} if {
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 }
 

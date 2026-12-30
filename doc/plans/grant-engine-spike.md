@@ -9,6 +9,8 @@ All converted policies decide on `input.facts`:
 - `identity/user`: list, show, create, update, delete
 - `identity/resource/project`: list, show, create, update, delete
 - `identity/assignment/list`
+- `identity/project/user/role/grant`, `identity/token/token_restriction/create`,
+  `identity/credential/{show,list}`, `identity/role/imply_rule/create`
 
 An enforcer called without facts derives them from the roles of the token scope
 (`Facts::bound`), so handlers are unchanged. Only user list loads facts for a
@@ -58,6 +60,36 @@ authentication with project scope is 0.4 to 0.5 ms.
 Open: only the user list and show handlers load facts (the others get bound facts); direct action
 grants have no storage; custom operator policies reading `credentials.roles`;
 external OPA not measured.
+
+## Corner-case shapes
+
+Policies only: no new Rust, no new `input.facts` key, one helper
+(`grant.any_on_domain`, used by a denial message). Handlers are unchanged, so
+these still get bound facts. Decisions and messages equal `main`
+(`live_policies_decide_as_before`); scope-less rules are pinned in
+`policy/scopeless_shapes_test.rego`.
+
+| policy | without a scope |
+|---|---|
+| project role grant | system `admin`, or `manager` on the domain of the project, the role being global or of that domain |
+| token restriction create | system `admin`, `manager` on the domain of the restriction, or `member` on the system for the own user |
+| credential show, list | system `admin` or `reader`; owner rules need no role |
+| role imply rule create | system `admin` |
+
+- **A role without a place** (`member` in token restriction create) has no
+  natural scope-less reading. `anywhere` keeps scoped decisions and leaves
+  only a system `member`, which is of little use. The rule needs a place, or
+  no role at all: a policy decision.
+- Delegation checks stay on `input.credentials`
+  (`delegated_project_id`), next to the facts, unchanged.
+
+Seen on `main`, kept as is:
+
+- The `member` rule of token restriction create does not look at the domain of
+  the restriction, so it allows a foreign `domain_id` and any `role_ids`. No
+  path was found that issues a token from a restriction a user picks.
+- Project role grant (and revoke) do not check the domain of the user, check
+  and list do.
 
 ## `OpenStack-Target` and lists: user list
 
