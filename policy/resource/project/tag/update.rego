@@ -5,6 +5,7 @@
 # description: Policy for updating (replacing or adding) project tags
 package identity.resource.project.tag.update
 
+import data.common.grant
 import data.common.identity_domain
 import data.common.service_delegation
 
@@ -24,19 +25,18 @@ allow if {
 }
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	service_delegation.write_access
 }
 
 allow if {
-	"manager" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	identity_domain.holds_on_domain("manager")
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "updating the tags of a project requires system admin or `manager` role in the domain scope."} if {
 	not input.credentials.is_admin
-	not "manager" in input.credentials.roles
+	not grant.anywhere("manager")
 	identity_domain.domain_matches_domain_scope
 }
 

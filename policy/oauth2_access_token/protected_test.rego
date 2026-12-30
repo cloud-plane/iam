@@ -80,9 +80,9 @@ credential_create_cases := [
 
 test_credential_create_account_access if {
 	every case in credential_create_cases {
-		credential_create.allow with input as case
-		not credential_create.allow with input as as_app(case, ["openstack:api"])
-		credential_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		credential_create.allow with input as test_facts.bound(case)
+		not credential_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		credential_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -94,9 +94,9 @@ credential_update_cases := [
 
 test_credential_update_account_access if {
 	every case in credential_update_cases {
-		credential_update.allow with input as case
-		not credential_update.allow with input as as_app(case, ["openstack:api"])
-		credential_update.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		credential_update.allow with input as test_facts.bound(case)
+		not credential_update.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		credential_update.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -108,9 +108,9 @@ os_ec2_create_credential_cases := [
 
 test_os_ec2_create_credential_account_access if {
 	every case in os_ec2_create_credential_cases {
-		os_ec2_create_credential.allow with input as case
-		not os_ec2_create_credential.allow with input as as_app(case, ["openstack:api"])
-		os_ec2_create_credential.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		os_ec2_create_credential.allow with input as test_facts.bound(case)
+		not os_ec2_create_credential.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		os_ec2_create_credential.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -123,9 +123,9 @@ os_ec2_read_credential_cases := [
 
 test_os_ec2_read_credential_account_access if {
 	every case in os_ec2_read_credential_cases {
-		os_ec2_read_credential.allow with input as case
-		not os_ec2_read_credential.allow with input as as_app(case, ["openstack:api"])
-		os_ec2_read_credential.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		os_ec2_read_credential.allow with input as test_facts.bound(case)
+		not os_ec2_read_credential.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		os_ec2_read_credential.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -137,9 +137,9 @@ user_passkey_register_start_cases := [
 
 test_user_passkey_register_start_account_access if {
 	every case in user_passkey_register_start_cases {
-		user_passkey_register_start.allow with input as case
-		not user_passkey_register_start.allow with input as as_app(case, ["openstack:api"])
-		user_passkey_register_start.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		user_passkey_register_start.allow with input as test_facts.bound(case)
+		not user_passkey_register_start.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		user_passkey_register_start.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -151,9 +151,9 @@ user_passkey_register_finish_cases := [
 
 test_user_passkey_register_finish_account_access if {
 	every case in user_passkey_register_finish_cases {
-		user_passkey_register_finish.allow with input as case
-		not user_passkey_register_finish.allow with input as as_app(case, ["openstack:api"])
-		user_passkey_register_finish.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		user_passkey_register_finish.allow with input as test_facts.bound(case)
+		not user_passkey_register_finish.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		user_passkey_register_finish.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -161,9 +161,9 @@ user_application_credential_create_cases := [{"credentials": {"roles": [], "user
 
 test_user_application_credential_create_account_access if {
 	every case in user_application_credential_create_cases {
-		user_application_credential_create.allow with input as case
-		not user_application_credential_create.allow with input as as_app(case, ["openstack:api"])
-		user_application_credential_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		user_application_credential_create.allow with input as test_facts.bound(case)
+		not user_application_credential_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		user_application_credential_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -175,9 +175,9 @@ api_key_create_cases := [
 
 test_api_key_create_account_access if {
 	every case in api_key_create_cases {
-		api_key_create.allow with input as case
-		not api_key_create.allow with input as as_app(case, ["openstack:api"])
-		api_key_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		api_key_create.allow with input as test_facts.bound(case)
+		not api_key_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		api_key_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -189,9 +189,9 @@ api_key_update_cases := [
 
 test_api_key_update_account_access if {
 	every case in api_key_update_cases {
-		api_key_update.allow with input as case
-		not api_key_update.allow with input as as_app(case, ["openstack:api"])
-		api_key_update.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		api_key_update.allow with input as test_facts.bound(case)
+		not api_key_update.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		api_key_update.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -203,9 +203,9 @@ oauth2_client_create_cases := [
 
 test_oauth2_client_create_account_access if {
 	every case in oauth2_client_create_cases {
-		oauth2_client_create.allow with input as case
-		not oauth2_client_create.allow with input as as_app(case, ["openstack:api"])
-		oauth2_client_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		oauth2_client_create.allow with input as test_facts.bound(case)
+		not oauth2_client_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		oauth2_client_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -217,9 +217,9 @@ oauth2_client_update_cases := [
 
 test_oauth2_client_update_account_access if {
 	every case in oauth2_client_update_cases {
-		oauth2_client_update.allow with input as case
-		not oauth2_client_update.allow with input as as_app(case, ["openstack:api"])
-		oauth2_client_update.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		oauth2_client_update.allow with input as test_facts.bound(case)
+		not oauth2_client_update.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		oauth2_client_update.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -231,9 +231,9 @@ oauth2_client_rotate_secret_cases := [
 
 test_oauth2_client_rotate_secret_account_access if {
 	every case in oauth2_client_rotate_secret_cases {
-		oauth2_client_rotate_secret.allow with input as case
-		not oauth2_client_rotate_secret.allow with input as as_app(case, ["openstack:api"])
-		oauth2_client_rotate_secret.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		oauth2_client_rotate_secret.allow with input as test_facts.bound(case)
+		not oauth2_client_rotate_secret.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		oauth2_client_rotate_secret.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -245,9 +245,9 @@ oauth2_consent_delete_cases := [
 
 test_oauth2_consent_delete_account_access if {
 	every case in oauth2_consent_delete_cases {
-		oauth2_consent_delete.allow with input as case
-		not oauth2_consent_delete.allow with input as as_app(case, ["openstack:api"])
-		oauth2_consent_delete.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		oauth2_consent_delete.allow with input as test_facts.bound(case)
+		not oauth2_consent_delete.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		oauth2_consent_delete.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -259,9 +259,9 @@ oauth2_revocation_create_cases := [
 
 test_oauth2_revocation_create_account_access if {
 	every case in oauth2_revocation_create_cases {
-		oauth2_revocation_create.allow with input as case
-		not oauth2_revocation_create.allow with input as as_app(case, ["openstack:api"])
-		oauth2_revocation_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		oauth2_revocation_create.allow with input as test_facts.bound(case)
+		not oauth2_revocation_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		oauth2_revocation_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -269,9 +269,9 @@ trust_create_cases := [{"credentials": {"roles": [], "user_id": "u"}, "target": 
 
 test_trust_create_account_access if {
 	every case in trust_create_cases {
-		trust_create.allow with input as case
-		not trust_create.allow with input as as_app(case, ["openstack:api"])
-		trust_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		trust_create.allow with input as test_facts.bound(case)
+		not trust_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		trust_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -283,9 +283,9 @@ trust_delete_cases := [
 
 test_trust_delete_account_access if {
 	every case in trust_delete_cases {
-		trust_delete.allow with input as case
-		not trust_delete.allow with input as as_app(case, ["openstack:api"])
-		trust_delete.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		trust_delete.allow with input as test_facts.bound(case)
+		not trust_delete.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		trust_delete.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -293,9 +293,9 @@ service_grant_create_cases := [{"credentials": {"roles": [], "user_id": "u"}, "t
 
 test_service_grant_create_account_access if {
 	every case in service_grant_create_cases {
-		service_grant_create.allow with input as case
-		not service_grant_create.allow with input as as_app(case, ["openstack:api"])
-		service_grant_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		service_grant_create.allow with input as test_facts.bound(case)
+		not service_grant_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		service_grant_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -309,9 +309,9 @@ service_grant_delete_cases := [
 
 test_service_grant_delete_account_access if {
 	every case in service_grant_delete_cases {
-		service_grant_delete.allow with input as case
-		not service_grant_delete.allow with input as as_app(case, ["openstack:api"])
-		service_grant_delete.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		service_grant_delete.allow with input as test_facts.bound(case)
+		not service_grant_delete.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		service_grant_delete.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -338,9 +338,9 @@ auth_plugin_identity_link_create_cases := [
 
 test_auth_plugin_identity_link_create_account_access if {
 	every case in auth_plugin_identity_link_create_cases {
-		auth_plugin_identity_link_create.allow with input as case
-		not auth_plugin_identity_link_create.allow with input as as_app(case, ["openstack:api"])
-		auth_plugin_identity_link_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		auth_plugin_identity_link_create.allow with input as test_facts.bound(case)
+		not auth_plugin_identity_link_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		auth_plugin_identity_link_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -353,9 +353,9 @@ auth_plugin_identity_link_delete_cases := [
 
 test_auth_plugin_identity_link_delete_account_access if {
 	every case in auth_plugin_identity_link_delete_cases {
-		auth_plugin_identity_link_delete.allow with input as case
-		not auth_plugin_identity_link_delete.allow with input as as_app(case, ["openstack:api"])
-		auth_plugin_identity_link_delete.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		auth_plugin_identity_link_delete.allow with input as test_facts.bound(case)
+		not auth_plugin_identity_link_delete.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		auth_plugin_identity_link_delete.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -366,9 +366,9 @@ federation_identity_provider_create_cases := [
 
 test_federation_identity_provider_create_account_access if {
 	every case in federation_identity_provider_create_cases {
-		federation_identity_provider_create.allow with input as case
-		not federation_identity_provider_create.allow with input as as_app(case, ["openstack:api"])
-		federation_identity_provider_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		federation_identity_provider_create.allow with input as test_facts.bound(case)
+		not federation_identity_provider_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		federation_identity_provider_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -379,9 +379,9 @@ k8s_auth_instance_create_cases := [
 
 test_k8s_auth_instance_create_account_access if {
 	every case in k8s_auth_instance_create_cases {
-		k8s_auth_instance_create.allow with input as case
-		not k8s_auth_instance_create.allow with input as as_app(case, ["openstack:api"])
-		k8s_auth_instance_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		k8s_auth_instance_create.allow with input as test_facts.bound(case)
+		not k8s_auth_instance_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		k8s_auth_instance_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -393,9 +393,9 @@ mapping_ruleset_create_cases := [
 
 test_mapping_ruleset_create_account_access if {
 	every case in mapping_ruleset_create_cases {
-		mapping_ruleset_create.allow with input as case
-		not mapping_ruleset_create.allow with input as as_app(case, ["openstack:api"])
-		mapping_ruleset_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		mapping_ruleset_create.allow with input as test_facts.bound(case)
+		not mapping_ruleset_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		mapping_ruleset_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -408,9 +408,9 @@ domain_config_create_cases := [
 
 test_domain_config_create_account_access if {
 	every case in domain_config_create_cases {
-		domain_config_create.allow with input as case
-		not domain_config_create.allow with input as as_app(case, ["openstack:api"])
-		domain_config_create.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		domain_config_create.allow with input as test_facts.bound(case)
+		not domain_config_create.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		domain_config_create.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -421,9 +421,9 @@ federation_identity_provider_update_cases := [
 
 test_federation_identity_provider_update_account_access if {
 	every case in federation_identity_provider_update_cases {
-		federation_identity_provider_update.allow with input as case
-		not federation_identity_provider_update.allow with input as as_app(case, ["openstack:api"])
-		federation_identity_provider_update.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		federation_identity_provider_update.allow with input as test_facts.bound(case)
+		not federation_identity_provider_update.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		federation_identity_provider_update.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -434,9 +434,9 @@ k8s_auth_instance_update_cases := [
 
 test_k8s_auth_instance_update_account_access if {
 	every case in k8s_auth_instance_update_cases {
-		k8s_auth_instance_update.allow with input as case
-		not k8s_auth_instance_update.allow with input as as_app(case, ["openstack:api"])
-		k8s_auth_instance_update.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		k8s_auth_instance_update.allow with input as test_facts.bound(case)
+		not k8s_auth_instance_update.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		k8s_auth_instance_update.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -448,9 +448,9 @@ mapping_ruleset_update_cases := [
 
 test_mapping_ruleset_update_account_access if {
 	every case in mapping_ruleset_update_cases {
-		mapping_ruleset_update.allow with input as case
-		not mapping_ruleset_update.allow with input as as_app(case, ["openstack:api"])
-		mapping_ruleset_update.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		mapping_ruleset_update.allow with input as test_facts.bound(case)
+		not mapping_ruleset_update.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		mapping_ruleset_update.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -463,9 +463,9 @@ domain_config_update_cases := [
 
 test_domain_config_update_account_access if {
 	every case in domain_config_update_cases {
-		domain_config_update.allow with input as case
-		not domain_config_update.allow with input as as_app(case, ["openstack:api"])
-		domain_config_update.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		domain_config_update.allow with input as test_facts.bound(case)
+		not domain_config_update.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		domain_config_update.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }
 
@@ -478,8 +478,8 @@ credential_delete_cases := [
 
 test_credential_delete_account_access if {
 	every case in credential_delete_cases {
-		credential_delete.allow with input as case
-		not credential_delete.allow with input as as_app(case, ["openstack:api"])
-		credential_delete.allow with input as as_app(case, ["openstack:api", "openstack:account"])
+		credential_delete.allow with input as test_facts.bound(case)
+		not credential_delete.allow with input as test_facts.bound(as_app(case, ["openstack:api"]))
+		credential_delete.allow with input as test_facts.bound(as_app(case, ["openstack:api", "openstack:account"]))
 	}
 }

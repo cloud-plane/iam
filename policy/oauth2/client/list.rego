@@ -6,6 +6,7 @@
 package identity.oauth2.client.list
 
 import data.common.client as client_common
+import data.common.grant
 
 # List OAuth2ClientResources.
 #
@@ -15,7 +16,7 @@ import data.common.client as client_common
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -24,19 +25,19 @@ allow if {
 
 allow if {
 	client_common.own_client
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	client_common.foreign_client
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "listing OAuth2 clients for another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	client_common.own_client
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.anywhere("admin")
+	not grant.anywhere("manager")
 	msg := "listing OAuth2 clients requires `manager` role."
 }

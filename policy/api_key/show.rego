@@ -6,6 +6,7 @@
 package identity.api_key.show
 
 import data.common.api_key as api_key_common
+import data.common.grant
 
 # Show a single ApiClientResource (GET /v4/api-keys/{client_id}).
 #
@@ -19,7 +20,7 @@ import data.common.api_key as api_key_common
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -28,19 +29,19 @@ allow if {
 
 allow if {
 	api_key_common.own_key
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	api_key_common.foreign_key
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "showing an API key in another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	api_key_common.own_key
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.anywhere("admin")
+	not grant.anywhere("manager")
 	msg := "showing an API key requires `manager` role."
 }

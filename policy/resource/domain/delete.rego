@@ -5,6 +5,7 @@
 # description: Policy for deleting domains
 package identity.resource.domain.delete
 
+import data.common.grant
 import data.common.service_delegation
 
 # Delete a domain.
@@ -24,7 +25,7 @@ allow if {
 }
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	service_delegation.write_access
 }
 

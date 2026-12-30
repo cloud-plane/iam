@@ -5,6 +5,8 @@
 # description: Policy for reading a domain's configuration
 package identity.domain_config.show
 
+import data.common.grant
+
 # Read (GET) the whole configuration of a domain, a single group or a single
 # option.
 #
@@ -16,7 +18,7 @@ package identity.domain_config.show
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -25,13 +27,12 @@ allow if {
 
 # A system reader may read any domain's configuration.
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 # A domain manager may read the domain their token is scoped to.
 allow if {
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 	input.credentials.domain_id == input.target.domain_id
 }
 

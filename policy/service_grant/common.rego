@@ -7,10 +7,12 @@
 #   never from the token scope alone (security model I2/I3).
 package common.service_grant
 
+import data.common.grant
+
 # METADATA
 # description: "True when the caller holds `admin`."
 is_admin if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 is_admin if {
@@ -66,7 +68,7 @@ is_grantor(grant) if {
 # description: "True when the caller manages project `project_id`."
 is_project_manager(project_id) if {
 	no_actor
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 	input.credentials.project_id != null
 	input.credentials.project_id == project_id
 }
@@ -78,7 +80,7 @@ is_project_manager(project_id) if {
 is_domain_manager(domain_id) if {
 	no_actor
 	not input.credentials.is_delegated
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 	input.credentials.domain_id != null
 	input.credentials.domain_id == domain_id
 }

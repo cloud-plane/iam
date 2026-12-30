@@ -5,6 +5,7 @@
 # description: Policy for showing domain details
 package identity.resource.domain.show
 
+import data.common.grant
 import data.common.identity_domain
 
 # Show a domain.
@@ -19,7 +20,7 @@ import data.common.identity_domain
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -27,13 +28,11 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 allow if {
-	"manager" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	identity_domain.holds_on_domain("manager")
 }
 
 # METADATA

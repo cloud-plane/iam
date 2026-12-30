@@ -6,11 +6,12 @@
 package identity.domain.group.role.check
 
 import data.common.assignment
+import data.common.grant
 
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -18,12 +19,11 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 allow if {
-	"reader" in input.credentials.roles
+	grant.anywhere("reader")
 	assignment.domain_group_role_domain_matches
 }
 

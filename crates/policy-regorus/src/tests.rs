@@ -41,6 +41,25 @@ fn enforcer() -> RegorusPolicyEnforcer {
     RegorusPolicyEnforcer::new(&policy_dir()).expect("policy tree compiles")
 }
 
+/// The input a handler would send for a token bound to the scope in
+/// `credentials`: the roles of the scope, held where the scope is.
+fn with_facts(mut input: serde_json::Value) -> serde_json::Value {
+    let creds = input["credentials"].clone();
+    let roles = creds["roles"].clone();
+    let roles = if roles.is_array() { roles } else { json!([]) };
+    let place = |key: &str| match creds[key].as_str() {
+        Some(id) => json!({ id: roles.clone() }),
+        None => json!({}),
+    };
+    input["facts"] = json!({
+        "system": if creds["system"] == "all" { roles.clone() } else { json!([]) },
+        "domains": place("domain_id"),
+        "projects": place("project_id"),
+        "anywhere": roles,
+    });
+    input
+}
+
 #[test]
 fn test_all_entrypoints_compile() {
     let e = enforcer();
@@ -63,27 +82,39 @@ fn test_role_show_decisions() {
     };
     // admin: always
     assert!(
-        e.evaluate("identity/role/show", input(json!(["admin"]), "x"))
-            .unwrap()
-            .allow()
+        e.evaluate(
+            "identity/role/show",
+            with_facts(input(json!(["admin"]), "x"))
+        )
+        .unwrap()
+        .allow()
     );
     // manager: own domain role
     assert!(
-        e.evaluate("identity/role/show", input(json!(["manager"]), "d"))
-            .unwrap()
-            .allow()
+        e.evaluate(
+            "identity/role/show",
+            with_facts(input(json!(["manager"]), "d"))
+        )
+        .unwrap()
+        .allow()
     );
     // manager of another domain
     assert!(
-        !e.evaluate("identity/role/show", input(json!(["manager"]), "other"))
-            .unwrap()
-            .allow()
+        !e.evaluate(
+            "identity/role/show",
+            with_facts(input(json!(["manager"]), "other"))
+        )
+        .unwrap()
+        .allow()
     );
     // no relevant role
     assert!(
-        !e.evaluate("identity/role/show", input(json!(["member"]), "d"))
-            .unwrap()
-            .allow()
+        !e.evaluate(
+            "identity/role/show",
+            with_facts(input(json!(["member"]), "d"))
+        )
+        .unwrap()
+        .allow()
     );
 }
 
@@ -338,13 +369,13 @@ fn test_stale_revocation_denies_sensitive_actions() {
     // No flag (a token of this authority) and an explicit false.
     for stale in [None, Some(false)] {
         assert!(
-            e.evaluate("identity/trust/create", trust(stale))
+            e.evaluate("identity/trust/create", with_facts(trust(stale)))
                 .unwrap()
                 .allow()
         );
     }
     assert!(
-        !e.evaluate("identity/trust/create", trust(Some(true)))
+        !e.evaluate("identity/trust/create", with_facts(trust(Some(true))))
             .unwrap()
             .allow()
     );
@@ -358,12 +389,12 @@ fn test_stale_revocation_denies_sensitive_actions() {
         })
     };
     assert!(
-        e.evaluate("identity/user/delete", delete(false))
+        e.evaluate("identity/user/delete", with_facts(delete(false)))
             .unwrap()
             .allow()
     );
     assert!(
-        !e.evaluate("identity/user/delete", delete(true))
+        !e.evaluate("identity/user/delete", with_facts(delete(true)))
             .unwrap()
             .allow()
     );
@@ -374,7 +405,11 @@ fn test_stale_revocation_denies_sensitive_actions() {
         "target": null,
         "existing": {"role": {"id": "r", "domain_id": "d"}}
     });
-    assert!(e.evaluate("identity/role/show", show).unwrap().allow());
+    assert!(
+        e.evaluate("identity/role/show", with_facts(show))
+            .unwrap()
+            .allow()
+    );
 }
 
 /// An unscoped, role-free context of `user-1`.
@@ -662,17 +697,10 @@ async fn test_scoped_token_decides_on_facts_of_its_scope() {
 /// Policies decide on `input.facts` (`common.grant`), not on the roles of the
 /// token. A rule reading `input.credentials.roles` or `.system` matches nothing
 /// for a token without a scope, and a rule written as an exception to one fails
-/// open there. The files still reading them are listed in
-/// `legacy_role_readers.txt`; the list only shrinks. A new policy asks
-/// `common.grant`.
+/// open there.
 #[test]
 fn test_policies_do_not_read_the_roles_of_the_token() {
-    let listed: std::collections::BTreeSet<String> = include_str!("../legacy_role_readers.txt")
-        .lines()
-        .map(str::to_string)
-        .collect();
-    let root = policy_dir();
-    let reading: std::collections::BTreeSet<String> = scan(&root)
+    let reading: Vec<String> = scan(&policy_dir())
         .unwrap()
         .into_iter()
         .filter(|f| !f.is_test)
@@ -687,19 +715,10 @@ fn test_policies_do_not_read_the_roles_of_the_token() {
                     })
                 })
         })
-        .map(|f| {
-            let rel = f.path.strip_prefix(root.parent().unwrap()).unwrap();
-            rel.to_string_lossy().into_owned()
-        })
+        .map(|f| f.path.to_string_lossy().into_owned())
         .collect();
-    let new: Vec<_> = reading.difference(&listed).collect();
     assert!(
-        new.is_empty(),
-        "decide on `input.facts` through `common.grant`: {new:?}"
-    );
-    let converted: Vec<_> = listed.difference(&reading).collect();
-    assert!(
-        converted.is_empty(),
-        "no longer read the roles of the token, remove from legacy_role_readers.txt: {converted:?}"
+        reading.is_empty(),
+        "decide on `input.facts` through `common.grant`: {reading:?}"
     );
 }

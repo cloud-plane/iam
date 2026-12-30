@@ -6,6 +6,8 @@
 # description: Policy for fetching a single legacy policy document
 package identity.policy.show
 
+import data.common.grant
+
 # Show policy (legacy `GET /v3/policies/{policy_id}`).
 #
 # Also re-checked per item by the list handler (security model I8), so a
@@ -25,7 +27,7 @@ package identity.policy.show
 # (RULE_ADMIN_OR_SYSTEM_READER).
 #
 # NOTE on the credentials key: the system scope arrives as
-# `input.credentials.system` (`Credentials.system` in
+# the `system` field of the credentials (`Credentials.system` in
 # `crates/core/src/policy.rs`, serialized under its own field name).
 #
 default allow := false
@@ -33,7 +35,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -43,7 +45,5 @@ allow if {
 # METADATA
 # description: "'reader' in the system scope can show any policy."
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system != null
-	"all" == input.credentials.system
+	grant.system("reader")
 }

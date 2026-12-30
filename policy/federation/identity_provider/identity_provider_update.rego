@@ -6,6 +6,7 @@
 package identity.federation.identity_provider.update
 
 import data.common.federation as common_federation
+import data.common.grant
 import data.common.service_delegation
 import data.common.user_access_token
 
@@ -43,31 +44,31 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
 
 allow if {
 	common_federation.own_idp
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 	user_access_token.account_access
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "updating identity provider for other domain requires `admin` role."} if {
 	common_federation.foreign_idp
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 }
 
 violation contains {"field": "role", "msg": "updating global identity provider requires `admin` role."} if {
 	common_federation.global_idp
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 }
 
 violation contains {"field": "role", "msg": "updating identity provider requires `manager` role."} if {
 	common_federation.own_idp
-	not "member" in input.credentials.roles
+	not grant.anywhere("member")
 }
 
 violation contains service_delegation.refusal if service_delegation.delegated_service

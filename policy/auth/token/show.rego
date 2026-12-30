@@ -5,6 +5,8 @@
 # description: Policy for viewing authentication token details
 package identity.auth.token.show
 
+import data.common.grant
+
 # View authentication token details.
 #
 # The `input.existing.token` is the stored token object (Token):
@@ -25,21 +27,19 @@ package identity.auth.token.show
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 # METADATA
 # description: Service scope can inspect tokens
 allow if {
-	"service" in input.credentials.roles
+	grant.anywhere("service")
 }
 
 # METADATA
 # description: "'reader' in the system scope can inspect tokens"
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system != null
-	"all" == input.credentials.system
+	grant.system("reader")
 }
 
 # The owner check is inlined, not imported from

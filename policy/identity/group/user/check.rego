@@ -5,6 +5,7 @@
 # description: Policy for checking user membership in a group
 package identity.group.user.check
 
+import data.common.grant
 import data.common.identity_domain
 
 # Checking user membership in a group.
@@ -16,21 +17,21 @@ import data.common.identity_domain
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
-	"reader" in input.credentials.roles
+	grant.anywhere("reader")
 	identity_domain.membership_domains_match_domain_scope
 }
 
 violation contains {"field": "domain_id", "msg": "checking user membership in a group in a domain different to the domain scope requires `admin` role."} if {
-	not "admin" in input.credentials.roles
-	"reader" in input.credentials.roles
+	not grant.anywhere("admin")
+	grant.anywhere("reader")
 	not identity_domain.membership_domains_match_domain_scope
 }
 
 violation contains {"field": "domain_id", "msg": "checking user membership in a group requires a reader role with the domain scope."} if {
-	not "admin" in input.credentials.roles
-	not "reader" in input.credentials.roles
+	not grant.anywhere("admin")
+	not grant.anywhere("reader")
 }

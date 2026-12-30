@@ -6,6 +6,8 @@
 # description: Policy for listing catalog services
 package identity.service.list
 
+import data.common.grant
+
 # List services.
 #
 # The `input.target.service` contains query parameters (ServiceListParameters):
@@ -19,7 +21,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -29,7 +31,5 @@ allow if {
 # METADATA
 # description: "'reader' in the system scope can list any services."
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system != null
-	"all" == input.credentials.system
+	grant.system("reader")
 }

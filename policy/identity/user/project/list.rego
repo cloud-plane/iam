@@ -5,6 +5,7 @@
 # description: Policy for listing projects of a user
 package identity.user.project.list
 
+import data.common.grant
 import data.common.identity_domain
 
 # List projects a user has a role assignment on.
@@ -27,7 +28,7 @@ import data.common.identity_domain
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -35,13 +36,11 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	identity_domain.holds_on_domain("reader")
 }
 
 allow if {
@@ -50,8 +49,8 @@ allow if {
 }
 
 violation contains {"field": "user_id", "msg": "listing projects of a user requires `admin`, a `reader` role with system or the user domain scope, or being the user itself."} if {
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
-	not "reader" in input.credentials.roles
+	not grant.anywhere("reader")
 	not input.credentials.user_id == input.existing.user.id
 }

@@ -5,6 +5,7 @@
 # description: Policy for listing project tags
 package identity.resource.project.tag.list
 
+import data.common.grant
 import data.common.identity_domain
 import data.common.tag as tag
 
@@ -22,17 +23,15 @@ allow if {
 }
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	identity_domain.holds_on_domain("reader")
 }
 
 # A caller scoped to the project itself may read its tags.
@@ -42,6 +41,6 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": "listing the tags of a project requires system admin or `reader` role with system scope or domain scope."} if {
 	not input.credentials.is_admin
-	not "reader" in input.credentials.roles
+	not grant.anywhere("reader")
 	identity_domain.domain_matches_domain_scope
 }

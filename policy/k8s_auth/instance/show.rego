@@ -5,6 +5,7 @@
 # description: Policy for viewing k8s auth instance details
 package identity.k8s_auth.instance.show
 
+import data.common.grant
 import data.common.identity_domain
 
 # Show k8s auth instance.
@@ -23,20 +24,20 @@ import data.common.identity_domain
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
 	identity_domain.own_target
-	"reader" in input.credentials.roles
+	grant.anywhere("reader")
 }
 
 violation contains {"field": "domain_id", "msg": "showing k8s_auth instance for other domain requires `admin` role."} if {
 	identity_domain.foreign_target
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 }
 
 violation contains {"field": "role", "msg": "showing k8s_auth instance requires `reader` role."} if {
 	identity_domain.own_target
-	not "member" in input.credentials.roles
+	not grant.anywhere("member")
 }

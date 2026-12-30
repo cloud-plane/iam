@@ -5,6 +5,7 @@
 # description: Policy for listing k8s auth instances
 package identity.k8s_auth.instance.list
 
+import data.common.grant
 import data.common.identity_domain
 import data.common.list_filters
 
@@ -21,27 +22,27 @@ default allow := false
 filters := list_filters.own_domain("instance")
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
 	identity_domain.own_target
-	"reader" in input.credentials.roles
+	grant.anywhere("reader")
 }
 
 # allow listing when the domain_id is unset. Code is responsible for setting
 # domain_id to the current one.
 allow if {
 	input.target.instance.domain_id == null
-	"reader" in input.credentials.roles
+	grant.anywhere("reader")
 }
 
 violation contains {"field": "domain_id", "msg": "listing k8s_auth instance for other domain requires `admin` role."} if {
 	identity_domain.foreign_target
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 }
 
 violation contains {"field": "role", "msg": "listing k8s_auth instance requires `reader` role."} if {
 	identity_domain.own_target
-	not "reader" in input.credentials.roles
+	not grant.anywhere("reader")
 }

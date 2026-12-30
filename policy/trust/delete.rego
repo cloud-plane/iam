@@ -6,6 +6,7 @@
 # description: Policy for deleting a trust
 package identity.trust.delete
 
+import data.common.grant
 import data.common.service_delegation
 import data.common.trust as trust_common
 import data.common.user_access_token
@@ -23,7 +24,7 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }

@@ -7,6 +7,7 @@
 package identity.os_ec2.create_credential
 
 import data.common.credential as credential_common
+import data.common.grant
 import data.common.service_delegation
 import data.common.user_access_token
 
@@ -29,7 +30,7 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -43,7 +44,7 @@ allow if {
 # METADATA
 # description: "A user may create EC2 credentials for themselves."
 allow if {
-	"member" in input.credentials.roles
+	grant.anywhere("member")
 	input.target.user_id == input.credentials.user_id
 	not is_restricted_app_cred
 	credential_common.not_delegated_or_bound_to_own_project(object.get(input.target, "tenant_id", null))

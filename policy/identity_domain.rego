@@ -129,3 +129,13 @@ membership_domains_match_domain_scope if {
 	input.existing.group.domain_id == input.credentials.domain_id
 	input.existing.user.domain_id == input.credentials.domain_id
 }
+
+# The caller holds `role` on every domain the request is about: the roles of a
+# token scoped to the domain, or those resolved on it for a token without a
+# scope.
+holds_on_domain(role) if {
+	count(_domain_ids) > 0
+	every id in _domain_ids {
+		data.common.grant.domain(role, id)
+	}
+}

@@ -1,6 +1,7 @@
 package test_user_list
 
 import data.identity.user.list
+import data.test_facts
 
 none := {"system": [], "domains": {}, "projects": {}, "anywhere": []}
 
@@ -18,7 +19,7 @@ scoped_admin := {"system": [], "domains": {}, "projects": {"p": ["admin"]}, "any
 scoped_reader := {"system": [], "domains": {}, "projects": {"p": ["reader"]}, "anywhere": ["reader"]}
 
 allowed(facts, creds, query) if {
-	list.allow with input as {"credentials": creds, "facts": facts, "target": {"user": query}}
+	list.allow with input as test_facts.bound({"credentials": creds, "facts": facts, "target": {"user": query}})
 }
 
 test_system_reader_lists_everything_and_one_domain if {
@@ -48,10 +49,10 @@ test_scoped_tokens_as_before if {
 
 test_domain_manager_refusal_is_explained if {
 	facts := {"system": [], "domains": {"d1": ["manager"]}, "projects": {}, "anywhere": ["manager"]}
-	msgs := {v.msg | some v in list.violation} with input as {
+	msgs := {v.msg | some v in list.violation} with input as test_facts.bound({
 		"credentials": {"domain_id": "d1"},
 		"facts": facts,
 		"target": {"user": {"domain_id": "d2"}},
-	}
+	})
 	msgs == {"listing users in domain different to the domain scope requires `admin` role."}
 }

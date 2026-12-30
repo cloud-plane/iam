@@ -6,6 +6,7 @@
 package identity.api_key.update
 
 import data.common.api_key as api_key_common
+import data.common.grant
 import data.common.service_delegation
 import data.common.user_access_token
 
@@ -22,7 +23,7 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -35,22 +36,22 @@ allow if {
 
 allow if {
 	api_key_common.own_key
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 	user_access_token.account_access
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	api_key_common.foreign_key
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "updating an API key in another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	api_key_common.own_key
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.anywhere("admin")
+	not grant.anywhere("manager")
 	msg := "updating an API key requires `manager` role."
 }
 

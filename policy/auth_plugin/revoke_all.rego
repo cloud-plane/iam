@@ -5,6 +5,7 @@
 # description: Policy for bulk-revoking a dynamic auth plugin's state
 package identity.auth_plugin.revoke_all
 
+import data.common.grant
 import data.common.service_delegation
 
 # Bulk revocation of a compromised full_auth plugin's persistent state
@@ -27,8 +28,7 @@ allow if {
 }
 
 allow if {
-	"admin" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("admin")
 	service_delegation.write_access
 }
 

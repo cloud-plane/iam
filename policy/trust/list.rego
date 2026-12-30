@@ -6,6 +6,8 @@
 # description: Policy for listing trusts
 package identity.trust.list
 
+import data.common.grant
+
 # List trusts.
 #
 # The `input.target.trust` contains query parameters.
@@ -22,7 +24,7 @@ package identity.trust.list
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -30,14 +32,13 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 # METADATA
 # description: "Any authenticated member may attempt to list; the per-item `identity/trust/show` re-check narrows the result to trusts they are the trustor or trustee of."
 allow if {
-	"member" in input.credentials.roles
+	grant.anywhere("member")
 }
 
 # METADATA

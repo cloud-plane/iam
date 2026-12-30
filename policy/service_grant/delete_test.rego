@@ -1,6 +1,7 @@
 package test_service_grant_delete
 
 import data.identity.service_grant.delete
+import data.test_facts
 
 grant := {
 	"id": "g1",
@@ -26,7 +27,7 @@ user(extra) := object.union(
 )
 
 check(creds) if {
-	delete.allow with input as {"credentials": creds, "target": {"service_grant": null}, "existing": {"service_grant": grant}}
+	delete.allow with input as test_facts.bound({"credentials": creds, "target": {"service_grant": null}, "existing": {"service_grant": grant}})
 }
 
 test_admin if {
@@ -81,6 +82,6 @@ test_actor_is_not_grantor if {
 
 # A missing grant (id only) is visible to admins only, which then 404.
 test_missing_grant if {
-	delete.allow with input as {"credentials": user({"roles": ["admin"]}), "existing": {"service_grant": {"id": "g1"}}}
-	not delete.allow with input as {"credentials": user({"user_id": "u1"}), "existing": {"service_grant": {"id": "g1"}}}
+	delete.allow with input as test_facts.bound({"credentials": user({"roles": ["admin"]}), "existing": {"service_grant": {"id": "g1"}}})
+	not delete.allow with input as test_facts.bound({"credentials": user({"user_id": "u1"}), "existing": {"service_grant": {"id": "g1"}}})
 }

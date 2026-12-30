@@ -28,3 +28,6 @@ project(role, p) if role in input.facts.projects[p.id]
 any_on_project(p) if count(input.facts.projects[p.id]) > 0
 
 any_on_domain(id) if count(input.facts.domains[id]) > 0
+
+# Any role on the system.
+system_any if count(input.facts.system) > 0

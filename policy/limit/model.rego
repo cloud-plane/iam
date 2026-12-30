@@ -6,6 +6,7 @@
 # description: Policy for the discovery of the limit enforcement model
 package identity.limit.model
 
+import data.common.grant
 import data.common.service_delegation
 
 # Get the limit enforcement model.
@@ -20,7 +21,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	service_delegation.write_access
 }
 
@@ -32,7 +33,7 @@ allow if {
 # METADATA
 # description: "Any caller holding a system, domain or project scoped token is allowed."
 allow if {
-	input.credentials.system != null
+	grant.system_any
 	service_delegation.write_access
 }
 

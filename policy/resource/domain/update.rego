@@ -5,6 +5,7 @@
 # description: Policy for updating domains
 package identity.resource.domain.update
 
+import data.common.grant
 import data.common.service_delegation
 
 # Update a domain.
@@ -28,7 +29,7 @@ allow if {
 }
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	service_delegation.write_access
 }
 

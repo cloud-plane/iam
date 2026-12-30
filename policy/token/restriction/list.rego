@@ -5,6 +5,7 @@
 # description: Policy for listing token restrictions
 package identity.token.token_restriction.list
 
+import data.common.grant
 import data.common.token
 
 # List token restrictions.
@@ -19,19 +20,19 @@ import data.common.token
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 }
 
 allow if {
-	"member" in input.credentials.roles
+	grant.anywhere("member")
 	token.own_token_restriction
 }
 
 violation contains {"field": "domain_id", "msg": "showing token restrictions requires `admin` role."} if {
 	token.foreign_token_restriction
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 }

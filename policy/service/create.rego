@@ -6,6 +6,7 @@
 # description: Policy for creating a catalog service
 package identity.service.create
 
+import data.common.grant
 import data.common.service_delegation
 
 # Create service.
@@ -22,7 +23,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	service_delegation.write_access
 }
 

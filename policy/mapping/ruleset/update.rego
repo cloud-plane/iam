@@ -5,6 +5,7 @@
 # description: Policy for updating mapping rulesets and mutating rules
 package identity.mapping.ruleset.update
 
+import data.common.grant
 import data.common.mapping as mapping_common
 import data.common.service_delegation
 import data.common.user_access_token
@@ -29,7 +30,7 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -42,7 +43,7 @@ allow if {
 
 allow if {
 	mapping_common.own_ruleset
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 	not mapping_common.is_system_ruleset
 	not mapping_common.out_of_domain_authorization
 	user_access_token.account_access
@@ -51,36 +52,36 @@ allow if {
 
 violation contains {"field": "is_system", "msg": msg} if {
 	mapping_common.is_system_ruleset
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "updating system mapping ruleset requires `admin` role."
 }
 
 violation contains {"field": "authorizations", "msg": msg} if {
 	mapping_common.out_of_domain_authorization
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "granting system scope or reaching into another domain requires `admin` role."
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.foreign_ruleset
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "updating mapping ruleset for other domain requires `admin` role."
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.global_ruleset
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "updating global mapping ruleset requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	mapping_common.own_ruleset
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.anywhere("admin")
+	not grant.anywhere("manager")
 	msg := "updating mapping ruleset requires `manager` role."
 }
 

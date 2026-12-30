@@ -5,6 +5,7 @@
 # description: Policy for creating domains
 package identity.resource.domain.create
 
+import data.common.grant
 import data.common.service_delegation
 
 # Create a new domain
@@ -20,7 +21,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	service_delegation.write_access
 }
 

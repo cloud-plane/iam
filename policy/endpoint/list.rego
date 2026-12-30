@@ -6,6 +6,8 @@
 # description: Policy for listing catalog endpoints
 package identity.endpoint.list
 
+import data.common.grant
+
 # List endpoints.
 #
 # The `input.target.endpoint` contains query parameters (EndpointListParameters):
@@ -20,7 +22,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -30,7 +32,5 @@ allow if {
 # METADATA
 # description: "'reader' in the system scope can list any endpoints."
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system != null
-	"all" == input.credentials.system
+	grant.system("reader")
 }

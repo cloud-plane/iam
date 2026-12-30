@@ -1,7 +1,10 @@
 # The facts the enforcer derives for a token bound to a scope.
 package test_facts
 
-bound(i) := object.union(i, {"facts": facts(object.get(i, "credentials", {}))})
+# An input that carries its own facts keeps them.
+bound(i) := i if i.facts
+
+bound(i) := object.union(i, {"facts": facts(object.get(i, "credentials", {}))}) if not i.facts
 
 facts(creds) := {
 	"system": [r | some r in object.get(creds, "roles", []); object.get(creds, "system", null) == "all"],

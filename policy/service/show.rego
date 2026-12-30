@@ -6,6 +6,8 @@
 # description: Policy for fetching a single catalog service
 package identity.service.show
 
+import data.common.grant
+
 # Show service.
 #
 # The `input.existing.service` is the stored service object (Service):
@@ -21,7 +23,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -31,7 +33,5 @@ allow if {
 # METADATA
 # description: "'reader' in the system scope can show any service."
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system != null
-	"all" == input.credentials.system
+	grant.system("reader")
 }

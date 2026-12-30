@@ -5,12 +5,14 @@
 # description: Policy for checking user roles on system
 package identity.system.user.role.check
 
+import data.common.grant
+
 # Check whether the user has a role assigned on the system.
 
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -18,15 +20,14 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 violation contains {"field": "system", "msg": "checking system-user-role assignment requires admin role."} if {
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 }
 
 violation contains {"field": "system", "msg": "checking system-user-role assignment requires system scope for reader role."} if {
-	"reader" in input.credentials.roles
-	input.credentials.system != "all"
+	grant.anywhere("reader")
+	not grant.system_any
 }

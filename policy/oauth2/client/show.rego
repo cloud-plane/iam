@@ -6,6 +6,7 @@
 package identity.oauth2.client.show
 
 import data.common.client as client_common
+import data.common.grant
 
 # Show a single OAuth2ClientResource (GET .../clients/{provider_id}).
 #
@@ -16,7 +17,7 @@ import data.common.client as client_common
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -25,19 +26,19 @@ allow if {
 
 allow if {
 	client_common.own_client
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	client_common.foreign_client
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "showing an OAuth2 client in another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	client_common.own_client
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.anywhere("admin")
+	not grant.anywhere("manager")
 	msg := "showing an OAuth2 client requires `manager` role."
 }

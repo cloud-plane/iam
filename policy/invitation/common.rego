@@ -1,5 +1,7 @@
 package common.invitation
 
+import data.common.grant
+
 # Invitations extend standing human membership, so a delegated chain (trust,
 # application credential, service grant) or an actor-bound token never
 # manages them.
@@ -14,20 +16,19 @@ not_delegated if {
 # access to another domain's invitations.
 is_admin(domain_id) if {
 	not_delegated
-	"admin" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("admin")
 }
 
 is_admin(domain_id) if {
 	not_delegated
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	input.credentials.domain_id != null
 	input.credentials.domain_id == domain_id
 }
 
 is_domain_manager(domain_id) if {
 	not_delegated
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 	input.credentials.domain_id != null
 	input.credentials.domain_id == domain_id
 }

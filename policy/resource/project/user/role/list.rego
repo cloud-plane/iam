@@ -6,6 +6,7 @@
 package identity.project.user.role.list
 
 import data.common.assignment
+import data.common.grant
 
 # List direct (non-effective) user roles on the project.
 #
@@ -18,7 +19,7 @@ import data.common.assignment
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -26,12 +27,11 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 allow if {
-	"reader" in input.credentials.roles
+	grant.anywhere("reader")
 	assignment.project_user_role_domain_matches
 }
 

@@ -6,6 +6,7 @@
 package identity.api_key.list
 
 import data.common.api_key as api_key_common
+import data.common.grant
 
 # List ApiClientResources (ApiClientResourceListParameters).
 #
@@ -23,7 +24,7 @@ import data.common.api_key as api_key_common
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 }
 
 allow if {
@@ -32,19 +33,19 @@ allow if {
 
 allow if {
 	api_key_common.own_key
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	api_key_common.foreign_key
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "listing API keys for another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	api_key_common.own_key
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.anywhere("admin")
+	not grant.anywhere("manager")
 	msg := "listing API keys requires `manager` role."
 }

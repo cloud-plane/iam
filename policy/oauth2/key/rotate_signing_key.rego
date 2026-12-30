@@ -5,6 +5,7 @@
 # description: Policy for rotating a domain's OAuth2 signing key (ADR 0026 §3)
 package identity.oauth2.key.rotate_signing_key
 
+import data.common.grant
 import data.common.service_delegation
 
 # Rotate a domain's OAuth2 signing key (POST .../rotate-signing-key).
@@ -17,7 +18,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	service_delegation.write_access
 }
 
@@ -27,7 +28,7 @@ allow if {
 }
 
 violation contains {"field": "role", "msg": msg} if {
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "rotating an OAuth2 domain signing key requires SystemAdmin."
 }

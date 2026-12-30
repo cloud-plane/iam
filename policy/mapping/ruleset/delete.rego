@@ -5,6 +5,7 @@
 # description: Policy for deleting mapping rulesets
 package identity.mapping.ruleset.delete
 
+import data.common.grant
 import data.common.mapping as mapping_common
 import data.common.service_delegation
 
@@ -21,7 +22,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.anywhere("admin")
 	service_delegation.write_access
 }
 
@@ -32,28 +33,28 @@ allow if {
 
 allow if {
 	mapping_common.own_ruleset
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.foreign_ruleset
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "deleting mapping ruleset for other domain requires `admin` role."
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.global_ruleset
-	not "admin" in input.credentials.roles
+	not grant.anywhere("admin")
 	not input.credentials.is_admin
 	msg := "deleting global mapping ruleset requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	mapping_common.own_ruleset
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.anywhere("admin")
+	not grant.anywhere("manager")
 	msg := "deleting mapping ruleset requires `manager` role."
 }
 
