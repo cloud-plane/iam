@@ -13,17 +13,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Project user role: put.
+use crate::api::auth::TargetedAuth;
+use crate::api::target::enforce_placed;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::policy_grants::Place;
 use tracing::info;
 
 use openstack_keystone_core_types::assignment::AssignmentCreate;
 
-use crate::api::auth::Auth;
 use crate::api::error::KeystoneApiError;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
@@ -50,16 +51,16 @@ use openstack_keystone_core::auth::ExecutionContext;
 #[tracing::instrument(
     name = "api::v3::project_user_role_grant",
     level = "debug",
-    skip(state, user_auth),
+    skip(state, auth),
     err(Debug)
 )]
 pub(super) async fn grant(
-    Auth(user_auth): Auth,
+    auth: TargetedAuth,
     Path((project_id, user_id, role_id)): Path<(String, String, String)>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     grant_inner(
-        Auth(user_auth),
+        auth,
         Path((project_id, user_id, role_id)),
         State(state),
         false,
@@ -69,7 +70,10 @@ pub(super) async fn grant(
 
 /// Shared implementation of the plain and `OS-INHERIT` variants.
 pub(in crate::api::v3::role_assignment) async fn grant_inner(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path((project_id, user_id, role_id)): Path<(String, String, String)>,
     State(state): State<ServiceState>,
     inherited: bool,
@@ -110,15 +114,19 @@ pub(in crate::api::v3::role_assignment) async fn grant_inner(
         }
     })?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/project/user/role/grant",
-            &user_auth,
-            &policy_object!({"user": user, "role": role, "project": project}),
-            None,
-        )
-        .await?;
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &[
+            Place::Project(project.id.clone()),
+            Place::Domain(project.domain_id.clone()),
+        ],
+        "identity/project/user/role/grant",
+        serde_json::json!({"user": user, "role": role, "project": project}),
+        None,
+    )
+    .await?;
 
     state
         .provider
@@ -134,6 +142,7 @@ pub(in crate::api::v3::role_assignment) async fn grant_inner(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send, system_only};
     use axum::{
         body::Body,
         http::{Request, StatusCode},
@@ -495,5 +504,117 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// Grant role "r1" on project "p1" of domain "d1" to a user of "d2".
+    /// `grants` is how many grants must be written.
+    async fn grant_scopeless(
+        target: Option<&str>,
+        allow: bool,
+        grants: usize,
+    ) -> (StatusCode, Vec<serde_json::Value>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock.expect_get_user().returning(|_, _| {
+            Ok(Some(
+                UserResponseBuilder::default()
+                    .id("u2")
+                    .domain_id("d2")
+                    .enabled(true)
+                    .name("name")
+                    .build()
+                    .unwrap(),
+            ))
+        });
+        identity_mock
+            .expect_list_groups_of_user()
+            .returning(|_, _| Ok(Vec::new()));
+        let mut role_mock = MockRoleProvider::default();
+        role_mock.expect_get_role().returning(|_, _| {
+            Ok(Some(
+                RoleBuilder::default()
+                    .id("r1")
+                    .name("member")
+                    .build()
+                    .unwrap(),
+            ))
+        });
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_project().returning(|_, _| {
+            Ok(Some(
+                ProjectBuilder::default()
+                    .id("p1")
+                    .domain_id("d1")
+                    .name("p1")
+                    .enabled(true)
+                    .build()
+                    .unwrap(),
+            ))
+        });
+        let mut assignment_mock = MockAssignmentProvider::default();
+        assignment_mock
+            .expect_create_grant()
+            .times(grants)
+            .returning(|_, _| {
+                Ok(Assignment {
+                    role_id: "r1".into(),
+                    role_name: None,
+                    actor_id: "u2".into(),
+                    target_id: "p1".into(),
+                    r#type: AssignmentType::UserProject,
+                    inherited: false,
+                    implied_via: None,
+                })
+            });
+
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder()
+                .mock_identity(identity_mock)
+                .mock_role(role_mock),
+            assignment_mock,
+            resource_mock,
+            1,
+            allow,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(
+            router,
+            "PUT",
+            "/projects/p1/users/u2/roles/r1",
+            target,
+            None,
+        )
+        .await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // The stored project says where the grant sits: its roles and those of its
+    // domain are read, no header is needed.
+    #[tokio::test]
+    async fn test_grant_resolves_roles_on_the_project_and_its_domain() {
+        let both = serde_json::json!({"system": ["member"], "domains": {"d1": ["manager"]},
+            "projects": {"p1": ["member"]}, "anywhere": ["member"]});
+        for target in [None, Some("project=\"p1\""), Some("domain=\"d1\"")] {
+            assert_eq!(
+                grant_scopeless(target, true, 1).await,
+                (StatusCode::NO_CONTENT, vec![both.clone()]),
+                "{target:?}"
+            );
+        }
+        assert_eq!(
+            grant_scopeless(Some("system-scope=\"all\""), true, 1).await,
+            (StatusCode::NO_CONTENT, vec![system_only()])
+        );
+    }
+
+    #[tokio::test]
+    async fn test_grant_target_disagreeing_with_the_project() {
+        for target in ["domain=\"d2\"", "project=\"p2\""] {
+            let (status, _) = grant_scopeless(Some(target), true, 0).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{target}");
+        }
+        let (status, _) = grant_scopeless(Some("domain=\"d2\""), false, 0).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 }

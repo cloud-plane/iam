@@ -393,6 +393,18 @@ pub mod tests {
 
     #[async_trait::async_trait]
     impl crate::policy::PolicyEnforcer for CapturingPolicy {
+        async fn enforce_with_facts(
+            &self,
+            policy_name: &'static str,
+            credentials: &ValidatedSecurityContext,
+            _facts: &crate::policy_grants::Facts,
+            target: serde_json::Value,
+            existing: Option<serde_json::Value>,
+        ) -> Result<PolicyEvaluationResult, PolicyError> {
+            self.enforce(policy_name, credentials, target, existing)
+                .await
+        }
+
         async fn enforce(
             &self,
             policy_name: &'static str,

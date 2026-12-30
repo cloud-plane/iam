@@ -14,17 +14,17 @@
 
 //! Create role imply rule.
 
+use crate::api::auth::TargetedAuth;
+use crate::api::target::{enforce_at, require_system};
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
 
 use openstack_keystone_api_types::v3::role::RoleImplyResponse;
 
-use crate::api::auth::Auth;
 use crate::api::error::KeystoneApiError;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
@@ -54,25 +54,29 @@ use openstack_keystone_core::auth::ExecutionContext;
     err(Debug)
 )]
 pub(super) async fn create(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path((prior_role_id, implied_role_id)): Path<(String, String)>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     // Policy enforcement first
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/role/imply_rule/create",
-            &user_auth,
-            &policy_object!({
-                "role_imply_rule": {
-                    "prior_role_id": prior_role_id,
-                    "implied_role_id": implied_role_id
-                }
-            }),
-            None,
-        )
-        .await?;
+    require_system(target.as_ref())?;
+    enforce_at(
+        &state,
+        &user_auth,
+        &[],
+        "identity/role/imply_rule/create",
+        serde_json::json!({
+            "role_imply_rule": {
+                "prior_role_id": prior_role_id,
+                "implied_role_id": implied_role_id
+            }
+        }),
+        None,
+    )
+    .await?;
 
     // Create the imply rule
     let role_imply = state
@@ -96,6 +100,9 @@ pub(super) async fn create(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send, system_only};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
     use axum::{
         body::Body,
         http::{Request, StatusCode},
@@ -237,5 +244,58 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    async fn create_scopeless(
+        target: Option<&str>,
+        creations: usize,
+    ) -> (StatusCode, Vec<serde_json::Value>) {
+        let mut role_mock = MockRoleProvider::default();
+        role_mock
+            .expect_create_role_imply_rule()
+            .times(creations)
+            .returning(|_, _, _| {
+                let role = |id: &str| RoleRefBuilder::default().id(id).build().unwrap();
+                Ok(RoleImplyBuilder::default()
+                    .prior_role(role("r1"))
+                    .implied_role(role("r2"))
+                    .build()
+                    .unwrap())
+            });
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_role(role_mock),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            1,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(router, "PUT", "/r1/implies/r2", target, None).await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // Imply rules are global: only system roles can allow one.
+    #[tokio::test]
+    async fn test_create_reads_system_roles_only() {
+        for target in [None, Some("system-scope=\"all\"")] {
+            assert_eq!(
+                create_scopeless(target, 1).await,
+                (StatusCode::CREATED, vec![system_only()]),
+                "{target:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_create_target_below_system_refused() {
+        for target in ["domain=\"d1\"", "project=\"p1\""] {
+            assert_eq!(
+                create_scopeless(Some(target), 0).await,
+                (StatusCode::BAD_REQUEST, vec![]),
+                "{target}"
+            );
+        }
     }
 }

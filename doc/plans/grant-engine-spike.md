@@ -13,8 +13,9 @@ All converted policies decide on `input.facts`:
   `identity/credential/{show,list}`, `identity/role/imply_rule/create`
 
 An enforcer called without facts derives them from the roles of the token scope
-(`Facts::bound`), so handlers are unchanged. Only user list loads facts for a
-token without a scope; elsewhere the target header is still bound as scope.
+(`Facts::bound`), which needs no change in a handler. Only the handlers named here load
+facts for a token without a scope (user list and show, and those under
+"Corner-case shapes"); elsewhere the target header is still bound as scope.
 The live tree decides as `origin/main` for scoped tokens
 (`live_policies_decide_as_before`). Rego tests derive facts with
 `policy/test_facts_test.rego`.
@@ -57,15 +58,14 @@ Loading, unscoped, one project (sqlite in memory, 5 groups, 10 grants, load
 about 4): about 0.6 ms; a password
 authentication with project scope is 0.4 to 0.5 ms.
 
-Open: only the user list and show handlers load facts (the others get bound facts); direct action
+Open: only the handlers named in this document load facts (the others get bound facts); direct action
 grants have no storage; custom operator policies reading `credentials.roles`;
 external OPA not measured.
 
 ## Corner-case shapes
 
-Policies only: no new Rust, no new `input.facts` key, one helper
-(`grant.any_on_domain`, used by a denial message). Handlers are unchanged, so
-these still get bound facts. Decisions and messages equal `main`
+The policies needed no new `input.facts` key, only one helper
+(`grant.any_on_domain`, used by a denial message). Decisions and messages equal `main`
 (`live_policies_decide_as_before`); scope-less rules are pinned in
 `policy/scopeless_shapes_test.rego`.
 
@@ -75,6 +75,22 @@ these still get bound facts. Decisions and messages equal `main`
 | token restriction create | system `admin`, `manager` on the domain of the restriction, or `member` on the system for the own user |
 | credential show, list | system `admin` or `reader`; owner rules need no role |
 | role imply rule create | system `admin` |
+
+Their handlers load facts. Each says where the resource sits, the rule decides
+which of those roles count.
+
+| handler | places loaded | `OpenStack-Target` below the system |
+|---|---|---|
+| project role grant (and `OS-INHERIT`) | project, its domain | must name one of them |
+| token restriction create | domain and project of the request | must name one of them |
+| credential show | project of the credential, if any | must name it |
+| credential list | none for the collection rule, then the projects of each page in one lookup | refused (400), the listing cannot be narrowed |
+| role imply rule create | none | refused (400), rules are global |
+
+`api::target::enforce_placed` covers the first three; refusing a target below
+the system is `require_system`. A credential without a project accepts any
+target. Project *group* role grant and the other role operations are not
+converted: they still get the target bound as scope.
 
 - **A role without a place** (`member` in token restriction create) has no
   natural scope-less reading. `anywhere` keeps scoped decisions and leaves
