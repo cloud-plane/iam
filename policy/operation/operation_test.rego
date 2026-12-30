@@ -148,3 +148,25 @@ test_identity_rows_of_the_catalog if {
 	data.common.operation.holds_action("identity:region:show", {}) with input as {"credentials": {"user_id": "u"}, "facts": held({})}
 	not data.common.operation.holds_action("identity:region:show", {}) with input as {"credentials": {"user_id": ""}, "facts": held({})}
 }
+
+# A row of another service cannot open an operation to every user, name an
+# unknown place or lack a role.
+test_invalid_external_rows_are_dropped if {
+	extra := {
+		"compute:server:list": [{"on": "authenticated"}],
+		"compute:server:show": [{"role": "reader", "on": "everywhere"}],
+		"compute:server:create": [{"on": "global"}],
+		"compute:server:delete": [{"role": "admin", "on": "global"}],
+	}
+	actions := data.common.operation_rules.actions with data.common.operation_rules.extra as extra
+	actions["compute:server:list"] == []
+	actions["compute:server:show"] == []
+	actions["compute:server:create"] == []
+	actions["compute:server:delete"] == [{"role": "admin", "on": "global"}]
+}
+
+# A query naming a project and a domain needs the role on both.
+test_list_with_project_and_domain_needs_both if {
+	not list.allow with input as {"credentials": user, "facts": on_project("p1", ["reader"]), "target": query({"project_id": "p1", "domain_id": "d1"})} with data.common.operation_rules.actions as table
+	list.allow with input as {"credentials": user, "facts": on_project("p1", ["reader"]), "target": query({"project_id": "p1"})} with data.common.operation_rules.actions as table
+}

@@ -192,10 +192,7 @@ impl SqlBackend {
         state: &ServiceState,
         assignments: &mut Vec<Assignment>,
     ) -> Result<(), AssignmentProviderError> {
-        let ids: BTreeSet<String> = assignments
-            .iter()
-            .map(|a| a.role_id.clone())
-            .collect();
+        let ids: BTreeSet<String> = assignments.iter().map(|a| a.role_id.clone()).collect();
         if ids.is_empty() {
             return Ok(());
         }

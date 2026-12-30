@@ -215,7 +215,8 @@ implied roles, inheritance and the bounds of a delegation already applied:
 | `system`   | roles held on the system                                         |
 | `domains`  | `{domain id: [role]}` for the domains the resource sits in       |
 | `projects` | `{project id: [role]}` for the projects the resource sits in     |
-| `anywhere` | roles of a scoped token; the system roles for a token with no scope |
+| `anywhere` | roles of the scope of a token, on its own resources; the system roles for a token with no scope |
+| `global` | roles counting on every resource (system roles for a user access token) |
 
 A policy relates the resource to its project and domain and asks
 `grant.system(role)`, `grant.domain(role, id)`, `grant.project(role, project)`
@@ -240,10 +241,16 @@ A new policy must not read `input.credentials.roles` or `.system`. A test in
 `crates/policy-regorus` fails for a file that does, and lists the legacy files
 that still do, so the list only shrinks.
 
-**Upgrade Keystone before the policies.** OPA policies are deployed separately.
-A Keystone that sends no `input.facts` matches no role in these policies, so
-role based access is denied (403). During a rolling upgrade keep the old
-policies until every Keystone node is upgraded.
+**Upgrading.** OPA policies are deployed separately. When `input.facts` is
+missing (an older Keystone), `common.grant` derives them from the roles of the
+credentials, as the new Keystone does for a scoped token, so a rolling upgrade
+keeps working. A scopeless user token gets no role from an older Keystone.
+
+`global` holds the roles that count on every resource (admin rules use it).
+For a password or application credential token it equals the roles of the
+scope; for a user's own access token it is the system roles. Rows of other
+services in `common.operation_rules.extra` are validated and the table is OPA
+data: do not expose OPA's management API to anyone who may not change policy.
 
 ### Limiting a listing (`filters`)
 

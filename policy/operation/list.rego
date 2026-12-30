@@ -24,7 +24,13 @@ default allow := false
 allow if {
 	object.get(input.target.query, "project_id", null) != null
 	operation.holds({"project_id": input.target.query.project_id})
+	_domain_of_query_is_held
 }
+
+# A query that names a domain too must hold it as well.
+_domain_of_query_is_held if object.get(input.target.query, "domain_id", null) == null
+
+_domain_of_query_is_held if operation.holds({"domain_id": input.target.query.domain_id})
 
 allow if {
 	object.get(input.target.query, "project_id", null) == null

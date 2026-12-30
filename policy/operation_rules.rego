@@ -26,14 +26,26 @@ package common.operation_rules
 # Keystone's own, below.
 extra := {}
 
-external := {action: rules |
+# Rows of other services. Only a row that names a role and a place that
+# counts it is kept: a row opening the operation to every user
+# (`authenticated`), or one that names an unknown place, is dropped, so a
+# table cannot grant more than a role does. Keystone's own `identity:*`
+# actions are not taken from here.
+external := {action: valid |
 	some action, rules in extra
 	not startswith(action, "identity:")
+	valid := [rule |
+		some rule in rules
+		_valid_row(rule)
+	]
 }
 
-# Keystone's own operations. A policy of the `identity/*` tree asks
-# `common.operation.holds_action` for them, so who may do what is read in one
-# place. `on: authenticated` needs no role, only a user.
+_valid_row(rule) if {
+	is_string(rule.role)
+	rule.role != ""
+	rule.on in {"system", "domain", "project", "global", "anywhere"}
+}
+
 identity := {
 	"identity:region:show": [{"on": "authenticated"}],
 	"identity:region:list": [{"on": "authenticated"}],

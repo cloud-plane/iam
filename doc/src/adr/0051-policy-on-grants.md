@@ -27,9 +27,13 @@ operations to the policy engine without writing Rego for each.
    target header never grants: it narrows a listing or agrees with the stored
    resource. A chain bounded by a trust, application credential or token
    restriction gets no facts without a scope.
-3. **`anywhere`** is the roles of a scoped token, and the system roles without a
-   scope. Global administration and reading of a scopeless token needs a system
-   role.
+3. **`anywhere`** is the roles of the scope of a token, counted on the
+   resources of that scope, and the system roles without a scope. **`global`**
+   is the roles that count on every resource: for a password or application
+   credential token the roles of its scope (the old behaviour of `admin`), for
+   a user's own access token the system roles only. Global administration and
+   reading are decided on `global`, so a header bound token cannot administer
+   outside its target.
 4. **Listings** are decided on the query parameters. The policy declares
    `filters`, the parameters the listing is limited to; this replaces the
    `can_see_other_domain_resources` flag the handler interpreted afterwards.
@@ -37,18 +41,24 @@ operations to the policy engine without writing Rego for each.
    update,delete}` decide from `common.operation_rules.actions` (action to
    role and place). The role to operation mapping is OPA data, so no service
    checks a role itself.
-6. A new policy must not read `input.credentials.roles`. A test fails for it;
-   legacy files are listed and the list only shrinks.
+6. No policy reads `input.credentials.roles` or `.system`; a test fails for it.
+   Only `common.grant` reads them, to derive facts when `input.facts` is absent
+   (an older Keystone), so a rolling upgrade does not deny every request. A
+   test pins the derived facts to the ones Keystone sends.
+7. Rows of other services are validated: a row needs a role and a place that
+   counts it (`system`, `domain`, `project`, `global`, `anywhere`); `authenticated`
+   and unknown places are dropped, and `identity:*` rows are ignored. OPA's
+   management API must not be reachable by anyone who may not change policy,
+   since the table is OPA data.
 
 ## Consequences
 
 - A user with `admin` on one project loses global operations with a scopeless
   token. That is intended.
-- A Keystone that sends no facts is denied by these policies: upgrade Keystone
-  first.
-- Facts hold names only. The domain-specific role leak (a domain role implied by
-  a domain role reaching the token roles without its domain) must be fixed
-  before domain roles are named like global ones.
-- Tokens whose scope is bound from the header in handlers not yet converted keep
-  `anywhere` as the roles of that scope.
+- A Keystone that sends no facts is served from the roles of its credentials,
+  as before.
+- Facts hold names only. Domain-specific roles never reach the token roles or the
+  effective assignments, also when implied by another role.
+- A scopeless token costs one batched role lookup per decision, for the places
+  the request names; policies of resources without a place do not need it.
 - How a service delivers its table of operations to Keystone is open.
