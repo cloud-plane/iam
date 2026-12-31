@@ -53,6 +53,10 @@ pub struct GroupRef {
 
     /// The group name.
     pub name: Option<String>,
+
+    /// Only an existing group may be used, never create it.
+    #[serde(default)]
+    pub existing_only: bool,
 }
 
 #[derive(Builder, Clone, Debug, Default, PartialEq)]
