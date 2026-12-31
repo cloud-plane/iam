@@ -53,6 +53,11 @@ pub struct GroupRef {
 
     /// The group name.
     pub name: Option<String>,
+
+    /// Only an existing group may be used, never create it. Login-only, never
+    /// stored.
+    #[serde(skip)]
+    pub existing_only: bool,
 }
 
 #[derive(Builder, Clone, Debug, Default, PartialEq)]
@@ -111,4 +116,28 @@ pub struct GroupCreate {
 
     /// The user name. Must be unique within the owning domain.
     pub name: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `GroupRef` is persisted inside `VirtualUser` as a positional array, so
+    /// the login-only `existing_only` flag must not be written.
+    #[test]
+    fn test_group_ref_stored_layout() {
+        let group = GroupRef {
+            domain_id: Some("d".into()),
+            id: "g".into(),
+            name: Some("n".into()),
+            existing_only: true,
+        };
+        let bytes = rmp_serde::to_vec(&group).unwrap_or_default();
+        let old: Result<(Option<String>, String, Option<String>), _> =
+            rmp_serde::from_slice(&bytes);
+        assert_eq!(
+            old.ok(),
+            Some((Some("d".into()), "g".into(), Some("n".into())))
+        );
+    }
 }

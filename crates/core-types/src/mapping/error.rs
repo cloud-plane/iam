@@ -26,6 +26,10 @@ pub enum MappingProviderError {
     #[error("mapping ruleset `{0}` is not found")]
     NotFound(String),
 
+    /// A group required by the mapping rule does not exist.
+    #[error("group `{0}` required by the mapping rule does not exist")]
+    GroupNotFound(String),
+
     /// Conflict.
     #[error("conflict: {0}")]
     Conflict(String),

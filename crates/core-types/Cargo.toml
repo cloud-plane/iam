@@ -26,6 +26,7 @@ uuid = { workspace = true, features = ["v4", "v5"] }
 validator = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
+rmp-serde.workspace = true
 url.workspace = true
 
 [features]

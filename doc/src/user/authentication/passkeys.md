@@ -19,6 +19,9 @@ sequenceDiagram
 
 ## Registration
 
+A passkey signs in as its owner, so only the user itself or an administrator
+may register one. Domain managers cannot register passkeys for other users.
+
 Registration uses these v4 endpoints for the target user:
 
 1. `POST /v4/users/{user_id}/passkeys/register_start`
