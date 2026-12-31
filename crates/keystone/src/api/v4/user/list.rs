@@ -19,16 +19,16 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
 use validator::Validate;
 
 use openstack_keystone_api_types::PaginationQuery;
 use openstack_keystone_core_types::ListPagination;
 
 use super::types::{User, UserList, UserListParameters};
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::{paginate_bidirectional, with_self_link};
 use crate::api::error::KeystoneApiError;
+use crate::api::v3::user::list;
 
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
@@ -47,23 +47,18 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[tracing::instrument(name = "api::user_list", level = "debug", skip(state))]
 pub(super) async fn list(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     OriginalUri(original_url): OriginalUri,
-    Query(query): Query<UserListParameters>,
+    Query(mut query): Query<UserListParameters>,
     Query(pagination): Query<PaginationQuery>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     query.validate()?;
-
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/user/list",
-            &user_auth,
-            &policy_object!({"user": query}),
-            None,
-        )
-        .await?;
+    let places = list::apply_target(target.as_ref(), &mut query.domain_id)?;
+    list::authorize(&state, &user_auth, &places, serde_json::to_value(&query)?).await?;
 
     let config = state.config_manager.config.read().await;
     let mut provider_params =

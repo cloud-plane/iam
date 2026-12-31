@@ -5,6 +5,7 @@
 # description: Policy for merging changes into a domain's configuration
 package identity.domain_config.update
 
+import data.common.grant
 import data.common.service_delegation
 import data.common.user_access_token
 
@@ -30,8 +31,7 @@ allow if {
 # A system-scoped `admin` — a cloud administrator — may write any group,
 # including `assignment` (ADR 0034 §6).
 allow if {
-	"admin" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -41,7 +41,7 @@ allow if {
 # for cloud admins, and must not be satisfiable by a domain- or project-scoped
 # token (ADR 0034 §6).
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	not touches_assignment_group
 	user_access_token.account_access
 	service_delegation.write_access
@@ -50,8 +50,7 @@ allow if {
 # A domain manager may configure the domain their token is scoped to, with the
 # same `assignment` carve-out.
 allow if {
-	"manager" in input.credentials.roles
-	input.credentials.domain_id == input.target.domain_id
+	grant.domain("manager", input.target.domain_id)
 	not touches_assignment_group
 	user_access_token.account_access
 	service_delegation.write_access

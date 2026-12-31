@@ -2,6 +2,7 @@
 # description: Common policies for identity assignments
 package common.assignment
 
+import data.common.grant
 import data.common.identity_role
 
 # description: current domain scope matches the domain_id of the project, or the user and of
@@ -184,4 +185,155 @@ project_group_domain_matches if {
 	input.credentials.domain_id == input.target.project.domain_id
 	input.target.group.domain_id != null
 	input.credentials.domain_id == input.target.group.domain_id
+}
+
+project_user_role_domain_matches_held(role) if {
+	input.target.project.domain_id != null
+	input.target.user.domain_id != null
+	grant.domain(role, input.target.user.domain_id)
+	grant.domain(role, input.target.project.domain_id)
+	identity_role.own_role_or_global_role_held(role)
+}
+
+project_user_role_domain_matches_held(role) if {
+	input.existing.project.domain_id != null
+	input.existing.user.domain_id != null
+	grant.domain(role, input.existing.user.domain_id)
+	grant.domain(role, input.existing.project.domain_id)
+	identity_role.own_role_or_global_role_held(role)
+}
+
+project_role_domain_matches_held(role) if {
+	input.target.project.domain_id != null
+	grant.domain(role, input.target.project.domain_id)
+	identity_role.own_role_or_global_role_held(role)
+}
+
+project_role_domain_matches_held(role) if {
+	input.existing.project.domain_id != null
+	grant.domain(role, input.existing.project.domain_id)
+	identity_role.own_role_or_global_role_held(role)
+}
+
+domain_matches_scope_held(role) if {
+	grant.anywhere(role)
+	input.target.assignment.domain_id == null
+}
+
+domain_matches_scope_held(role) if {
+	grant.domain(role, input.target.assignment.domain_id)
+}
+
+project_matches_scope_held(role) if {
+	grant.anywhere(role)
+	input.target.project.domain_id == null
+	input.target.project.domain_id == null
+}
+
+project_matches_scope_held(_) if {
+	input.target.project != null
+	input.target.project.domain_id != null
+	#grant.domain(role, input.target.project.domain_id)
+}
+
+user_matches_scope_held(role) if {
+	grant.anywhere(role)
+	input.target.user.domain_id == null
+}
+
+user_matches_scope_held(role) if {
+	grant.domain(role, input.target.user.domain_id)
+}
+
+role_matches_scope_held(role) if {
+	grant.anywhere(role)
+	input.target.role.domain_id == null
+}
+
+role_matches_scope_held(role) if {
+	grant.domain(role, input.target.role.domain_id)
+}
+
+all_filters_match_scope_held(role) if {
+	domain_matches_scope_held(role)
+	project_matches_scope_held(role)
+	user_matches_scope_held(role)
+	role_matches_scope_held(role)
+}
+
+is_scoped_to_token_domain_held(role) if {
+	grant.domain(role, input.target.assignment.domain_id)
+}
+
+is_scoped_to_token_domain_held(role) if {
+	grant.domain(role, input.target.assignment["scope.domain.id"])
+}
+
+domain_role_domain_matches_held(role) if {
+	input.target.domain.id != null
+	grant.domain(role, input.target.domain.id)
+	identity_role.own_role_or_global_role_held(role)
+}
+
+domain_role_domain_matches_held(role) if {
+	input.existing.domain.id != null
+	grant.domain(role, input.existing.domain.id)
+	identity_role.own_role_or_global_role_held(role)
+}
+
+domain_user_role_domain_matches_held(role) if {
+	input.target.user.domain_id != null
+	grant.domain(role, input.target.user.domain_id)
+	domain_role_domain_matches_held(role)
+}
+
+domain_user_role_domain_matches_held(role) if {
+	input.existing.user.domain_id != null
+	grant.domain(role, input.existing.user.domain_id)
+	domain_role_domain_matches_held(role)
+}
+
+domain_group_role_domain_matches_held(role) if {
+	input.target.group.domain_id != null
+	grant.domain(role, input.target.group.domain_id)
+	domain_role_domain_matches_held(role)
+}
+
+domain_group_role_domain_matches_held(role) if {
+	input.existing.group.domain_id != null
+	grant.domain(role, input.existing.group.domain_id)
+	domain_role_domain_matches_held(role)
+}
+
+project_group_role_domain_matches_held(role) if {
+	input.target.group.domain_id != null
+	grant.domain(role, input.target.group.domain_id)
+	project_role_domain_matches_held(role)
+}
+
+project_group_role_domain_matches_held(role) if {
+	input.existing.group.domain_id != null
+	grant.domain(role, input.existing.group.domain_id)
+	project_role_domain_matches_held(role)
+}
+
+domain_user_domain_matches_held(role) if {
+	input.target.domain.id != null
+	grant.domain(role, input.target.domain.id)
+	input.target.user.domain_id != null
+	grant.domain(role, input.target.user.domain_id)
+}
+
+domain_group_domain_matches_held(role) if {
+	input.target.domain.id != null
+	grant.domain(role, input.target.domain.id)
+	input.target.group.domain_id != null
+	grant.domain(role, input.target.group.domain_id)
+}
+
+project_group_domain_matches_held(role) if {
+	input.target.project.domain_id != null
+	grant.domain(role, input.target.project.domain_id)
+	input.target.group.domain_id != null
+	grant.domain(role, input.target.group.domain_id)
 }

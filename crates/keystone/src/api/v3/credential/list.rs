@@ -12,19 +12,22 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::api::auth::TargetedAuth;
+use crate::api::target::{enforce_at, facts_at, require_system};
 use axum::{
     Json,
     extract::{OriginalUri, Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::policy_grants::{Facts, Place};
+use std::sync::Arc;
+use tokio::sync::Mutex;
 
 use openstack_keystone_api_types::PaginationQuery;
 use openstack_keystone_core_types::ListPagination;
 
 use super::types::{Credential, CredentialList, CredentialListParameters};
-use crate::api::auth::Auth;
 use crate::api::common::{
     AuthorizedPage, collect_authorized_page, paginate_forward_filtered, with_self_link,
 };
@@ -65,21 +68,25 @@ use openstack_keystone_core::policy::PolicyError;
 )]
 #[tracing::instrument(name = "api::credential_list", level = "debug", skip(state))]
 pub(super) async fn list(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     OriginalUri(original_url): OriginalUri,
     Query(query): Query<CredentialListParameters>,
     Query(pagination): Query<PaginationQuery>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/credential/list",
-            &user_auth,
-            &policy_object!({"credential": query}),
-            None,
-        )
-        .await?;
+    require_system(target.as_ref())?;
+    enforce_at(
+        &state,
+        &user_auth,
+        &[Place::System],
+        "identity/credential/list",
+        serde_json::json!({"credential": query}),
+        None,
+    )
+    .await?;
 
     let config = state.config_manager.config.read().await;
     let base_params =
@@ -94,6 +101,10 @@ pub(super) async fn list(
     let exec = &exec_ctx;
     let enforcer = &state.policy_enforcer;
     let auth = &user_auth;
+    let state_ref = &state;
+    // The roles for the items of the batch being authorized, read at once.
+    let page_facts = Mutex::new(Arc::new(Facts::default()));
+    let page_facts = &page_facts;
 
     let page = collect_authorized_page(
         limit,
@@ -105,13 +116,24 @@ pub(super) async fn list(
                 marker,
                 page_reverse: false,
             };
-            async move { Ok(provider.list_credentials(exec, &params).await?) }
+            async move {
+                let items = provider.list_credentials(exec, &params).await?;
+                let places: Vec<Place> = items
+                    .iter()
+                    .filter_map(|item| item.project_id.clone())
+                    .map(Place::Project)
+                    .collect();
+                *page_facts.lock().await = Arc::new(facts_at(state_ref, auth, &places).await?);
+                Ok(items)
+            }
         },
         |item: openstack_keystone_core_types::credential::Credential| async move {
+            let facts = page_facts.lock().await.clone();
             match enforcer
-                .enforce(
+                .enforce_with_facts(
                     "identity/credential/show",
                     auth,
+                    &facts,
                     serde_json::Value::Null,
                     Some(super::credential_policy_input(&item)),
                 )
@@ -146,6 +168,9 @@ pub(super) async fn list(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send, system_only};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
     use axum::{
         body::Body,
         http::{Request, StatusCode},
@@ -700,5 +725,65 @@ mod tests {
         let res: CredentialList = serde_json::from_slice(&body).unwrap();
         assert_eq!(res.credentials.len(), 1);
         assert_eq!(res.links, None);
+    }
+
+    /// List two credentials.
+    async fn list_scopeless(target: Option<&str>) -> (StatusCode, Vec<serde_json::Value>) {
+        let mut credential_mock = MockCredentialProvider::default();
+        credential_mock.expect_list_credentials().returning(|_, _| {
+            Ok([("c1", "p1"), ("c2", "p2")]
+                .map(|(id, project)| {
+                    CredentialBuilder::default()
+                        .id(id)
+                        .user_id("uid")
+                        .project_id(project)
+                        .r#type("ec2")
+                        .blob("{}")
+                        .build()
+                        .unwrap()
+                })
+                .to_vec())
+        });
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_credential(credential_mock),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            2,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(router, "GET", "/?user_id=uid", target, None).await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // One role lookup for the collection rule, one for all items of the page.
+    #[tokio::test]
+    async fn test_list_reads_roles_once_per_page() {
+        let page = serde_json::json!({"systems": {"all": ["member"]}, "domains": {},
+            "projects": {"p1": ["member"]}, "anywhere": ["member"], "global": ["member"]});
+        for target in [None, Some("system-scope=\"all\"")] {
+            assert_eq!(
+                list_scopeless(target).await,
+                (
+                    StatusCode::OK,
+                    vec![system_only(), page.clone(), page.clone()]
+                ),
+                "{target:?}"
+            );
+        }
+    }
+
+    // The listing cannot be narrowed to a domain or project.
+    #[tokio::test]
+    async fn test_list_target_below_system_refused() {
+        for target in ["domain=\"d1\"", "project=\"p1\""] {
+            assert_eq!(
+                list_scopeless(Some(target)).await,
+                (StatusCode::BAD_REQUEST, vec![]),
+                "{target}"
+            );
+        }
     }
 }

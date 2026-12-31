@@ -7,6 +7,7 @@
 package identity.credential.show
 
 import data.common.credential as credential_common
+import data.common.grant
 import data.common.user_access_token
 
 # Show credential.
@@ -39,7 +40,7 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	user_access_token.account_access
 }
 
@@ -49,8 +50,7 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 	user_access_token.account_access
 }
 

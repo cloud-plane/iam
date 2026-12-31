@@ -204,6 +204,91 @@ The metadata is a declaration, **not** a control: Keystone does not read it.
 Declaring `required` protects nothing unless every `allow` rule of the policy has
 the condition.
 
+### Roles by place (`input.facts`)
+
+Policies read the subject's roles from `input.facts` through `common.grant`,
+not from `input.credentials.roles`. `input.facts` holds role names, with groups,
+implied roles, inheritance and the bounds of a delegation already applied:
+
+| key        | content                                                          |
+| ---------- | ---------------------------------------------------------------- |
+| `systems`  | `{system id: [role]}`; `all` is the whole system                 |
+| `domains`  | `{domain id: [role]}` for the domains the resource sits in       |
+| `projects` | `{project id: [role]}` for the projects the resource sits in     |
+| `anywhere` | roles of the scope of a token, on its own resources; the system roles for a token with no scope |
+| `global` | roles counting on every resource (system roles for a user access token) |
+
+A policy relates the resource to its project and domain and asks
+`grant.system(role)` (the whole system), `grant.system_of(role, id)` (one
+system, which a role on the whole system covers), `grant.domain(role, id)`,
+`grant.project(role, project)` or `grant.anywhere(role)`. A user's own access token has no scope: the handler
+names where the resource sits and Keystone resolves the roles on the system and
+there. A role on one project then does not open a global operation: global
+administration and global reading need a role on the system.
+
+A new policy must not read `input.credentials.roles` or `.system`. A test in
+`crates/policy-regorus` fails for a file that does, and lists the legacy files
+that still do, so the list only shrinks.
+
+**Upgrading.** OPA policies are deployed separately, and need a Keystone that
+sends `input.facts`. Without it the subject holds no role, so upgrade Keystone
+before the policies. A policy test supplies the facts, for a token bound to a
+scope with `test_facts.bound` (`policy/test_facts_test.rego`).
+
+`global` holds the roles that count on every resource (admin rules use it).
+For a password or application credential token it equals the roles of the
+scope; for a user's own access token it is the system roles. Rows of other
+services in `data.services.operation_rules` are validated and the table is OPA
+data: do not expose OPA's management API to anyone who may not change policy.
+
+### Limiting a listing (`filters`)
+
+A listing policy decides on the query parameters the caller sent and the grants
+it holds. It declares `filters`, an object of the parameters the listing is
+limited to, for example `{"domain_id": "d1"}`; an empty object leaves it as
+asked. A policy that declares none limits the listing to the domain of the
+caller. `common.list_filters.own_domain(name)` implements the usual rule: a
+caller who is an administrator or reads the system sees every domain, anyone
+else the own one. A domain the query names is judged by `allow`, so asking for
+a foreign one is refused.
+
+### Operations of other services (`operation/*`)
+
+Another service does not need a policy per operation. The entrypoints
+`operation/show`, `list`, `create`, `update` and `delete` decide from a table in
+`common.operation_rules.actions`:
+
+```rego
+actions := {
+	"compute:server:show": [
+		{"role": "reader", "on": "project"},
+		{"role": "reader", "on": "system"},
+	],
+	"compute:server:delete": [{"role": "member", "on": "project"}],
+}
+```
+
+The request names the operation in `input.target.operation` and the resource in
+`input.existing.resource` (`show`, `update`, `delete`) or `input.target.resource`
+(`create`, `update`), with its `domain_id` and `project_id`. A listing passes the
+query in `input.target.query`: a `project_id` or `domain_id` needs the role on
+it, a query naming neither needs the role on the system, and nothing is
+narrowed silently. A rule with `"protected": true` needs `openstack:account` of
+an application. An operation missing from the table is refused. Services acting
+under a delegation never reach `create`, `update` or `delete`.
+
+Keystone's own operations are rows of the same table (`identity:<resource>:<action>`),
+which the `identity/*` policies read through `operation.holds_action`. The
+region, service, endpoint and endpoint group policies are converted: who may do
+what is in `common.operation_rules.identity` and the policy keeps only the
+cases a row cannot express (the cloud administrator flag, the delegation
+guard). A row `{"on": "authenticated"}` needs a user and no role.
+
+Rows of other services go in `data.services.operation_rules`. Rows named
+`identity:*` there are ignored, so a service cannot change what Keystone allows.
+The table of other services is empty by default. How a service supplies its
+operations is not decided yet; it is data, so a deployment may overlay it.
+
 ### Custom and overridden policies
 
 When you override a default policy, or keep an older bundle:

@@ -5,6 +5,7 @@
 # description: Policy for validating a signed EC2 request (POST /v3/ec2tokens)
 package identity.ec2tokens.validate
 
+import data.common.grant
 import data.common.service_delegation
 
 # The `input.target` is empty — the credential referenced by the signed
@@ -14,14 +15,14 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
 # METADATA
 # description: Service scope can validate EC2 signatures on behalf of end users
 allow if {
-	"service" in input.credentials.roles
+	grant.anywhere("service")
 	service_delegation.write_access
 }
 

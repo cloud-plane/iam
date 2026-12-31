@@ -20,7 +20,7 @@ pub mod application_credential;
 mod create;
 mod delete;
 mod groups;
-mod list;
+pub(crate) mod list;
 mod os_ec2;
 mod password;
 mod projects;

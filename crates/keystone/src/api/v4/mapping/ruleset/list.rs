@@ -19,7 +19,7 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::policy::{DomainFilter, policy_object};
 
 use openstack_keystone_api_types::PaginationQuery;
 use openstack_keystone_api_types::v4::mapping::{
@@ -78,10 +78,13 @@ pub(super) async fn list(
     let config = state.config_manager.config.read().await;
     let mut provider_list_params: ProviderMappingRuleSetListParameters = query.into();
 
-    if provider_list_params.domain_id.is_none()
-        && !res.can_see_other_domain_resources.is_some_and(|x| x)
-    {
-        provider_list_params.domain_id = user_auth.principal().domain_id();
+    if provider_list_params.domain_id.is_none() {
+        provider_list_params.domain_id = match res.domain_filter() {
+            DomainFilter::Any => None,
+            // A caller without a domain sees nothing: no domain has this id.
+            DomainFilter::Own => Some(user_auth.principal().domain_id().unwrap_or_default()),
+            DomainFilter::Domain(id) => Some(id),
+        };
     }
     provider_list_params.pagination = ListPagination {
         limit: config.resolve_list_limit(&config.mapping.list_limit, pagination.limit),

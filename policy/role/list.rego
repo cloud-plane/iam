@@ -6,6 +6,7 @@
 # description: Policy for listing roles
 package identity.role.list
 
+import data.common.grant
 import data.common.identity_domain
 
 # List roles.
@@ -20,7 +21,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -30,6 +31,5 @@ allow if {
 # METADATA
 # description: "`Manager` is allowed for global roles and roles belonging to the scope domain."
 allow if {
-	"manager" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	identity_domain.holds_on_domain("manager")
 }

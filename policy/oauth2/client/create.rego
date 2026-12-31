@@ -6,6 +6,7 @@
 package identity.oauth2.client.create
 
 import data.common.client as client_common
+import data.common.grant
 import data.common.service_delegation
 import data.common.user_access_token
 
@@ -26,7 +27,7 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -38,8 +39,7 @@ allow if {
 }
 
 allow if {
-	client_common.own_client
-	"manager" in input.credentials.roles
+	client_common.own_client_held("manager")
 	not input.target.oauth2_client.pre_authorized
 	not client_common.delegation_fields(input.target.oauth2_client)
 	user_access_token.account_access
@@ -48,28 +48,28 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	client_common.foreign_client
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "registering an OAuth2 client for another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	client_common.own_client
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("manager")
 	msg := "registering an OAuth2 client requires `manager` role."
 }
 
 violation contains {"field": "pre_authorized", "msg": msg} if {
 	input.target.oauth2_client.pre_authorized
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "registering a pre_authorized OAuth2 client requires `admin` role."
 }
 
 violation contains {"field": "delegation", "msg": msg} if {
 	client_common.delegation_fields(input.target.oauth2_client)
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "registering a delegatable service client requires `admin` role."
 }

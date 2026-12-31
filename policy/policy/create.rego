@@ -6,6 +6,7 @@
 # description: Policy for creating a legacy policy document
 package identity.policy.create
 
+import data.common.grant
 import data.common.service_delegation
 
 # Create policy (legacy `POST /v3/policies`).
@@ -29,7 +30,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 

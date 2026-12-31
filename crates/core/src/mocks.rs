@@ -1125,6 +1125,16 @@ mod assignment {
                 params: &RoleAssignmentListParameters,
             ) -> Result<Vec<Assignment>, AssignmentProviderError>;
 
+            async fn list_user_roles_on_targets<'a>(
+                &self,
+                ctx: &ExecutionContext<'a>,
+                user_id: &'a str,
+                targets: &'a [RoleTarget],
+            ) -> Result<
+                std::collections::BTreeMap<RoleTarget, Vec<Assignment>>,
+                AssignmentProviderError,
+            >;
+
             async fn revoke_grant<'a>(
                 &self,
                 ctx: &ExecutionContext<'a>,

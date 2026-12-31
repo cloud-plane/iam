@@ -5,6 +5,7 @@
 # description: Policy for viewing mapping ruleset details
 package identity.mapping.ruleset.show
 
+import data.common.grant
 import data.common.mapping as mapping_common
 
 # Show MappingRuleSet.
@@ -21,7 +22,7 @@ import data.common.mapping as mapping_common
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -29,32 +30,31 @@ allow if {
 }
 
 allow if {
-	mapping_common.own_ruleset
-	"reader" in input.credentials.roles
+	mapping_common.own_ruleset_held("reader")
 }
 
 allow if {
 	mapping_common.global_ruleset
-	"reader" in input.credentials.roles
+	grant.anywhere("reader")
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	mapping_common.foreign_ruleset
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "showing mapping ruleset for other domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	mapping_common.own_ruleset
-	not "admin" in input.credentials.roles
-	not "reader" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("reader")
 	msg := "showing own mapping ruleset requires `reader` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	mapping_common.global_ruleset
-	not "admin" in input.credentials.roles
-	not "reader" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("reader")
 	msg := "showing global mapping ruleset requires `reader` role."
 }

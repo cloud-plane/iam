@@ -6,6 +6,7 @@
 # description: Policy for listing credentials
 package identity.credential.list
 
+import data.common.grant
 import data.common.user_access_token
 
 # List credentials.
@@ -54,7 +55,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	user_access_token.account_access
 }
 
@@ -64,8 +65,7 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 	user_access_token.account_access
 }
 

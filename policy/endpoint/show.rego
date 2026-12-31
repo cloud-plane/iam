@@ -6,6 +6,8 @@
 # description: Policy for fetching a single catalog endpoint
 package identity.endpoint.show
 
+import data.common.operation
+
 # Show endpoint.
 #
 # The `input.existing.endpoint` is the stored endpoint object (Endpoint):
@@ -23,17 +25,9 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	operation.holds_action("identity:endpoint:show", {})
 }
 
 allow if {
 	input.credentials.is_admin
-}
-
-# METADATA
-# description: "'reader' in the system scope can show any endpoint."
-allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system != null
-	"all" == input.credentials.system
 }

@@ -5,6 +5,7 @@
 # description: Policy for viewing the OAuth2 settings of a domain (ADR 0043 §1)
 package identity.oauth2.settings.show
 
+import data.common.grant
 import data.common.settings as settings_common
 
 # Show the OAuth2 settings of a domain (GET .../settings).
@@ -16,7 +17,7 @@ import data.common.settings as settings_common
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -24,20 +25,19 @@ allow if {
 }
 
 allow if {
-	settings_common.own_domain
-	"manager" in input.credentials.roles
+	settings_common.own_domain_held("manager")
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	settings_common.foreign_domain
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "showing the OAuth2 settings of another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	settings_common.own_domain
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("manager")
 	msg := "showing the OAuth2 settings of a domain requires `manager` role."
 }

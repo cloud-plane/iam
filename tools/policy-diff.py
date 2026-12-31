@@ -16,7 +16,7 @@
 
 Every `with input as {...}` document used by the `*_test.rego` suites is
 sent to the package under test in both engines and the decisions
-(`allow`, `violation`, `can_see_other_domain_resources`) are compared.
+(`allow`, `violation`, `filters`) are compared.
 
 Usage: [POLICY_DIR=dir] tools/policy-diff.py [--opa PATH] [--report FILE]
 """
@@ -32,7 +32,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POLICY = os.environ.get("POLICY_DIR") or os.path.join(ROOT, "policy")
-REF = re.compile(r"(\w+)\.(allow|violation|can_see_other_domain_resources)\b")
+REF = re.compile(r"(\w+)\.(allow|violation|filters)\b")
 
 
 def balanced(src, start):
@@ -101,7 +101,7 @@ def norm(d):
         "violation": None
         if viol is None
         else sorted(json.dumps(v, sort_keys=True) for v in viol),
-        "can_see": d.get("can_see_other_domain_resources"),
+        "filters": d.get("filters"),
     }
 
 

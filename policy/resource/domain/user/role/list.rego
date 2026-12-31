@@ -6,11 +6,12 @@
 package identity.domain.user.role.list
 
 import data.common.assignment
+import data.common.grant
 
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -18,13 +19,11 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	assignment.domain_user_domain_matches
+	assignment.domain_user_domain_matches_held("reader")
 }
 
 violation contains {"field": "domain_id", "msg": "listing domain-user-role assignment requires domain scope matching the domain of all targets."} if {

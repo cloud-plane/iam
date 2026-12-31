@@ -188,7 +188,7 @@ mod tests {
     fn allowed() -> Result<PolicyEvaluationResult, PolicyError> {
         Ok(PolicyEvaluationResult {
             allow: true,
-            can_see_other_domain_resources: None,
+            filters: None,
             violations: None,
         })
     }
@@ -196,7 +196,7 @@ mod tests {
     fn forbidden() -> Result<PolicyEvaluationResult, PolicyError> {
         Err(PolicyError::Forbidden(PolicyEvaluationResult {
             allow: false,
-            can_see_other_domain_resources: None,
+            filters: None,
             violations: None,
         }))
     }

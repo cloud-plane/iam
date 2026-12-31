@@ -6,6 +6,8 @@
 # description: Policy for fetching a single endpoint group
 package identity.endpoint_group.show
 
+import data.common.operation
+
 # Show endpoint group.
 #
 # The `input.existing.endpoint_group` is the stored endpoint group.
@@ -18,16 +20,9 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	operation.holds_action("identity:endpoint_group:show", {})
 }
 
 allow if {
 	input.credentials.is_admin
-}
-
-# METADATA
-# description: "System readers may read endpoint groups"
-allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
 }

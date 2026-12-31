@@ -5,6 +5,7 @@
 # description: Policy for deleting a domain's configuration
 package identity.domain_config.delete
 
+import data.common.grant
 import data.common.service_delegation
 
 # Delete (DELETE) the whole configuration of a domain, a single group or a
@@ -26,8 +27,7 @@ allow if {
 # A system-scoped `admin` — a cloud administrator — may delete any group,
 # including `assignment` (ADR 0034 §6).
 allow if {
-	"admin" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("admin")
 	service_delegation.write_access
 }
 
@@ -37,7 +37,7 @@ allow if {
 # so it is still reachable — that only reverts the domain to the global driver,
 # which mints nothing.
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	not touches_assignment_group
 	service_delegation.write_access
 }
@@ -45,8 +45,7 @@ allow if {
 # A domain manager may drop the configuration of the domain their token is
 # scoped to, with the same `assignment` carve-out.
 allow if {
-	"manager" in input.credentials.roles
-	input.credentials.domain_id == input.target.domain_id
+	grant.domain("manager", input.target.domain_id)
 	not touches_assignment_group
 	service_delegation.write_access
 }

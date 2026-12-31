@@ -6,6 +6,8 @@
 # description: Policy for fetching a single role imply rule
 package identity.role.imply_rule.show
 
+import data.common.grant
+
 # Show role imply rule.
 #
 # The `input.target` is null
@@ -19,7 +21,7 @@ default allow := false
 # METADATA
 # description: "`Admin` role is allowed"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 # METADATA
@@ -31,11 +33,10 @@ allow if {
 # METADATA
 # description: "`reader` role with system scope is allowed"
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 violation contains {"field": "", "msg": "showing a role imply rule requires `admin` role or `reader` role with system scope."} if {
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 }

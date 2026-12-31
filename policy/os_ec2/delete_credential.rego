@@ -6,6 +6,7 @@
 # description: Policy for deleting a user's EC2 credential by plaintext access key (OS-EC2 legacy API)
 package identity.os_ec2.delete_credential
 
+import data.common.grant
 import data.common.service_delegation
 
 # Delete an OS-EC2 credential.
@@ -16,7 +17,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 

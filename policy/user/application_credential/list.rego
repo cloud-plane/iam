@@ -5,13 +5,14 @@
 # description: Policy for listing application credentials
 package identity.user.application_credential.list
 
+import data.common.grant
+
 default allow := false
 
 allow if input.credentials.is_admin
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 allow if input.credentials.user_id == input.target.application_credential.user_id
@@ -23,6 +24,6 @@ violation contains {"field": "user_id", "msg": "listing application credentials 
 violation contains {"field": "user_id", "msg": "listing application credentials of a different user is not allowed."} if {
 	input.target.application_credential.user_id
 	not input.credentials.is_admin
-	not input.credentials.system == "all"
+	not grant.system_any
 	input.credentials.user_id != input.target.application_credential.user_id
 }

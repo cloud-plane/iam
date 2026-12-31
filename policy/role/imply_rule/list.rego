@@ -6,6 +6,8 @@
 # description: Policy for listing role imply rules
 package identity.role.imply_rule.list
 
+import data.common.grant
+
 # List role imply rules.
 #
 # The `input.target` is null (no filters)
@@ -17,7 +19,7 @@ default allow := false
 # METADATA
 # description: "`Admin` role is allowed"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 # METADATA
@@ -29,11 +31,10 @@ allow if {
 # METADATA
 # description: "`reader` role with system scope is allowed"
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 violation contains {"field": "", "msg": "listing role imply rules requires `admin` role or `reader` role with system scope."} if {
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 }

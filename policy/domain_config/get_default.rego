@@ -5,6 +5,7 @@
 # description: Policy for reading the global domain configuration defaults
 package identity.domain_config.get_default
 
+import data.common.grant
 import data.common.service_delegation
 
 # Read (GET) the global defaults a domain without its own configuration falls
@@ -17,7 +18,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -28,13 +29,13 @@ allow if {
 
 # Any authenticated reader may see the defaults.
 allow if {
-	"reader" in input.credentials.roles
+	grant.anywhere("reader")
 	service_delegation.write_access
 }
 
 # A domain manager may see the defaults.
 allow if {
-	"manager" in input.credentials.roles
+	grant.anywhere("manager")
 	service_delegation.write_access
 }
 

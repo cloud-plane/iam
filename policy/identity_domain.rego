@@ -2,6 +2,8 @@
 # description: Domain scope predicates and the domain id collection
 package common.identity_domain
 
+import data.common.grant
+
 own_target if {
 	count(_domain_ids) > 0
 	every id in _domain_ids {
@@ -128,4 +130,45 @@ membership_domains_match_domain_scope if {
 	input.existing.user.domain_id != null
 	input.existing.group.domain_id == input.credentials.domain_id
 	input.existing.user.domain_id == input.credentials.domain_id
+}
+
+# The caller holds `role` on every domain the request is about: the roles of a
+# token scoped to the domain, or those resolved on it for a token without a
+# scope.
+holds_on_domain(role) if {
+	count(_domain_ids) > 0
+	every id in _domain_ids {
+		data.common.grant.domain(role, id)
+	}
+}
+
+own_target_held(role) if {
+	count(_domain_ids) > 0
+	every id in _domain_ids {
+		grant.domain(role, id)
+	}
+}
+
+project_domain_matches_domain_scope_held(role) if {
+	input.target.project.domain_id != null
+	grant.domain(role, input.target.project.domain_id)
+}
+
+project_domain_matches_domain_scope_held(role) if {
+	input.existing.project.domain_id != null
+	grant.domain(role, input.existing.project.domain_id)
+}
+
+domain_matches_domain_scope_held(role) if {
+	count(_domain_ids) > 0
+	every id in _domain_ids {
+		grant.domain(role, id)
+	}
+}
+
+membership_domains_match_domain_scope_held(role) if {
+	input.existing.group.domain_id != null
+	input.existing.user.domain_id != null
+	grant.domain(role, input.existing.group.domain_id)
+	grant.domain(role, input.existing.user.domain_id)
 }

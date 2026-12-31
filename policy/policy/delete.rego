@@ -6,6 +6,7 @@
 # description: Policy for deleting a legacy policy document
 package identity.policy.delete
 
+import data.common.grant
 import data.common.service_delegation
 
 # Delete policy (legacy `DELETE /v3/policies/{policy_id}`).
@@ -28,7 +29,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 

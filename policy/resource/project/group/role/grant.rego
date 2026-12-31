@@ -6,13 +6,14 @@
 package identity.project.group.role.grant
 
 import data.common.assignment
+import data.common.grant
 import data.common.identity_role
 import data.common.service_delegation
 
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -22,19 +23,18 @@ allow if {
 }
 
 allow if {
-	"manager" in input.credentials.roles
-	assignment.project_group_role_domain_matches
+	assignment.project_group_role_domain_matches_held("manager")
 	identity_role.domain_managed_target_role
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "granting a role to a group on a project requires admin or manager role in the domain scope."} if {
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("manager")
 }
 
 violation contains {"field": "role", "msg": "granting a role to a group on a project as a manager is limited to the manager, member and reader roles."} if {
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not identity_role.domain_managed_target_role
 }
 

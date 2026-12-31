@@ -5,6 +5,7 @@
 # description: Policy for listing node-local quorum-bypass emergency signing key candidates (ADR 0028 §6)
 package identity.oauth2.key.list_local_emergency_candidates
 
+import data.common.grant
 import data.common.service_delegation
 
 # List local emergency candidates on the responding node (GET
@@ -15,7 +16,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -25,7 +26,7 @@ allow if {
 }
 
 violation contains {"field": "role", "msg": msg} if {
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "listing node-local emergency signing key candidates requires SystemAdmin."
 }

@@ -12,6 +12,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 
 use crate::assignment::AssignmentProviderError;
@@ -74,6 +76,25 @@ pub trait AssignmentApi: Send + Sync {
         ctx: &ExecutionContext<'a>,
         params: &RoleAssignmentListParameters,
     ) -> Result<Vec<Assignment>, AssignmentProviderError>;
+
+    /// The effective roles of the user on each of the targets, with their
+    /// names: what the effective listing of that target alone gives, without
+    /// asking one target at a time.
+    ///
+    /// # Parameters
+    /// - `ctx`: The execution context.
+    /// - `user_id`: The ID of the user.
+    /// - `targets`: The targets asked about.
+    ///
+    /// # Returns
+    /// - `Result<BTreeMap<RoleTarget, Vec<Assignment>>,
+    ///   AssignmentProviderError>` - The assignments per target or an error.
+    async fn list_user_roles_on_targets<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        user_id: &'a str,
+        targets: &'a [RoleTarget],
+    ) -> Result<BTreeMap<RoleTarget, Vec<Assignment>>, AssignmentProviderError>;
 
     /// Revoke role assignment grant.
     ///

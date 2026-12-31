@@ -6,6 +6,8 @@
 # description: Policy for listing the OAuth2 clients a user has approved (ADR 0026)
 package identity.oauth2.consent.list
 
+import data.common.grant
+
 # List the remembered OAuth2 consents ("connected applications") of a user.
 #
 # input.target.user_id: string  The user whose consents are listed (URL path).
@@ -21,7 +23,7 @@ package identity.oauth2.consent.list
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {

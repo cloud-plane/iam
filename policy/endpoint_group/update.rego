@@ -6,6 +6,7 @@
 # description: Policy for updating an endpoint group
 package identity.endpoint_group.update
 
+import data.common.operation
 import data.common.service_delegation
 
 # Update endpoint group.
@@ -20,7 +21,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	operation.holds_action("identity:endpoint_group:update", {})
 	service_delegation.write_access
 }
 

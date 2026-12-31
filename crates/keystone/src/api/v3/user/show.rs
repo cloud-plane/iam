@@ -18,12 +18,13 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::policy_grants::Place;
 
 use super::types::{User, UserResponse};
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::with_self_link;
 use crate::api::error::KeystoneApiError;
+use crate::api::target::enforce_existing;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -40,7 +41,10 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[tracing::instrument(name = "api::user_get", level = "debug", skip(state))]
 pub(super) async fn show(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     OriginalUri(original_url): OriginalUri,
     Path(user_id): Path<String>,
     State(state): State<ServiceState>,
@@ -51,15 +55,17 @@ pub(super) async fn show(
         .get_user(&ExecutionContext::from_auth(&state, &user_auth), &user_id)
         .await?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/user/show",
-            &user_auth,
-            &serde_json::Value::Null,
-            Some(&policy_object!({"user": current})),
-        )
-        .await?;
+    enforce_existing(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        current
+            .as_ref()
+            .map(|user| Place::Domain(user.domain_id.clone())),
+        "identity/user/show",
+        serde_json::json!({"user": current}),
+    )
+    .await?;
     match current {
         Some(current) => Ok((
             StatusCode::OK,
@@ -372,5 +378,172 @@ mod tests {
             let status = show_request(domain_scoped_vsc("domain-a", &["reader"]), "domain-b").await;
             assert_eq!(status, StatusCode::FORBIDDEN);
         }
+    }
+
+    use serde_json::{Value, json};
+    use std::sync::{Arc, Mutex};
+
+    use openstack_keystone_core::policy::{MockPolicy, PolicyError, PolicyEvaluationResult};
+    use openstack_keystone_core_types::assignment::{
+        AssignmentBuilder, AssignmentType, RoleTarget,
+    };
+    use openstack_keystone_core_types::resource::Domain;
+
+    use crate::api::tests::{get_state_with_mock_policy, test_fixture_scopeless};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
+
+    /// Show user "bar" of domain "d1" with a scope-less token of a subject
+    /// holding `reader` on that domain and `member` on the system. Returns the
+    /// status and the system and domain roles the policy saw.
+    async fn show_scopeless(target: Option<&str>, allow: bool) -> (StatusCode, Option<Value>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock.expect_get_user().returning(|_, _| {
+            Ok(Some(
+                UserResponseBuilder::default()
+                    .id("bar")
+                    .domain_id("d1")
+                    .enabled(true)
+                    .name("name")
+                    .build()
+                    .unwrap(),
+            ))
+        });
+        identity_mock
+            .expect_list_groups_of_user()
+            .returning(|_, _| Ok(Vec::new()));
+        let mut assignment_mock = MockAssignmentProvider::default();
+        assignment_mock
+            .expect_list_user_roles_on_targets()
+            .returning(|_, _, targets| {
+                let held = |target: &str, role: &str, kind| {
+                    AssignmentBuilder::default()
+                        .actor_id("uid")
+                        .target_id(target)
+                        .role_id(role)
+                        .role_name(role)
+                        .r#type(kind)
+                        .inherited(false)
+                        .build()
+                        .unwrap()
+                };
+                Ok(targets
+                    .iter()
+                    .map(|target| {
+                        let roles = match target {
+                            RoleTarget::System(_) => {
+                                vec![held("system", "member", AssignmentType::UserSystem)]
+                            }
+                            RoleTarget::Domain(id) if id == "d1" => {
+                                vec![held("d1", "reader", AssignmentType::UserDomain)]
+                            }
+                            _ => Vec::new(),
+                        };
+                        (target.clone(), roles)
+                    })
+                    .collect())
+            });
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock
+            .expect_list_projects()
+            .returning(|_, _| Ok(Vec::new()));
+        resource_mock.expect_list_domains().returning(|_, params| {
+            Ok(params
+                .ids
+                .iter()
+                .flatten()
+                .map(|id| Domain {
+                    id: id.clone(),
+                    name: id.clone(),
+                    enabled: true,
+                    ..Default::default()
+                })
+                .collect())
+        });
+
+        let seen = Arc::new(Mutex::new(None));
+        let captured = seen.clone();
+        let mut policy_mock = MockPolicy::default();
+        policy_mock
+            .expect_enforce()
+            .returning(|_, _, _, _| Err(PolicyError::Dummy));
+        policy_mock
+            .expect_enforce_with_facts()
+            .returning(move |_, _, facts, _, _| {
+                let facts = serde_json::to_value(facts).unwrap();
+                *captured.lock().unwrap() =
+                    Some(json!({"systems": facts["systems"], "domains": facts["domains"]}));
+                if allow {
+                    Ok(PolicyEvaluationResult::allowed())
+                } else {
+                    Err(PolicyError::Forbidden(PolicyEvaluationResult::forbidden()))
+                }
+            });
+        let state = get_state_with_mock_policy(
+            Provider::mocked_builder()
+                .mock_identity(identity_mock)
+                .mock_assignment(assignment_mock)
+                .mock_resource(resource_mock),
+            policy_mock,
+        )
+        .await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let mut request = Request::builder()
+            .uri("/bar")
+            .extension(test_fixture_scopeless());
+        if let Some(target) = target {
+            request = request.header("OpenStack-Target", target);
+        }
+        let response = api
+            .as_service()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let seen = seen.lock().unwrap().clone();
+        (response.status(), seen)
+    }
+
+    // The stored user says where the resource sits, no header is needed. System
+    // roles count next to the roles there, rules allow either.
+    #[tokio::test]
+    async fn test_get_resolves_roles_where_the_user_sits() {
+        let both = Some(json!({"systems": {"all": ["member"]}, "domains": {"d1": ["reader"]}}));
+        assert_eq!(
+            show_scopeless(None, true).await,
+            (StatusCode::OK, both.clone())
+        );
+        assert_eq!(
+            show_scopeless(Some("domain=\"d1\""), true).await,
+            (StatusCode::OK, both)
+        );
+        assert_eq!(
+            show_scopeless(Some("system-scope=\"all\""), true).await,
+            (
+                StatusCode::OK,
+                Some(json!({"systems": {"all": ["member"]}, "domains": {}}))
+            )
+        );
+    }
+
+    // The header may only agree with the stored user. Only a caller allowed to
+    // read it learns that it does not.
+    #[tokio::test]
+    async fn test_get_target_disagreeing_with_the_user() {
+        let status = |r: (StatusCode, Option<Value>)| r.0;
+        assert_eq!(
+            status(show_scopeless(Some("domain=\"d2\""), true).await),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(show_scopeless(Some("project=\"p1\""), true).await),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(show_scopeless(Some("domain=\"d2\""), false).await),
+            StatusCode::FORBIDDEN
+        );
     }
 }

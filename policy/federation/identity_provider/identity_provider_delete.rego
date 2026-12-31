@@ -6,6 +6,7 @@
 package identity.federation.identity_provider.delete
 
 import data.common.federation as common_federation
+import data.common.grant
 import data.common.service_delegation
 
 # Delete identity provider.
@@ -19,29 +20,28 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
 allow if {
-	common_federation.own_idp
-	"manager" in input.credentials.roles
+	common_federation.own_idp_held("manager")
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "deleting the global identity provider requires `admin` role."} if {
 	common_federation.global_idp
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "deleting the identity provider owned by the other domain requires `admin` role."} if {
 	common_federation.foreign_idp
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "deleting the identity provider requires `manager` role."} if {
 	common_federation.own_idp
-	not "manager" in input.credentials.roles
+	not grant.anywhere("manager")
 }
 
 violation contains service_delegation.refusal if service_delegation.delegated_service

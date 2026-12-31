@@ -6,6 +6,8 @@
 # description: Policy for listing limits
 package identity.limit.list
 
+import data.common.grant
+
 # List limits.
 #
 # The `input.target.limit` contains query parameters (LimitListParameters):
@@ -29,7 +31,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -39,7 +41,7 @@ allow if {
 # METADATA
 # description: "Any caller holding a system, domain or project scoped token is allowed to list (entries are filtered individually)."
 allow if {
-	input.credentials.system != null
+	grant.system_any
 }
 
 allow if {

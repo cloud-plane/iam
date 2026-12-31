@@ -6,6 +6,7 @@
 # description: Policy for deleting a catalog endpoint
 package identity.endpoint.delete
 
+import data.common.operation
 import data.common.service_delegation
 
 # Delete endpoint.
@@ -25,7 +26,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	operation.holds_action("identity:endpoint:delete", {})
 	service_delegation.write_access
 }
 

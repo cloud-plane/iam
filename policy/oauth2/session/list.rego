@@ -5,6 +5,8 @@
 # description: Policy for listing the OAuth2 sessions of a user (ADR 0026 §9)
 package identity.oauth2.session.list
 
+import data.common.grant
+
 # List the refresh token families of a user
 # (GET /v4/oauth2/{domain_id}/sessions).
 #
@@ -19,7 +21,7 @@ package identity.oauth2.session.list
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -27,20 +29,19 @@ allow if {
 }
 
 allow if {
-	input.target.domain_id == input.credentials.domain_id
-	"manager" in input.credentials.roles
+	grant.domain("manager", input.target.domain_id)
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	input.target.domain_id != input.credentials.domain_id
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "listing OAuth2 sessions in another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	input.target.domain_id == input.credentials.domain_id
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("manager")
 	msg := "listing OAuth2 sessions requires `manager` role."
 }

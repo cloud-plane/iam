@@ -562,3 +562,59 @@ async fn dispatch_off_routes_every_target_to_the_single_backend() {
         .await
         .unwrap();
 }
+
+/// Targets asked together are split by the backend storing them, each backend
+/// asked once, and the drivers' unnamed roles are named.
+#[tokio::test]
+async fn targets_asked_together_go_to_their_backends_once() {
+    let backend = |targets: Vec<RoleTarget>| -> Arc<dyn AssignmentBackend> {
+        let mut mock = MockAssignmentBackend::default();
+        mock.expect_list_roles_on_targets()
+            .times(1)
+            .withf(move |_, user_id, asked| user_id == "u" && asked == targets.as_slice())
+            .returning(|_, _, asked| {
+                Ok(asked
+                    .iter()
+                    .map(|target| (target.clone(), vec![role_grant("u", "t", "r", false)]))
+                    .collect())
+            });
+        Arc::new(mock)
+    };
+    let system = RoleTarget::System("system".into());
+    let [bound, other] = ["d1", "d2"].map(|id| RoleTarget::Domain(id.into()));
+    let mut role = MockRoleProvider::default();
+    role.expect_list_roles().times(1).returning(|_, _| {
+        Ok(vec![
+            RoleBuilder::default()
+                .id("r")
+                .name("reader")
+                .build()
+                .unwrap(),
+        ])
+    });
+    let state = get_mocked_state(None, Some(Provider::mocked_builder().mock_role(role))).await;
+    let provider = service(
+        backend(vec![system.clone(), other.clone()]),
+        backend(vec![bound.clone()]),
+        &[("d1", "b_sql")],
+        config_source(Ok(Some(binding("sql"))), 2),
+    );
+
+    let found = provider
+        .list_user_roles_on_targets(
+            &ExecutionContext::internal(&state),
+            "u",
+            &[system.clone(), bound.clone(), other.clone()],
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(found.len(), 3);
+    assert!(
+        found
+            .values()
+            .flatten()
+            .all(|a| a.role_name.as_deref() == Some("reader")),
+        "{found:?}"
+    );
+}

@@ -84,16 +84,36 @@ CRUD_FILENAMES = {"create.rs", "show.rs", "update.rs", "delete.rs", "list.rs"}
 # gated (`os_inherit/testing.rs`).
 ALLOWLIST_NO_ENFORCE = {
     CRATES_ROOT / "keystone/src/api/v3/auth/token/create.rs",
+    # Enforces through `authorize` of the v3 user listing, so both versions
+    # apply one rule; its `test_list_policy_denied` proves the gate.
+    CRATES_ROOT / "keystone/src/api/v4/user/list.rs",
     CRATES_ROOT
     / "keystone/src/api/v3/role_assignment/os_inherit/domain/group/role/list.rs",
     CRATES_ROOT
     / "keystone/src/api/v3/role_assignment/os_inherit/domain/user/role/list.rs",
 }
 
-ENFORCE_CALL_RE = re.compile(r"\.enforce(?:_serialized)?\(\s*\"([\w/]+)\"")
+# The enforcer methods take the policy name first. The `api::target` helpers
+# take it after the subject and the places, none of which is a string literal.
+ENFORCE_CALL_RE = re.compile(
+    r"(?:\.enforce(?:_serialized|_with_facts)?\(\s*"
+    r"|\benforce_(?:at|placed|existing)\([^;{\"]*?)"
+    r"\"([\w/]+)\""
+)
+# An inline test module, as rustfmt lays it out: closed by a `}` in column 0.
+INLINE_TEST_MOD_RE = re.compile(
+    r"^#\[cfg\(test\)\]\n(?:pub(?:\(crate\))? )?mod \w+ \{\n.*?^\}$",
+    re.MULTILINE | re.DOTALL,
+)
 PACKAGE_RE = re.compile(r"^package\s+([\w.]+)", re.MULTILINE)
 DEFAULT_ALLOW_RE = re.compile(r"^default\s+allow\b", re.MULTILINE)
 TEST_MOD_PATH_RE = re.compile(r'#\[path\s*=\s*"([^"]+tests\.rs)"\]')
+
+# Decision endpoints that no handler calls: services other than Keystone query
+# them in OPA for the operations listed in `common.operation_rules`.
+ALLOWLIST_NO_HANDLER = {
+    f"operation/{verb}" for verb in ["create", "delete", "list", "show", "update"]
+}
 
 # Gate B2 backlog (check 5, issue #990): handler modules that called
 # enforce() before the check existed and don't yet assert the B2 input
@@ -309,7 +329,7 @@ def check_no_orphan_policies(names, packages):
     errors = []
     for pkg, path in sorted(packages.items()):
         name = pkg.replace(".", "/")
-        if name not in names:
+        if name not in names and name not in ALLOWLIST_NO_HANDLER:
             errors.append(
                 f"{path.relative_to(REPO_ROOT)} declares `package {pkg}` with "
                 f'`default allow` but no handler calls enforce("{name}")'
@@ -363,6 +383,11 @@ def check_input_contract_coverage(names):
             continue
         text = path.read_text()
         if "policy_contract" in text:
+            continue
+        # Calls made by tests only build no input a handler would send.
+        if path.name == "tests.rs" or not ENFORCE_CALL_RE.search(
+            INLINE_TEST_MOD_RE.sub("", text)
+        ):
             continue
         m = TEST_MOD_PATH_RE.search(text)
         if m:

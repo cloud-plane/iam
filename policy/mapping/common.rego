@@ -2,6 +2,8 @@
 # description: Shared predicates for mapping ruleset policies
 package common.mapping
 
+import data.common.grant
+
 # Resolve domain_id from target or existing depending on operation.
 # Create/List: domain_id is in input.target.mapping.
 # Update/Show/Delete: domain_id is in input.existing.mapping.
@@ -104,4 +106,9 @@ out_of_domain_authorization if {
 	some auth in requested_authorization
 	auth.type == "project"
 	auth.project_domain_id != ruleset_domain_id
+}
+
+own_ruleset_held(role) if {
+	ruleset_domain_id != null
+	grant.domain(role, ruleset_domain_id)
 }

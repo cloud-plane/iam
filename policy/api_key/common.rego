@@ -2,6 +2,8 @@
 # description: Shared predicates for API Key (SCIM ingress) policies (ADR 0021)
 package common.api_key
 
+import data.common.grant
+
 # Resolve domain_id from target or existing depending on operation.
 # Create/List: domain_id is in input.target.api_key.
 # Update/Revoke/SimulateAccess: domain_id is in input.existing.api_key.
@@ -24,4 +26,9 @@ own_key if {
 foreign_key if {
 	key_domain_id != null
 	key_domain_id != input.credentials.domain_id
+}
+
+own_key_held(role) if {
+	key_domain_id != null
+	grant.domain(role, key_domain_id)
 }

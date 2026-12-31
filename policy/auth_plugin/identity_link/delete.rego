@@ -5,6 +5,7 @@
 # description: Policy for deleting a dynamic auth plugin identity link
 package identity.auth_plugin.identity_link.delete
 
+import data.common.grant
 import data.common.identity as common
 import data.common.service_delegation
 import data.common.user_access_token
@@ -47,15 +48,14 @@ allow if {
 allow if {
 	not input.target.identity_link.is_system
 	input.target.identity_link.domain_id == input.credentials.domain_id
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
 
 allow if {
 	not input.target.identity_link.is_system
-	input.target.identity_link.domain_id == input.credentials.domain_id
-	"manager" in input.credentials.roles
+	grant.domain("manager", input.target.identity_link.domain_id)
 	user_access_token.account_access
 	service_delegation.write_access
 }

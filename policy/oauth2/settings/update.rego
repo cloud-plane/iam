@@ -5,6 +5,7 @@
 # description: Policy for updating the OAuth2 settings of a domain (ADR 0043 §1)
 package identity.oauth2.settings.update
 
+import data.common.grant
 import data.common.service_delegation
 import data.common.settings as settings_common
 
@@ -24,7 +25,7 @@ import data.common.settings as settings_common
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -34,8 +35,7 @@ allow if {
 }
 
 allow if {
-	settings_common.own_domain
-	"manager" in input.credentials.roles
+	settings_common.own_domain_held("manager")
 	not settings_common.dpop_lowered
 	not settings_common.dpop_below_global
 	service_delegation.write_access
@@ -43,28 +43,28 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	settings_common.foreign_domain
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "updating the OAuth2 settings of another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	settings_common.own_domain
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("manager")
 	msg := "updating the OAuth2 settings of a domain requires `manager` role."
 }
 
 violation contains {"field": "dpop", "msg": msg} if {
 	settings_common.dpop_lowered
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "lowering the DPoP mode of a domain requires `admin` role."
 }
 
 violation contains {"field": "dpop", "msg": msg} if {
 	settings_common.dpop_below_global
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "setting the DPoP mode of a domain below the global mode requires `admin` role."
 }

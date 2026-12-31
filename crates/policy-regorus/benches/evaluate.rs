@@ -56,6 +56,21 @@ fn bench(c: &mut Criterion) {
     for (name, dir) in layouts() {
         let enforcer = RegorusPolicyEnforcer::new(&dir).expect("policies compile");
         let mut g = c.benchmark_group(name);
+        // The facts of a token bound to the scope in `credentials`, as the
+        // enforcer sends them.
+        let with_facts = |mut v: serde_json::Value| {
+            let c = &v["credentials"];
+            let roles = c["roles"].clone();
+            let at = |k: &str| c[k].as_str().map_or(json!({}), |id| json!({id: roles}));
+            v["facts"] = json!({
+                "systems": at("system"),
+                "domains": at("domain_id"),
+                "projects": at("project_id"),
+                "anywhere": roles,
+                "global": roles,
+            });
+            v
+        };
         let manager = json!({
             "credentials": {"roles": ["manager"], "is_admin": false, "domain_id": "d"},
             "target": null,
@@ -66,6 +81,8 @@ fn bench(c: &mut Criterion) {
             "target": null,
             "existing": {"role": {"id": "r", "domain_id": "d"}}
         });
+        let manager = with_facts(manager);
+        let denied = with_facts(denied);
         g.bench_function("evaluate allow (identity/role/show)", |b| {
             b.iter(|| enforcer.evaluate("identity/role/show", black_box(manager.clone())))
         });
@@ -100,6 +117,9 @@ fn bench(c: &mut Criterion) {
         token_owner["credentials"]["roles"] = json!(["member"]);
         let mut token_deny = token_owner.clone();
         token_deny["credentials"]["user_id"] = json!("someoneelse");
+        let token_admin = with_facts(token_admin);
+        let token_owner = with_facts(token_owner);
+        let token_deny = with_facts(token_deny);
         g.bench_function("evaluate token show, admin (allow first rule)", |b| {
             b.iter(|| enforcer.evaluate("identity/auth/token/show", black_box(token_admin.clone())))
         });
@@ -126,6 +146,7 @@ fn bench(c: &mut Criterion) {
             "target": null,
             "existing": {"project": {"id": "p", "domain_id": "d"}}
         });
+        let project_admin = with_facts(project_admin);
         g.bench_function("evaluate project show allow (violation on allow)", |b| {
             b.iter(|| {
                 enforcer.evaluate(
@@ -152,13 +173,19 @@ fn bench(c: &mut Criterion) {
 
 /// The complete flow a handler pays through the [`PolicyEnforcer`] trait:
 /// credentials conversion, delegation pre-check, input serialization, parse,
-/// evaluation and result handling. Current layout only: the layout comparison
-/// is the engine level above.
+/// evaluation and result handling.
 ///
 /// `enforce` takes owned `serde_json` trees (what the mock and the HTTP
-/// enforcer need), `enforce_serialized` borrows the caller's objects.
+/// enforcer need), `enforce_serialized` borrows the caller's objects. Each
+/// layout decides with the same code; only piloted policies declare `grants`.
 fn bench_trait(c: &mut Criterion) {
-    let enforcer = RegorusPolicyEnforcer::new(&current_dir()).expect("policies compile");
+    for (layout, dir) in layouts() {
+        bench_enforce(c, layout, &dir);
+    }
+}
+
+fn bench_enforce(c: &mut Criterion, layout: &str, dir: &Path) {
+    let enforcer = RegorusPolicyEnforcer::new(dir).expect("policies compile");
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("runtime");
@@ -173,12 +200,14 @@ fn bench_trait(c: &mut Criterion) {
     }});
     let project = json!({"project": {"id": "project_id", "domain_id": "domain_id"}});
     let role = json!({"role": {"id": "r", "domain_id": "domain_id"}});
+    let user = json!({"user": {"id": "uid", "domain_id": "domain_id"}});
     let cases = [
         ("identity/auth/token/show", &token),
         ("identity/resource/project/show", &project),
         ("identity/role/show", &role),
+        ("identity/user/show", &user),
     ];
-    let mut g = c.benchmark_group("trait");
+    let mut g = c.benchmark_group(format!("trait-{layout}"));
     for (policy, existing) in cases {
         // A denial would measure the error path: fail loudly instead.
         rt.block_on(enforcer.enforce(policy, &vsc, json!(null), Some(existing.clone())))
