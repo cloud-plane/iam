@@ -7,7 +7,6 @@
 package identity.role.delete
 
 import data.common.grant
-import data.common.identity_role
 import data.common.service_delegation
 
 # Show role.
@@ -35,9 +34,11 @@ allow if {
 }
 
 # METADATA
-# description: "`Manager` is allowed for global roles and roles belonging to the scope domain."
+# description: "`Manager` is allowed for roles of the domain they manage. A global role
+#   is shared by every domain."
 allow if {
-	identity_role.own_role_or_global_role_held("manager")
+	# The stored role only: `input.target` is what the caller sent.
+	grant.domain("manager", input.existing.role.domain_id)
 	service_delegation.write_access
 }
 

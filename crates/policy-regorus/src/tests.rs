@@ -806,7 +806,12 @@ fn test_decisions_equal_those_of_the_old_tree() {
 
     // Policies whose answer changed on purpose, and why.
     // A member may make a restriction for themselves only in their own domain.
-    const INTENDED: &[&str] = &["identity/token/token_restriction/create"];
+    // A domain manager changes roles of their domain, not global ones.
+    const INTENDED: &[&str] = &[
+        "identity/role/delete",
+        "identity/role/update",
+        "identity/token/token_restriction/create",
+    ];
 
     let old_dir = std::env::var("OLD_POLICY_DIR").expect("OLD_POLICY_DIR");
     let old = RegorusPolicyEnforcer::new(Path::new(&old_dir)).unwrap();
