@@ -87,6 +87,7 @@ use openstack_keystone_core::plugin_manager::{
     BackendRegistration, NamedAssignmentBackendRegistration,
 };
 use openstack_keystone_core_types::assignment::*;
+use openstack_keystone_core_types::role::RoleListParameters;
 
 mod config;
 mod types;
@@ -225,6 +226,43 @@ impl OpenFGADriver {
 
     /// Snapshot this instance's `[openfga]` configuration: the pinned override
     /// when set, otherwise the live global `[openfga]` section.
+    /// Drop the assignments of the domain-specific roles.
+    ///
+    /// The authorization model grants whatever role it is configured with, so
+    /// a domain-specific role that carries the relation of a global role
+    /// would reach tokens and policies. The effective assignments never
+    /// carry one, as with the SQL driver.
+    async fn drop_domain_specific_roles(
+        &self,
+        state: &ServiceState,
+        assignments: &mut Vec<Assignment>,
+    ) -> Result<(), AssignmentProviderError> {
+        let ids: std::collections::BTreeSet<String> =
+            assignments.iter().map(|a| a.role_id.clone()).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let exec = openstack_keystone_core::auth::ExecutionContext::internal(state);
+        let domain_specific: std::collections::HashSet<String> = state
+            .provider
+            .get_role_provider()
+            .list_roles(
+                &exec,
+                &RoleListParameters {
+                    ids: Some(ids.into_iter().collect()),
+                    skip_options: true,
+                    ..Default::default()
+                },
+            )
+            .await?
+            .into_iter()
+            .filter(|role| role.domain_id.is_some())
+            .map(|role| role.id)
+            .collect();
+        assignments.retain(|a| !domain_specific.contains(&a.role_id));
+        Ok(())
+    }
+
     async fn config(
         &self,
         state: &ServiceState,
@@ -961,6 +999,9 @@ impl AssignmentBackend for OpenFGADriver {
         // marker, then over-fetch by one so the service layer can tell there is
         // a next page.
         let mut results = dedupe_assignments(results);
+        if effective {
+            self.drop_domain_specific_roles(state, &mut results).await?;
+        }
         results.sort_by_key(|a| a.pagination_marker());
         if let Some(marker) = &params.pagination.marker {
             if params.pagination.page_reverse {
