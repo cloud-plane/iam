@@ -133,8 +133,8 @@ test_os_ec2_read_credential_account_access if {
 }
 
 user_passkey_register_start_cases := [
-	{"credentials": {"roles": ["admin"]}, "target": {"id": "o", "user": {"domain_id": "d"}}},
-	{"credentials": {"roles": ["manager"], "domain_id": "d", "user_id": "u"}, "target": {"id": "o", "user": {"domain_id": "d"}}},
+	{"credentials": {"roles": ["admin"]}, "target": {"id": "o", "domain_id": "d"}},
+	{"credentials": {"roles": ["manager"], "domain_id": "d", "user_id": "u"}, "target": {"id": "o", "domain_id": "d"}},
 	{"credentials": {"roles": [], "user_id": "u"}, "target": {"id": "u"}},
 ]
 
@@ -147,8 +147,8 @@ test_user_passkey_register_start_account_access if {
 }
 
 user_passkey_register_finish_cases := [
-	{"credentials": {"roles": ["admin"]}, "target": {"id": "o", "user": {"domain_id": "d"}}},
-	{"credentials": {"roles": ["manager"], "domain_id": "d", "user_id": "u"}, "target": {"id": "o", "user": {"domain_id": "d"}}},
+	{"credentials": {"roles": ["admin"]}, "target": {"id": "o", "domain_id": "d"}},
+	{"credentials": {"roles": ["manager"], "domain_id": "d", "user_id": "u"}, "target": {"id": "o", "domain_id": "d"}},
 	{"credentials": {"roles": [], "user_id": "u"}, "target": {"id": "u"}},
 ]
 

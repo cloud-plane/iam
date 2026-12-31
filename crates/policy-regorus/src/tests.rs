@@ -1059,3 +1059,33 @@ fn test_policies_do_not_read_the_scope_of_the_token_more() {
         "ask the facts through `common.grant`, not the scope of the token: {more:?}"
     );
 }
+
+/// The passkey registration handlers pass the stored user itself as the
+/// `target` (not `{"user": ...}`), so a domain manager of the user's domain
+/// must be allowed on that shape.
+#[test]
+fn test_passkey_register_domain_manager_with_handler_target() {
+    let e = enforcer();
+    let creds =
+        json!({"roles": ["manager"], "is_admin": false, "domain_id": "d", "user_id": "mgr"});
+    for policy in [
+        "identity/user/passkey/register/start",
+        "identity/user/passkey/register/finish",
+    ] {
+        let input = |domain: &str| {
+            with_facts(json!({
+                "credentials": creds.clone(),
+                "target": {"id": "u1", "name": "u", "domain_id": domain, "enabled": true},
+                "existing": null
+            }))
+        };
+        assert!(
+            e.evaluate(policy, input("d")).unwrap().allow(),
+            "{policy}: domain manager of the user's domain refused"
+        );
+        assert!(
+            !e.evaluate(policy, input("other")).unwrap().allow(),
+            "{policy}: foreign domain manager allowed"
+        );
+    }
+}
