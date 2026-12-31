@@ -26,9 +26,27 @@ use crate::auth::tests::{
 };
 use crate::mapping::MockMappingProvider;
 use crate::provider::Provider;
+use crate::role::MockRoleProvider;
 use crate::tests::get_mocked_state;
+use openstack_keystone_core_types::role::Role;
 
 use crate::auth::*;
+
+/// A role store in which every role is named by its id.
+fn echo_role_store() -> MockRoleProvider {
+    let mut mock = MockRoleProvider::default();
+    mock.expect_get_role().returning(|_, id| {
+        Ok(Some(Role {
+            id: id.to_string(),
+            name: id.to_string(),
+            domain_id: None,
+            description: None,
+            extra: Default::default(),
+            options: Default::default(),
+        }))
+    });
+    mock
+}
 
 // --- Mapping: domain scope match returns pre-populated roles ---
 #[tokio::test]
@@ -70,7 +88,11 @@ async fn test_new_for_scope_mapping_domain_scope_match() {
 
     let state = get_mocked_state(
         None,
-        Some(Provider::mocked_builder().mock_mapping(mapping_mock)),
+        Some(
+            Provider::mocked_builder()
+                .mock_role(echo_role_store())
+                .mock_mapping(mapping_mock),
+        ),
     )
     .await;
 
@@ -140,7 +162,11 @@ async fn test_new_for_scope_mapping_project_scope_match() {
 
     let state = get_mocked_state(
         None,
-        Some(Provider::mocked_builder().mock_mapping(mapping_mock)),
+        Some(
+            Provider::mocked_builder()
+                .mock_role(echo_role_store())
+                .mock_mapping(mapping_mock),
+        ),
     )
     .await;
 
@@ -210,7 +236,11 @@ async fn test_new_for_scope_mapping_system_scope_match() {
 
     let state = get_mocked_state(
         None,
-        Some(Provider::mocked_builder().mock_mapping(mapping_mock)),
+        Some(
+            Provider::mocked_builder()
+                .mock_role(echo_role_store())
+                .mock_mapping(mapping_mock),
+        ),
     )
     .await;
 
@@ -461,7 +491,11 @@ async fn test_new_for_scope_mapping_is_system_unscoped_override() {
 
     let state = get_mocked_state(
         None,
-        Some(Provider::mocked_builder().mock_mapping(mapping_mock)),
+        Some(
+            Provider::mocked_builder()
+                .mock_role(echo_role_store())
+                .mock_mapping(mapping_mock),
+        ),
     )
     .await;
 
@@ -598,7 +632,11 @@ async fn test_new_for_scope_mapping_fast_path_project() {
         .build();
 
     // No mock mapping provider — get_virtual_user must NOT be called
-    let state = get_mocked_state(None, None).await;
+    let state = get_mocked_state(
+        None,
+        Some(Provider::mocked_builder().mock_role(echo_role_store())),
+    )
+    .await;
 
     let result =
         ValidatedSecurityContext::new_for_scope(ctx, make_project_scope(pid), &state).await;
@@ -642,7 +680,11 @@ async fn test_new_for_scope_mapping_fast_path_system_unscoped_upgrade() {
         .build();
 
     // No mock mapping provider — get_virtual_user must NOT be called
-    let state = get_mocked_state(None, None).await;
+    let state = get_mocked_state(
+        None,
+        Some(Provider::mocked_builder().mock_role(echo_role_store())),
+    )
+    .await;
 
     // Pass Unscoped — is_system with pre-set roles should upgrade to
     // System("all") without storage read
@@ -693,7 +735,11 @@ async fn test_new_for_scope_mapping_fast_path_is_system_true_project_not_upgrade
         .build();
 
     // No mock mapping provider — get_virtual_user must NOT be called
-    let state = get_mocked_state(None, None).await;
+    let state = get_mocked_state(
+        None,
+        Some(Provider::mocked_builder().mock_role(echo_role_store())),
+    )
+    .await;
 
     let result =
         ValidatedSecurityContext::new_for_scope(ctx, make_project_scope(pid), &state).await;
@@ -741,7 +787,11 @@ async fn test_new_for_scope_mapping_fast_path_domain() {
         .build();
 
     // No mock mapping provider — get_virtual_user must NOT be called
-    let state = get_mocked_state(None, None).await;
+    let state = get_mocked_state(
+        None,
+        Some(Provider::mocked_builder().mock_role(echo_role_store())),
+    )
+    .await;
 
     let result = ValidatedSecurityContext::new_for_scope(ctx, make_domain_scope(did), &state).await;
 
@@ -796,7 +846,11 @@ async fn test_new_for_scope_mapping_slow_path_system_unscoped() {
 
     let state = get_mocked_state(
         None,
-        Some(Provider::mocked_builder().mock_mapping(mapping_mock)),
+        Some(
+            Provider::mocked_builder()
+                .mock_role(echo_role_store())
+                .mock_mapping(mapping_mock),
+        ),
     )
     .await;
 
@@ -874,7 +928,11 @@ async fn test_new_for_scope_mapping_slow_path_is_system_true_project_not_upgrade
 
     let state = get_mocked_state(
         None,
-        Some(Provider::mocked_builder().mock_mapping(mapping_mock)),
+        Some(
+            Provider::mocked_builder()
+                .mock_role(echo_role_store())
+                .mock_mapping(mapping_mock),
+        ),
     )
     .await;
 
@@ -1078,6 +1136,7 @@ async fn mapping_state(virtual_user_id: &str, authorizations: Vec<Authorization>
         None,
         Some(
             Provider::mocked_builder()
+                .mock_role(echo_role_store())
                 .mock_mapping(mapping_mock)
                 .mock_assignment(assignment_mock),
         ),

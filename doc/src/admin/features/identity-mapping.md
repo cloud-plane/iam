@@ -10,6 +10,10 @@ rule semantics, provider claim contracts, examples, and API operations.
 
 - Rulesets containing `is_system: true` are immutable after creation to prevent
   privilege escalation through later rule mutation.
+- Without the `admin` role a ruleset may map only the global roles `manager`,
+  `member`, `reader` and `scim_provisioner`; any other role, `service` included,
+  takes an administrator. Rulesets stored before this limit keep their roles:
+  review those written by domain managers.
 - `AllOfStrict` with `require_all_keys` prevents a lower-trust assertion from
   suppressing claims used by a higher-priority rule.
 - Templates cannot reference `enclosing_domain_id` through `${claims.*}` and

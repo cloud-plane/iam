@@ -72,10 +72,7 @@ async fn provision_working_api_key(
 
     // `validate_roles_exist` (crates/core/src/mapping/service.rs) rejects a
     // ruleset that references a role id that doesn't exist yet, so the
-    // `member` role referenced below must be created first. The role is
-    // scoped to the per-test isolated database, so leaking its guard (rather
-    // than binding it to a variable that lives for the test's duration) is
-    // fine -- there's nothing else that will race to delete it.
+    // `member` role referenced below must be created first.
     let member_role = create_role!(state, "member")?;
 
     let ruleset = MappingRuleSetCreate {
@@ -115,6 +112,9 @@ async fn provision_working_api_key(
         .get_mapping_provider()
         .create_ruleset(&ExecutionContext::internal(state), ruleset)
         .await?;
+
+    // A login reads the role again, so it must outlive this function.
+    std::mem::forget(member_role);
 
     Ok((generated.token.expose_secret().to_string(), guard))
 }

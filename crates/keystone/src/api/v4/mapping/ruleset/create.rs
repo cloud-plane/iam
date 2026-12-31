@@ -46,9 +46,15 @@ use openstack_keystone_core::auth::ExecutionContext;
 pub(super) async fn create(
     Auth(user_auth): Auth,
     State(state): State<ServiceState>,
-    Json(req): Json<MappingRuleSetCreateRequest>,
+    Json(mut req): Json<MappingRuleSetCreateRequest>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     req.validate()?;
+    super::name_roles(
+        &state,
+        &ExecutionContext::from_auth(&state, &user_auth),
+        req.mapping.rules.iter_mut().collect(),
+    )
+    .await?;
 
     state
         .policy_enforcer
@@ -91,6 +97,7 @@ mod tests {
     use openstack_keystone_core_types::mapping as provider_types;
 
     use super::super::openapi_router;
+    use super::super::test_roles::{named_by_the_store, role_store, rule_calling_it_member};
     use crate::api::tests::{get_mocked_state, test_fixture_scoped};
     use crate::mapping::MockMappingProvider;
     use crate::provider::Provider;
@@ -413,5 +420,43 @@ mod tests {
             .await;
             assert_eq!(status, StatusCode::CREATED);
         }
+    }
+
+    /// Policy and storage see the role as the role store names it.
+    #[tokio::test]
+    async fn test_create_names_roles_by_the_store() {
+        let mut mock = MockMappingProvider::default();
+        mock.expect_create_ruleset()
+            .withf(|_, req| named_by_the_store(&req.rules[0]))
+            .returning(|_, _| Ok(sample_ruleset_core()));
+        let provider = Provider::mocked_builder()
+            .mock_mapping(mock)
+            .mock_role(role_store());
+        let state = get_mocked_state(provider, true, None).await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state.clone());
+        let req = MappingRuleSetCreateRequest {
+            mapping: MappingRuleSetCreate {
+                rules: vec![rule_calling_it_member()],
+                ..sample_ruleset()
+            },
+        };
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .extension(test_fixture_scoped())
+                    .body(Body::from(serde_json::to_string(&req).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::CREATED);
     }
 }

@@ -629,6 +629,19 @@ family (`fid`), user and domain. A new condition belongs in both.
   Python compatibility contract) applies its own second-factor check. A new entry point that issues a user token must
   decide explicitly whether it honours the rules.
 
+### I14 — Role names that reach policy come from the role store
+
+**What:** policies decide by role **name**, so a name may only come from the
+role store, never from data a caller wrote. Mapping rules store a name and a
+domain next to each role id: at token validation only the id counts and the
+role is read again (a deleted role is dropped). When a ruleset is written, the
+handlers replace the names before policy sees them. A caller without `admin`
+may map only the global roles `manager`, `member`, `reader` and
+`scim_provisioner`. **Why:** a rule naming the role id of `admin` `member` let
+a domain manager map `admin`. **Where:** `crates/core/src/auth/roles.rs`
+(`resolve_mapping_roles`), `crates/keystone/src/api/v4/mapping/ruleset.rs`
+(`name_roles`), `policy/mapping/common.rego` (`unmanaged_role`).
+
 ## 7. Reviewer checklist
 
 Apply to any diff touching auth, scope, delegation, tokens, credentials, EC2, or

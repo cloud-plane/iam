@@ -58,6 +58,7 @@ pub(super) async fn calculate_effective_roles(
 
     // Mapping engine pre-populates roles from the matched authorization.
     // Skip assignment lookup since virtual users have no role assignments.
+    // Only the role ids of the rule count.
     if matches!(
         ctx.authentication_context(),
         AuthenticationContext::Mapping(_)
@@ -65,7 +66,7 @@ pub(super) async fn calculate_effective_roles(
         && let Some(roles) = authz.effective_roles()
         && !ctx.is_admin()
     {
-        return Ok(roles.to_vec());
+        return resolve_mapping_roles(state, roles).await;
     }
 
     // A trust presented on a plain Project scope — e.g. an EC2 credential
@@ -127,6 +128,28 @@ pub(super) async fn calculate_effective_roles(
         return Err(AuthenticationError::ActorHasNoRolesOnTarget);
     }
 
+    Ok(roles)
+}
+
+// The roles of a mapping rule, described by the role store. The name and domain
+// stored in the rule are whatever the ruleset author wrote, and policies match
+// on the name. A role deleted under the rule is dropped.
+async fn resolve_mapping_roles(
+    state: &ServiceState,
+    assigned: &[RoleRef],
+) -> Result<Vec<RoleRef>, AuthenticationError> {
+    let role_provider = state.provider.get_role_provider();
+    let exec = ExecutionContext::internal(state);
+    let mut roles = Vec::with_capacity(assigned.len());
+    for role in assigned {
+        if let Some(role) = role_provider
+            .get_role(&exec, &role.id)
+            .await
+            .auth_context("fetching mapped role")?
+        {
+            roles.push(RoleRef::from(role));
+        }
+    }
     Ok(roles)
 }
 

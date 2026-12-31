@@ -35,6 +35,8 @@ use openstack_keystone_key_repository::asymmetric::{SigningAlgorithm, generate_k
 use crate::identity::MockIdentityProvider;
 use crate::oauth2_key::MockOauth2KeyProvider;
 use crate::resource::MockResourceProvider;
+use crate::role::MockRoleProvider;
+use openstack_keystone_core_types::role::Role;
 
 pub(in crate::api::v4::oauth2) async fn confidential_client() -> provider_types::OAuth2ClientResource
 {
@@ -155,6 +157,22 @@ pub(super) fn successful_auth_result() -> openstack_keystone_core_types::auth::A
         )
         .build()
         .unwrap()
+}
+
+/// A role store in which every role is `member`.
+pub(super) fn member_role_store() -> MockRoleProvider {
+    let mut mock = MockRoleProvider::default();
+    mock.expect_get_role().returning(|_, id| {
+        Ok(Some(Role {
+            id: id.to_string(),
+            name: "member".to_string(),
+            domain_id: None,
+            description: None,
+            extra: Default::default(),
+            options: Default::default(),
+        }))
+    });
+    mock
 }
 
 pub(super) fn ok_key_mock() -> MockOauth2KeyProvider {

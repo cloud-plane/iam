@@ -30,6 +30,7 @@ import data.common.user_access_token
 # - claims_mode_resolution requires admin.
 # - Authorizations granting system scope or scope in another domain require
 #   admin, as do groups and users of another domain.
+# - Roles other than manager, member, reader and scim_provisioner require admin.
 
 default allow := false
 
@@ -39,6 +40,7 @@ allow if {
 	not mapping_common.is_system_ruleset
 	not mapping_common.claims_mode_resolution
 	not mapping_common.out_of_domain_authorization
+	not mapping_common.unmanaged_role
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -100,6 +102,13 @@ violation contains {"field": "role", "msg": msg} if {
 	not input.credentials.is_admin
 	not grant.anywhere("manager")
 	msg := "creating a mapping ruleset requires `manager` role."
+}
+
+violation contains {"field": "authorizations", "msg": msg} if {
+	mapping_common.unmanaged_role
+	not grant.global("admin")
+	not input.credentials.is_admin
+	msg := "mapping roles other than `manager`, `member`, `reader` and `scim_provisioner` requires `admin` role."
 }
 
 violation contains service_delegation.refusal if service_delegation.delegated_service

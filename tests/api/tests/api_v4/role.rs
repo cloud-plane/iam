@@ -24,21 +24,19 @@
 //! | POST   /v4/roles      | `create_success_admin`                           | `create_forbidden_manager`         | `create_unauthorized` |
 //! | GET    /v4/roles/{id} | `show_success_admin`, `show_success_manager_global` | `show_forbidden_member`          | `show_unauthorized`   |
 //! | GET    /v4/roles      | `list_success_admin`                             | `list_forbidden_manager`           | `list_unauthorized`   |
-//! | PATCH  /v4/roles/{id} | `update_success_admin`, `update_success_manager_global` | `update_forbidden_member`     | `update_unauthorized` |
-//! | DELETE /v4/roles/{id} | `delete_success_admin`                           | `delete_forbidden_member`          | `delete_unauthorized` |
+//! | PATCH  /v4/roles/{id} | `update_success_admin`                           | `update_forbidden_member`, `update_forbidden_manager_global` | `update_unauthorized` |
+//! | DELETE /v4/roles/{id} | `delete_success_admin`                           | `delete_forbidden_member`, `delete_forbidden_manager_global` | `delete_unauthorized` |
 //!
-//! `policy/role/*.rego` allows `admin` everywhere. `show`, `update` and
-//! `delete` additionally allow `manager` together with
-//! `identity.own_role_or_global_role`, and a role created without a
-//! `domain_id` is *global* (`policy/identity.rego`'s `orphaned_role`) — so a
-//! project-scoped `manager` genuinely passes those three, giving real
-//! underprivileged 2xx coverage without a domain-scoped token. `create` has
-//! no `manager` rule at all and `list` pairs it with
+//! `policy/role/*.rego` allows `admin` everywhere. `show` additionally allows
+//! `manager` together with `identity.own_role_or_global_role`, and a role
+//! created without a `domain_id` is *global* (`policy/identity.rego`'s
+//! `orphaned_role`), so a project-scoped `manager` may read it. `update` and
+//! `delete` allow `manager` only for roles of its own domain, never a global
+//! one. `create` has no `manager` rule at all and `list` pairs it with
 //! `domain_matches_domain_scope`, so both deny that same fixture.
 //!
-//! The 403 fixture for show/update/delete is therefore a project-scoped
-//! `member`, which holds `member`/`reader` but not `manager` via the
-//! bootstrap implication chain.
+//! The 403 fixture for `show` is a project-scoped `member`, which holds
+//! `member`/`reader` but not `manager` via the bootstrap implication chain.
 //!
 //! `/v4/roles` keeps the v3 `PATCH` update verb; only the natively-v4
 //! handlers use `PUT`.
@@ -262,20 +260,23 @@ async fn test_v4_role_update_success_admin() -> Result<()> {
     Ok(())
 }
 
+/// A global role belongs to no domain, so no `manager` may change it.
 #[tokio::test]
-async fn test_v4_role_update_success_manager_global() -> Result<()> {
+async fn test_v4_role_update_forbidden_manager_global() -> Result<()> {
     let admin = admin_session().await?;
     let manager = ProjectScopedUser::provision(&admin, DOMAIN, "manager").await?;
     let role = admin_global_role(&admin).await?;
-    let renamed = format!("{}-mgr", role.name);
 
-    let updated = update_role_v4(
-        &manager.session,
-        &role.id,
-        RoleUpdateBuilder::default().name(renamed.clone()).build()?,
-    )
-    .await?;
-    assert_eq!(updated.name, renamed);
+    assert_forbidden(
+        update_role_v4(
+            &manager.session,
+            &role.id,
+            RoleUpdateBuilder::default().name("nope").build()?,
+        )
+        .await,
+        "`manager` must not update a global role",
+    );
+    assert_eq!(get_role_v4(&admin, &role.id).await?.name, role.name);
 
     delete_role_v4(&admin, &role.id).await?;
     manager.cleanup().await?;
@@ -354,6 +355,23 @@ async fn test_v4_role_delete_forbidden_member() -> Result<()> {
 
     delete_role_v4(&admin, &role.id).await?;
     member.cleanup().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_v4_role_delete_forbidden_manager_global() -> Result<()> {
+    let admin = admin_session().await?;
+    let manager = ProjectScopedUser::provision(&admin, DOMAIN, "manager").await?;
+    let role = admin_global_role(&admin).await?;
+
+    assert_forbidden(
+        delete_role_v4(&manager.session, &role.id).await,
+        "`manager` must not delete a global role",
+    );
+    assert_eq!(get_role_v4(&admin, &role.id).await?.id, role.id);
+
+    delete_role_v4(&admin, &role.id).await?;
+    manager.cleanup().await?;
     Ok(())
 }
 

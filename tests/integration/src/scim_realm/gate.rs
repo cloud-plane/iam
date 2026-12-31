@@ -113,6 +113,9 @@ async fn provision_domain_scoped_api_key(
         .create_ruleset(&ExecutionContext::internal(state), ruleset)
         .await?;
 
+    // A login reads the role again, so it must outlive this function.
+    std::mem::forget(member_role);
+
     Ok((generated.token.expose_secret().to_string(), guard))
 }
 
