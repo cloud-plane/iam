@@ -108,6 +108,22 @@ out_of_domain_authorization if {
 	auth.project_domain_id != ruleset_domain_id
 }
 
+# The roles a domain `manager` may map: those of a domain, and the one of SCIM
+# provisioning. The handlers take `name` and `domain_id` from the role store,
+# not from the request.
+managed_roles := {"manager", "member", "reader", "scim_provisioner"}
+
+managed_role(role) if {
+	role.name in managed_roles
+	object.get(role, "domain_id", null) == null
+}
+
+unmanaged_role if {
+	some auth in requested_authorization
+	some role in auth.roles
+	not managed_role(role)
+}
+
 own_ruleset_held(role) if {
 	ruleset_domain_id != null
 	grant.domain(role, ruleset_domain_id)

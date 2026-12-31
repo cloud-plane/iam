@@ -94,3 +94,19 @@ test_allowed_manager_own_user_domain if {
 test_allowed_admin_foreign_user_domain if {
 	create.allow with input as test_facts.bound({"credentials": {"roles": ["admin"], "domain_id": "d1"}, "target": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "fixed"}, "rules": [{"name": "r", "identity": {"identity_mode": "local", "user_name": "x", "user_domain_id": "d2"}}]}}})
 }
+
+rules_granting(roles) := [{"identity": {}, "authorizations": [{"type": "project", "project_id": "p", "project_domain_id": "d1", "roles": roles}]}]
+
+manager_request(mapping) := test_facts.bound({"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": mapping}, "existing": {"mapping": {"domain_id": "d1", "rules": []}}})
+
+test_manager_may_map_the_roles_of_a_domain if {
+	roles := [{"id": "1", "name": "manager"}, {"id": "2", "name": "member"}, {"id": "3", "name": "reader"}, {"id": "4", "name": "scim_provisioner"}]
+	create.allow with input as manager_request({"domain_id": "d1", "rules": rules_granting(roles)})
+}
+
+test_manager_may_not_map_other_roles if {
+	not create.allow with input as manager_request({"domain_id": "d1", "rules": rules_granting([{"id": "1", "name": "admin"}])})
+	not create.allow with input as manager_request({"domain_id": "d1", "rules": rules_granting([{"id": "1", "name": "service"}])})
+	not create.allow with input as manager_request({"domain_id": "d1", "rules": rules_granting([{"id": "1", "name": "member", "domain_id": "d1"}])})
+	not create.allow with input as manager_request({"domain_id": "d1", "rules": rules_granting([{"id": "1", "name": ""}])})
+}

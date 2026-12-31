@@ -264,8 +264,8 @@ mod tests {
     use crate::api::tests::get_mocked_state;
     use crate::api::v4::oauth2::openapi_router;
     use crate::api::v4::oauth2::token::test_fixtures::{
-        confidential_client, dpop_proof, dpop_test_jkt, json_body, matching_ruleset, ok_key_mock,
-        request, successful_auth_result,
+        confidential_client, dpop_proof, dpop_test_jkt, json_body, matching_ruleset,
+        member_role_store, ok_key_mock, request, successful_auth_result,
     };
 
     use crate::mapping::MockMappingProvider;
@@ -454,6 +454,7 @@ mod tests {
         });
 
         let provider = Provider::mocked_builder()
+            .mock_role(member_role_store())
             .mock_oauth2_client(client_mock)
             .mock_mapping(mapping_mock)
             .mock_resource(resource_mock)
@@ -527,6 +528,7 @@ mod tests {
             }))
         });
         let provider = Provider::mocked_builder()
+            .mock_role(member_role_store())
             .mock_oauth2_client(client_mock)
             .mock_mapping(mapping_mock)
             .mock_resource(resource_mock)

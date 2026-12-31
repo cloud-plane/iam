@@ -45,6 +45,7 @@ allow if {
 	mapping_common.own_ruleset_held("manager")
 	not mapping_common.is_system_ruleset
 	not mapping_common.out_of_domain_authorization
+	not mapping_common.unmanaged_role
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -82,6 +83,13 @@ violation contains {"field": "role", "msg": msg} if {
 	not grant.global("admin")
 	not grant.anywhere("manager")
 	msg := "updating mapping ruleset requires `manager` role."
+}
+
+violation contains {"field": "authorizations", "msg": msg} if {
+	mapping_common.unmanaged_role
+	not grant.global("admin")
+	not input.credentials.is_admin
+	msg := "mapping roles other than `manager`, `member`, `reader` and `scim_provisioner` requires `admin` role."
 }
 
 violation contains service_delegation.refusal if service_delegation.delegated_service

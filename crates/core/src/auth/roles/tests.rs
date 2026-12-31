@@ -14,10 +14,12 @@
 
 use openstack_keystone_core_types::assignment::{Assignment, RoleAssignmentListParameters};
 use openstack_keystone_core_types::auth::{
-    AuthenticationContext, ScopeInfo, SecurityContextTestingBuilder, TrustProjectInfo,
+    AuthenticationContext, AuthzInfoBuilder, ScopeInfo, SecurityContextTestingBuilder,
+    TrustProjectInfo,
 };
+use openstack_keystone_core_types::mapping::MappingContext;
 use openstack_keystone_core_types::resource::ProjectRef;
-use openstack_keystone_core_types::role::RoleRef;
+use openstack_keystone_core_types::role::{Role, RoleRef};
 use openstack_keystone_core_types::token::TokenRestriction;
 use openstack_keystone_core_types::trust::Trust;
 
@@ -788,4 +790,58 @@ async fn test_resolve_system_roles_admin_context_filters_by_reader_role_name() {
     let roles = resolve_system_roles(&state, &ctx, "all").await.unwrap();
     assert_eq!(roles.len(), 1);
     assert_eq!(roles[0].name.as_deref(), Some("reader"));
+}
+
+/// The roles of a mapping rule are written by whoever manages the ruleset:
+/// only their ids count.
+#[tokio::test]
+async fn test_mapping_roles_are_named_by_the_role_store() {
+    let mut role_mock = MockRoleProvider::default();
+    role_mock.expect_get_role().returning(|_, id| {
+        Ok((id != "deleted").then(|| Role {
+            id: id.to_string(),
+            name: "member".into(),
+            domain_id: (id == "of_domain").then(|| "did".to_string()),
+            description: None,
+            extra: Default::default(),
+            options: Default::default(),
+        }))
+    });
+    let state = get_mocked_state(None, Some(Provider::mocked_builder().mock_role(role_mock))).await;
+    let scope = make_project_scope("pid");
+    let claimed: Vec<RoleRef> = ["rid", "of_domain", "deleted"]
+        .into_iter()
+        .map(|id| role_ref(id, "admin"))
+        .collect();
+    let mut authz = AuthzInfoBuilder::default()
+        .scope(scope.clone())
+        .build()
+        .unwrap();
+    authz.set_roles(claimed);
+    let ctx = SecurityContextTestingBuilder::default()
+        .authentication_context(AuthenticationContext::Mapping(MappingContext {
+            mapping_id: "mid".into(),
+            matched_rule_name: "rule".into(),
+            virtual_user_id: "vuid".into(),
+            is_system: false,
+        }))
+        .principal(make_user_identity("vuid"))
+        .authorization(authz)
+        .build();
+
+    let roles = calculate_effective_roles(&state, &ctx, &scope)
+        .await
+        .unwrap();
+
+    let named: Vec<_> = roles
+        .iter()
+        .map(|r| (r.id.as_str(), r.name.as_deref(), r.domain_id.as_deref()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("rid", Some("member"), None),
+            ("of_domain", Some("member"), Some("did")),
+        ]
+    );
 }

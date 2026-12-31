@@ -55,9 +55,15 @@ pub(super) async fn update(
     Auth(user_auth): Auth,
     Path(mapping_id): Path<String>,
     State(state): State<ServiceState>,
-    Json(req): Json<MappingRuleSetUpdateRequest>,
+    Json(mut req): Json<MappingRuleSetUpdateRequest>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     req.validate()?;
+    super::name_roles(
+        &state,
+        &ExecutionContext::from_auth(&state, &user_auth),
+        req.mapping.rules.iter_mut().flatten().collect(),
+    )
+    .await?;
 
     let current = state
         .provider
@@ -117,6 +123,7 @@ mod tests {
     use openstack_keystone_core_types::mapping as provider_types;
 
     use super::super::openapi_router;
+    use super::super::test_roles::{named_by_the_store, role_store, rule_calling_it_member};
     use crate::api::tests::{get_mocked_state, test_fixture_scoped};
     use crate::mapping::MockMappingProvider;
     use crate::provider::Provider;
@@ -247,5 +254,48 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// Policy and storage see the role as the role store names it.
+    #[tokio::test]
+    async fn test_update_names_roles_by_the_store() {
+        let mut mock = MockMappingProvider::default();
+        mock.expect_get_ruleset()
+            .returning(|_, _| Ok(Some(sample_ruleset_core())));
+        mock.expect_update_ruleset()
+            .withf(|_, _, req| {
+                req.rules
+                    .as_ref()
+                    .is_some_and(|rules| named_by_the_store(&rules[0]))
+            })
+            .returning(|_, _, _| Ok(sample_ruleset_core()));
+        let provider = Provider::mocked_builder()
+            .mock_mapping(mock)
+            .mock_role(role_store());
+        let state = get_mocked_state(provider, true, None).await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state.clone());
+        let req = {
+            let mut req = sample_update();
+            req.mapping.rules = Some(vec![rule_calling_it_member()]);
+            req
+        };
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/test-ruleset")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .extension(test_fixture_scoped())
+                    .body(Body::from(serde_json::to_string(&req).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
     }
 }

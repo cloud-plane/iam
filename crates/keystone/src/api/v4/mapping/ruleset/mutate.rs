@@ -22,7 +22,7 @@ use axum::{
 use openstack_keystone_core::policy::policy_object;
 
 use openstack_keystone_api_types::v4::mapping::{
-    MappingRuleSet, MappingRuleSetResponse, RuleMutationsRequest,
+    MappingRuleSet, MappingRuleSetResponse, RuleMutation, RuleMutationsRequest,
 };
 
 use crate::api::auth::Auth;
@@ -58,8 +58,21 @@ pub(super) async fn mutate(
     Auth(user_auth): Auth,
     Path(mapping_id): Path<String>,
     State(state): State<ServiceState>,
-    Json(req): Json<RuleMutationsRequest>,
+    Json(mut req): Json<RuleMutationsRequest>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
+    let mut rules = Vec::new();
+    for mutation in &mut req.mutations {
+        if let RuleMutation::Insert { rule, .. } | RuleMutation::Update { rule, .. } = mutation {
+            rules.push(rule);
+        }
+    }
+    super::name_roles(
+        &state,
+        &ExecutionContext::from_auth(&state, &user_auth),
+        rules,
+    )
+    .await?;
+
     let current = state
         .provider
         .get_mapping_provider()
@@ -112,10 +125,13 @@ mod tests {
     use tower::ServiceExt;
     use tower_http::trace::TraceLayer;
 
-    use openstack_keystone_api_types::v4::mapping::{MappingRuleSetResponse, RuleMutationsRequest};
+    use openstack_keystone_api_types::v4::mapping::{
+        MappingRuleSetResponse, RuleMutation, RuleMutationsRequest,
+    };
     use openstack_keystone_core_types::mapping as provider_types;
 
     use super::super::openapi_router;
+    use super::super::test_roles::{named_by_the_store, role_store, rule_calling_it_member};
     use crate::api::tests::{get_mocked_state, test_fixture_scoped};
     use crate::mapping::MockMappingProvider;
     use crate::provider::Provider;
@@ -237,5 +253,51 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// Policy and storage see the role as the role store names it.
+    #[tokio::test]
+    async fn test_mutate_names_roles_by_the_store() {
+        let mut mock = MockMappingProvider::default();
+        mock.expect_get_ruleset()
+            .returning(|_, _| Ok(Some(sample_ruleset_core())));
+        mock.expect_mutate_rules()
+            .withf(|_, _, req| {
+                matches!(
+                    &req.mutations[..],
+                    [provider_types::RuleMutation::Insert { rule, .. }]
+                        if named_by_the_store(rule)
+                )
+            })
+            .returning(|_, _, _| Ok(sample_ruleset_core()));
+        let provider = Provider::mocked_builder()
+            .mock_mapping(mock)
+            .mock_role(role_store());
+        let state = get_mocked_state(provider, true, None).await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state.clone());
+        let req = RuleMutationsRequest {
+            mutations: vec![RuleMutation::Insert {
+                position: None,
+                rule: rule_calling_it_member(),
+            }],
+        };
+
+        let response = api
+            .as_service()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/test-ruleset/rules/mutate")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .extension(test_fixture_scoped())
+                    .body(Body::from(serde_json::to_string(&req).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
     }
 }

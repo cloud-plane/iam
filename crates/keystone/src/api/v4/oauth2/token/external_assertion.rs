@@ -542,8 +542,8 @@ pub(super) mod tests {
 
     use super::*;
     use crate::api::v4::oauth2::token::test_fixtures::{
-        confidential_client, json_body, jwt_claims, matching_ruleset, ok_key_mock, request,
-        successful_auth_result,
+        confidential_client, json_body, jwt_claims, matching_ruleset, member_role_store,
+        ok_key_mock, request, successful_auth_result,
     };
     use crate::federation::MockFederationProvider;
     use crate::federation::api::oidc_utils::fixtures::{TEST_KID, make_jwt, rsa_jwk};
@@ -685,6 +685,7 @@ pub(super) mod tests {
             .expect_effective_dpop_mode()
             .returning(move |_, _, _| Ok(dpop_mode));
         Provider::mocked_builder()
+            .mock_role(member_role_store())
             .mock_federation(federation)
             .mock_mapping(mapping)
             .mock_resource(resource)

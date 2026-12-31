@@ -81,3 +81,24 @@ test_forbidden_manager_mutation_foreign_user_domain if {
 test_allowed_manager_default_user_domain if {
 	update.allow with input as test_facts.bound({"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": {"rules": [{"name": "r", "identity": {"identity_mode": "local", "user_name": "x"}}]}}, "existing": {"mapping": {"domain_id": "d1", "domain_resolution_mode": {"type": "claims_or_mapping", "allowed_domains": ["d1", "d2"]}, "rules": []}}})
 }
+
+rules_granting(roles) := [{"identity": {}, "authorizations": [{"type": "project", "project_id": "p", "project_domain_id": "d1", "roles": roles}]}]
+
+manager_request(mapping) := test_facts.bound({"credentials": {"roles": ["manager"], "domain_id": "d1"}, "target": {"mapping": mapping}, "existing": {"mapping": {"domain_id": "d1", "rules": []}}})
+
+test_manager_may_map_the_roles_of_a_domain if {
+	roles := [{"id": "1", "name": "manager"}, {"id": "2", "name": "member"}, {"id": "3", "name": "reader"}, {"id": "4", "name": "scim_provisioner"}]
+	update.allow with input as manager_request({"domain_id": "d1", "rules": rules_granting(roles)})
+}
+
+test_manager_may_not_map_other_roles if {
+	not update.allow with input as manager_request({"domain_id": "d1", "rules": rules_granting([{"id": "1", "name": "admin"}])})
+	not update.allow with input as manager_request({"domain_id": "d1", "rules": rules_granting([{"id": "1", "name": "service"}])})
+	not update.allow with input as manager_request({"domain_id": "d1", "rules": rules_granting([{"id": "1", "name": "member", "domain_id": "d1"}])})
+	not update.allow with input as manager_request({"domain_id": "d1", "rules": rules_granting([{"id": "1", "name": ""}])})
+}
+
+test_manager_may_not_insert_a_rule_mapping_admin if {
+	mutation := {"operation": "insert", "rule": rules_granting([{"id": "1", "name": "admin"}])[0]}
+	not update.allow with input as manager_request({"mutations": [mutation]})
+}

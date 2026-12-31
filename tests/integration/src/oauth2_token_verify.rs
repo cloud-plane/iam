@@ -151,6 +151,9 @@ async fn provision_client_credentials_client(
         .create_ruleset(&exec, ruleset)
         .await?;
 
+    // A login reads the role again, so it must outlive this function.
+    std::mem::forget(member_role);
+
     Ok(client)
 }
 

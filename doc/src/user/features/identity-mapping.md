@@ -108,7 +108,11 @@ Roles are assigned at one of three scope levels:
 - **`Project`**: Grants roles on a specific project. Requires `project_id`,
   `project_domain_id`, and `roles`.
 
-Role references support both `id` and `name` lookups.
+A role is identified by its `id`. Keystone takes the name and the domain of the
+role from the role store, whatever the rule says.
+
+Without the `admin` role a ruleset may map only the global roles `manager`,
+`member`, `reader` and `scim_provisioner`.
 
 ### Group Assignments
 
