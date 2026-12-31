@@ -5,6 +5,7 @@
 # description: Policy for revoking authentication tokens
 package identity.auth.token.revoke
 
+import data.common.grant
 import data.common.identity_token
 import data.common.service_delegation
 
@@ -28,7 +29,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 

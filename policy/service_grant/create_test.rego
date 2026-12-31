@@ -1,6 +1,7 @@
 package test_service_grant_create
 
 import data.identity.service_grant.create
+import data.test_facts
 
 target := {"service_grant": {"grantee_client_id": "heat", "project_id": "p1"}}
 
@@ -20,7 +21,7 @@ user(extra) := object.union(
 )
 
 check(creds) if {
-	create.allow with input as {"credentials": creds, "target": target}
+	create.allow with input as test_facts.bound({"credentials": creds, "target": target})
 }
 
 test_user_may_create if {
@@ -61,5 +62,5 @@ test_service_client_denied if {
 # immutable project) fails closed even for an otherwise-permitted caller
 # whose target matches the delegation project.
 test_scope_drift_denied if {
-	not create.allow with input as {"credentials": {"user_id": "u1", "roles": ["member"], "is_delegated": true, "auth_type": "application_credential", "unrestricted": true, "project_id": "p1", "delegated_project_id": "p2", "actor": null, "service_grant_id": null}, "target": {"service_grant": {"grantee_client_id": "heat", "project_id": "p2"}}}
+	not create.allow with input as test_facts.bound({"credentials": {"user_id": "u1", "roles": ["member"], "is_delegated": true, "auth_type": "application_credential", "unrestricted": true, "project_id": "p1", "delegated_project_id": "p2", "actor": null, "service_grant_id": null}, "target": {"service_grant": {"grantee_client_id": "heat", "project_id": "p2"}}})
 }

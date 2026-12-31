@@ -6,6 +6,7 @@
 # description: Policy for creating a catalog endpoint
 package identity.endpoint.create
 
+import data.common.operation
 import data.common.service_delegation
 
 # Create endpoint.
@@ -24,7 +25,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	operation.holds_action("identity:endpoint:create", {})
 	service_delegation.write_access
 }
 

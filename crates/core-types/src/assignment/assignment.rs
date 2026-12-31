@@ -22,6 +22,34 @@ use serde::Serialize;
 use std::fmt;
 use validator::Validate;
 
+/// What a role is held on, as asked about.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum RoleTarget {
+    Project(String),
+    Domain(String),
+    System(String),
+}
+
+impl RoleTarget {
+    /// The effective listing of the roles of `user_id` on this target, with
+    /// their names.
+    pub fn effective_listing(&self, user_id: &str) -> RoleAssignmentListParameters {
+        let mut params = RoleAssignmentListParameters {
+            user_id: Some(user_id.to_string()),
+            effective: Some(true),
+            include_names: Some(true),
+            resolve_implied_roles: true,
+            ..Default::default()
+        };
+        match self {
+            Self::Project(id) => params.project_id = Some(id.clone()),
+            Self::Domain(id) => params.domain_id = Some(id.clone()),
+            Self::System(id) => params.system_id = Some(id.clone()),
+        }
+        params
+    }
+}
+
 /// The assignment object.
 #[derive(Builder, Clone, Debug, Eq, Hash, PartialEq, Serialize, Validate)]
 #[builder(build_fn(error = "BuilderError"))]

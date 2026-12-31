@@ -5,6 +5,7 @@
 # description: Policy for updating identity user
 package identity.user.update
 
+import data.common.grant
 import data.common.identity_domain
 import data.common.revocation as revocation_common
 import data.common.service_delegation
@@ -40,7 +41,7 @@ sign_in_access if user_access_token.account_access
 
 allow if {
 	revocation_common.fresh
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	sign_in_access
 	service_delegation.write_access
 }
@@ -54,22 +55,28 @@ allow if {
 
 allow if {
 	revocation_common.fresh
-	"manager" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	grant.domain("manager", input.existing.user.domain_id)
+	not moves_to_unmanaged
 	sign_in_access
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "updating a user in domain different to the domain scope requires `admin` role."} if {
-	not "admin" in input.credentials.roles
-	"manager" in input.credentials.roles
+	not grant.global("admin")
+	grant.anywhere("manager")
 	input.existing.user.domain_id != input.credentials.domain_id
 }
 
 violation contains {"field": "domain_id", "msg": "updating a user requires a manager role with the domain scope."} if {
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("manager")
 	identity_domain.domain_matches_domain_scope
 }
 
 violation contains service_delegation.refusal if service_delegation.delegated_service
+
+moves_to_unmanaged if {
+	domain := input.target.user.domain_id
+	domain != null
+	not grant.domain("manager", domain)
+}

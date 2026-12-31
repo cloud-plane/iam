@@ -6,6 +6,7 @@
 # description: Policy for deleting a limit
 package identity.limit.delete
 
+import data.common.grant
 import data.common.service_delegation
 
 # Delete limit.
@@ -30,7 +31,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 

@@ -6,6 +6,7 @@
 package identity.oauth2.client.delete
 
 import data.common.client as client_common
+import data.common.grant
 import data.common.service_delegation
 
 # Soft-delete an OAuth2ClientResource (DELETE .../clients/{provider_id}).
@@ -16,7 +17,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -26,29 +27,28 @@ allow if {
 }
 
 allow if {
-	client_common.own_client
-	"manager" in input.credentials.roles
+	client_common.own_client_held("manager")
 	not client_common.dpop_bound
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	client_common.foreign_client
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "revoking an OAuth2 client in another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	client_common.own_client
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("manager")
 	msg := "revoking an OAuth2 client requires `manager` role."
 }
 
 violation contains {"field": "dpop_bound_access_tokens", "msg": msg} if {
 	client_common.dpop_bound
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "revoking a DPoP-bound OAuth2 client requires `admin` role."
 }

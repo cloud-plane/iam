@@ -6,6 +6,8 @@
 # description: Policy for fetching a single registered limit
 package identity.registered_limit.show
 
+import data.common.grant
+
 # Show registered limit.
 #
 # The `input.existing.registered_limit` is the stored object (RegisteredLimit):
@@ -24,7 +26,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -34,7 +36,7 @@ allow if {
 # METADATA
 # description: "Any caller holding a system, domain or project scoped token is allowed."
 allow if {
-	input.credentials.system != null
+	grant.system_any
 }
 
 allow if {

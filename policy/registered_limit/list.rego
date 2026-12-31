@@ -6,6 +6,8 @@
 # description: Policy for listing registered limits
 package identity.registered_limit.list
 
+import data.common.grant
+
 # List registered limits.
 #
 # The `input.target.registered_limit` contains query parameters
@@ -26,7 +28,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -36,7 +38,7 @@ allow if {
 # METADATA
 # description: "Any caller holding a system, domain or project scoped token is allowed."
 allow if {
-	input.credentials.system != null
+	grant.system_any
 }
 
 allow if {

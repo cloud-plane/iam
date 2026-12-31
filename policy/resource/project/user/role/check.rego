@@ -6,13 +6,14 @@
 package identity.project.user.role.check
 
 import data.common.assignment
+import data.common.grant
 
 # Check whether the user has a role assigned on the project.
 
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -20,13 +21,11 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	assignment.project_user_role_domain_matches
+	assignment.project_user_role_domain_matches_held("reader")
 }
 
 violation contains {"field": "domain_id", "msg": "checking project-user-role assignment requires domain scope matching the domain of all targets."} if {

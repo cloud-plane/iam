@@ -6,6 +6,8 @@
 # description: Policy for listing legacy policy documents
 package identity.policy.list
 
+import data.common.grant
+
 # List policies (legacy `GET /v3/policies`).
 #
 # NOTE: this governs the deprecated `/v3/policies` *document store*, not this
@@ -26,7 +28,7 @@ package identity.policy.list
 # (RULE_ADMIN_OR_SYSTEM_READER).
 #
 # NOTE on the credentials key: the system scope arrives as
-# `input.credentials.system` (`Credentials.system` in
+# the `system` field of the credentials (`Credentials.system` in
 # `crates/core/src/policy.rs`, serialized under its own field name).
 #
 default allow := false
@@ -34,7 +36,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -44,7 +46,5 @@ allow if {
 # METADATA
 # description: "'reader' in the system scope can list any policies."
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system != null
-	"all" == input.credentials.system
+	grant.system("reader")
 }

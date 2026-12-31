@@ -6,6 +6,8 @@
 # description: Policy for fetching a single catalog region
 package identity.region.show
 
+import data.common.operation
+
 # Show region.
 #
 # The `input.existing.region` is the stored region object (Region):
@@ -20,5 +22,5 @@ package identity.region.show
 default allow := false
 
 allow if {
-	input.credentials.user_id != ""
+	operation.holds_action("identity:region:show", {})
 }

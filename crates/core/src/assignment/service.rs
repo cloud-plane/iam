@@ -552,6 +552,45 @@ async fn create_grant_idempotent(
     }
 }
 
+/// Name the roles the drivers have not named (the implied roles come with their
+/// names), skipping the rest of the role table and the role options.
+async fn name_roles(
+    ctx: &ExecutionContext<'_>,
+    assignments: Vec<&mut Assignment>,
+) -> Result<(), AssignmentProviderError> {
+    let unnamed: Vec<&mut Assignment> = assignments
+        .into_iter()
+        .filter(|assignment| assignment.role_name.is_none())
+        .collect();
+    if unnamed.is_empty() {
+        return Ok(());
+    }
+    let role_ids: BTreeSet<String> = unnamed
+        .iter()
+        .map(|assignment| assignment.role_id.clone())
+        .collect();
+    let roles: BTreeMap<String, Role> = ctx
+        .state()
+        .provider
+        .get_role_provider()
+        .list_roles(
+            ctx,
+            &RoleListParameters {
+                ids: Some(role_ids.into_iter().collect()),
+                skip_options: true,
+                ..Default::default()
+            },
+        )
+        .await?
+        .into_iter()
+        .map(|x| (x.id.clone(), x))
+        .collect();
+    for assignment in unnamed {
+        assignment.role_name = roles.get(&assignment.role_id).map(|role| role.name.clone());
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl AssignmentApi for AssignmentService {
     /// Check whether the grant exists.
@@ -752,42 +791,52 @@ impl AssignmentApi for AssignmentService {
         };
 
         if params.include_names.is_some_and(|x| x) {
-            // The drivers may have named the roles already (the implied roles
-            // come with their names): look up only the remaining ones, and
-            // skip the rest of the role table and the role options.
-            let role_ids: BTreeSet<String> = assignments
-                .iter()
-                .filter(|assignment| assignment.role_name.is_none())
-                .map(|assignment| assignment.role_id.clone())
-                .collect();
-            if !role_ids.is_empty() {
-                let roles: BTreeMap<String, Role> = ctx
-                    .state()
-                    .provider
-                    .get_role_provider()
-                    .list_roles(
-                        ctx,
-                        &RoleListParameters {
-                            ids: Some(role_ids.into_iter().collect()),
-                            skip_options: true,
-                            ..Default::default()
-                        },
-                    )
-                    .await?
-                    .into_iter()
-                    .map(|x| (x.id.clone(), x))
-                    .collect();
-                for assignment in assignments
-                    .iter_mut()
-                    .filter(|assignment| assignment.role_name.is_none())
-                {
-                    assignment.role_name =
-                        roles.get(&assignment.role_id).map(|role| role.name.clone());
-                }
-            }
+            name_roles(ctx, assignments.iter_mut().collect()).await?;
         }
 
         Ok(assignments)
+    }
+
+    /// The targets are asked of their backends, each backend once.
+    #[tracing::instrument(name = "provider.assignment.list_user_roles_on_targets", level = "debug", skip_all, fields(user_id = %user_id))]
+    async fn list_user_roles_on_targets<'a>(
+        &self,
+        ctx: &ExecutionContext<'a>,
+        user_id: &'a str,
+        targets: &'a [RoleTarget],
+    ) -> Result<BTreeMap<RoleTarget, Vec<Assignment>>, AssignmentProviderError> {
+        let bundle = self.bundle.load_full();
+        let mut routed: Vec<(Arc<dyn AssignmentBackend>, Vec<RoleTarget>)> = Vec::new();
+        for target in targets {
+            let backend = match target {
+                RoleTarget::System(_) => bundle.global.clone(),
+                RoleTarget::Domain(id) => {
+                    self.driver_for_target(ctx, &bundle, TargetKind::Domain, id)
+                        .await?
+                }
+                RoleTarget::Project(id) => {
+                    self.driver_for_target(ctx, &bundle, TargetKind::Project, id)
+                        .await?
+                }
+            };
+            match routed
+                .iter_mut()
+                .find(|(known, _)| Arc::ptr_eq(known, &backend))
+            {
+                Some((_, targets)) => targets.push(target.clone()),
+                None => routed.push((backend, vec![target.clone()])),
+            }
+        }
+        let mut found = BTreeMap::new();
+        for (backend, targets) in routed {
+            found.extend(
+                backend
+                    .list_roles_on_targets(ctx.state(), user_id, &targets)
+                    .await?,
+            );
+        }
+        name_roles(ctx, found.values_mut().flatten().collect()).await?;
+        Ok(found)
     }
 
     /// Revoke every role assignment held by the user.

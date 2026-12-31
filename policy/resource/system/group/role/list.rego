@@ -5,10 +5,12 @@
 # description: Policy for listing roles of a group on system
 package identity.system.group.role.list
 
+import data.common.grant
+
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -16,15 +18,14 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 violation contains {"field": "system", "msg": "listing system-group-role assignment requires admin role."} if {
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 }
 
 violation contains {"field": "system", "msg": "listing system-group-role assignment requires system scope for reader role."} if {
-	"reader" in input.credentials.roles
-	input.credentials.system != "all"
+	grant.anywhere("reader")
+	not grant.system_any
 }

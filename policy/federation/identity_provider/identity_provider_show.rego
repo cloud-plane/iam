@@ -6,6 +6,7 @@
 package identity.federation.identity_provider.show
 
 import data.common.federation as common_federation
+import data.common.grant
 
 # Show identity provider.
 #
@@ -29,30 +30,29 @@ import data.common.federation as common_federation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
-	common_federation.own_idp
-	"reader" in input.credentials.roles
+	common_federation.own_idp_held("reader")
 }
 
 allow if {
 	common_federation.global_idp
-	"reader" in input.credentials.roles
+	grant.anywhere("reader")
 }
 
 violation contains {"field": "domain_id", "msg": "fetching identity provider details owned by other domain requires `admin` role."} if {
 	common_federation.foreign_idp
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "fetching own identity provider details requires `reader`."} if {
 	common_federation.own_idp
-	not "reader" in input.credentials.roles
+	not grant.anywhere("reader")
 }
 
 violation contains {"field": "role", "msg": "fetching global identity provider details requires `reader`."} if {
 	common_federation.global_idp
-	not "reader" in input.credentials.roles
+	not grant.anywhere("reader")
 }

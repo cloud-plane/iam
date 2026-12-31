@@ -5,6 +5,8 @@
 # description: Policy for listing domains
 package identity.resource.domain.list
 
+import data.common.grant
+
 # List domains.
 #
 # The `input.target.domain` contains query parameters (DomainListParameters):
@@ -16,7 +18,7 @@ package identity.resource.domain.list
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -24,8 +26,7 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 violation contains {"field": "", "msg": "listing domains requires `reader` role with system scope."} if {

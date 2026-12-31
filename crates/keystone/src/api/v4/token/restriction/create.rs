@@ -13,11 +13,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Token restriction: create.
 
+use crate::api::auth::TargetedAuth;
+use crate::api::target::enforce_placed;
 use axum::{Json, debug_handler, extract::State, http::StatusCode, response::IntoResponse};
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::policy_grants::Place;
 use validator::Validate;
 
-use crate::api::auth::Auth;
 use crate::api::error::KeystoneApiError;
 use crate::api::v4::token::types::*;
 use crate::keystone::ServiceState;
@@ -47,20 +48,26 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[debug_handler]
 pub(super) async fn create(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     State(state): State<ServiceState>,
     Json(req): Json<TokenRestrictionCreateRequest>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     req.validate()?;
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/token/token_restriction/create",
-            &user_auth,
-            &policy_object!({"restriction": req.restriction}),
-            None,
-        )
-        .await?;
+    let mut places = vec![Place::Domain(req.restriction.domain_id.clone())];
+    places.extend(req.restriction.project_id.clone().map(Place::Project));
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &places,
+        "identity/token/token_restriction/create",
+        serde_json::json!({"restriction": req.restriction}),
+        None,
+    )
+    .await?;
 
     let res = state
         .provider
@@ -78,6 +85,9 @@ pub(super) async fn create(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
     use axum::{
         body::Body,
         http::{Request, StatusCode, header},
@@ -178,5 +188,61 @@ mod tests {
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let res: TokenRestrictionResponse = serde_json::from_slice(&body).unwrap();
         assert_eq!(res.restriction.domain_id, req.restriction.domain_id);
+    }
+
+    /// Create a restriction for project "p1" in domain "d1".
+    async fn create_scopeless(
+        target: Option<&str>,
+        creations: usize,
+    ) -> (StatusCode, Vec<serde_json::Value>) {
+        let mut token_mock = get_token_provider_mock_with_mocks();
+        token_mock
+            .expect_create_token_restriction()
+            .times(creations)
+            .returning(|_, req| {
+                Ok(provider_types::TokenRestriction {
+                    id: "tr".into(),
+                    domain_id: req.domain_id.clone(),
+                    user_id: req.user_id.clone(),
+                    project_id: req.project_id.clone(),
+                    allow_rescope: true,
+                    allow_renew: true,
+                    role_ids: req.role_ids.clone(),
+                    roles: None,
+                })
+            });
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_token(token_mock),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            1,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let body = serde_json::json!({"restriction": {"domain_id": "d1", "project_id": "p1",
+            "user_id": "uid", "allow_renew": true, "allow_rescope": true, "roles": []}});
+        let status = send(router, "POST", "/", target, Some(body)).await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    #[tokio::test]
+    async fn test_create_resolves_roles_where_the_restriction_applies() {
+        let both = serde_json::json!({"systems": {"all": ["member"]}, "domains": {"d1": ["manager"]},
+            "projects": {"p1": ["member"]}, "anywhere": ["member"], "global": ["member"]});
+        for target in [None, Some("domain=\"d1\""), Some("project=\"p1\"")] {
+            assert_eq!(
+                create_scopeless(target, 1).await,
+                (StatusCode::CREATED, vec![both.clone()]),
+                "{target:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_create_target_disagreeing_with_the_restriction() {
+        let (status, _) = create_scopeless(Some("domain=\"d2\""), 0).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 }

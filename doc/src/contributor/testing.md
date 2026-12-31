@@ -51,7 +51,7 @@ The `policy/` tree is evaluated by OPA (the default) and, experimentally,
 in-process by `regorus` (`crates/policy-regorus`). `tools/policy-diff.py`
 sends every `with input as {...}` document used by the `*_test.rego` suites to
 both engines and compares `allow`, `violation` and
-`can_see_other_domain_resources`. It needs `opa` and runs the regorus side
+`filters`. It needs `opa` and runs the regorus side
 through `cargo test -p openstack-keystone-policy-regorus dump_decisions`:
 
 ```console

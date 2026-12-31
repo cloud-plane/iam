@@ -41,6 +41,26 @@ fn enforcer() -> RegorusPolicyEnforcer {
     RegorusPolicyEnforcer::new(&policy_dir()).expect("policy tree compiles")
 }
 
+/// The input a handler would send for a token bound to the scope in
+/// `credentials`: the roles of the scope, held where the scope is.
+fn with_facts(mut input: serde_json::Value) -> serde_json::Value {
+    let creds = input["credentials"].clone();
+    let roles = creds["roles"].clone();
+    let roles = if roles.is_array() { roles } else { json!([]) };
+    let place = |key: &str| match creds[key].as_str() {
+        Some(id) => json!({ id: roles.clone() }),
+        None => json!({}),
+    };
+    input["facts"] = json!({
+        "systems": place("system"),
+        "domains": place("domain_id"),
+        "projects": place("project_id"),
+        "anywhere": roles.clone(),
+        "global": roles,
+    });
+    input
+}
+
 #[test]
 fn test_all_entrypoints_compile() {
     let e = enforcer();
@@ -63,27 +83,39 @@ fn test_role_show_decisions() {
     };
     // admin: always
     assert!(
-        e.evaluate("identity/role/show", input(json!(["admin"]), "x"))
-            .unwrap()
-            .allow()
+        e.evaluate(
+            "identity/role/show",
+            with_facts(input(json!(["admin"]), "x"))
+        )
+        .unwrap()
+        .allow()
     );
     // manager: own domain role
     assert!(
-        e.evaluate("identity/role/show", input(json!(["manager"]), "d"))
-            .unwrap()
-            .allow()
+        e.evaluate(
+            "identity/role/show",
+            with_facts(input(json!(["manager"]), "d"))
+        )
+        .unwrap()
+        .allow()
     );
     // manager of another domain
     assert!(
-        !e.evaluate("identity/role/show", input(json!(["manager"]), "other"))
-            .unwrap()
-            .allow()
+        !e.evaluate(
+            "identity/role/show",
+            with_facts(input(json!(["manager"]), "other"))
+        )
+        .unwrap()
+        .allow()
     );
     // no relevant role
     assert!(
-        !e.evaluate("identity/role/show", input(json!(["member"]), "d"))
-            .unwrap()
-            .allow()
+        !e.evaluate(
+            "identity/role/show",
+            with_facts(input(json!(["member"]), "d"))
+        )
+        .unwrap()
+        .allow()
     );
 }
 
@@ -199,7 +231,7 @@ fn test_rego_test_suites_pass() {
             .chain(
                 files
                     .iter()
-                    .filter(|f| !f.is_test && imported.contains(f.package.as_str())),
+                    .filter(|f| imported.contains(f.package.as_str())),
             )
             .chain(tests.iter().copied())
             .filter(|f| seen.insert(f.path.clone()))
@@ -250,7 +282,7 @@ fn dump_decisions() {
                 Ok(r) => json!({
                     "allow": r.allow,
                     "violation": r.violations,
-                    "can_see_other_domain_resources": r.can_see_other_domain_resources,
+                    "filters": r.filters,
                 }),
                 Err(err) => {
                     eprintln!("ERROR {name}: {err:?}");
@@ -265,7 +297,9 @@ fn dump_decisions() {
 mod loader {
     use std::fs;
 
-    use crate::loader::PolicySet;
+    use std::collections::BTreeSet;
+
+    use crate::loader::{PolicySet, referenced, scan};
 
     const ALLOW: &str = "package p.a\n\ndefault allow := false\n\nallow if input.x\n";
 
@@ -283,11 +317,7 @@ mod loader {
         );
         let set = PolicySet::load(dir.path()).unwrap();
         assert!(set.entrypoints["p/a"].violation.is_some());
-        assert!(
-            set.entrypoints["p/a"]
-                .can_see_other_domain_resources
-                .is_none()
-        );
+        assert!(set.entrypoints["p/a"].filters.is_none());
     }
 
     #[test]
@@ -309,6 +339,54 @@ mod loader {
         let set = PolicySet::load(dir.path()).unwrap();
         assert_eq!(set.len(), 1);
         assert!(set.contains("p/a"));
+    }
+
+    #[test]
+    fn test_only_referenced_helpers_are_compiled() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "a.rego",
+            "package p.a\n\nimport data.h.imported\n\ndefault allow := false\n\n\
+             allow if {\n    imported.yes\n    data.h.qualified.yes\n}\n",
+        );
+        write(
+            dir.path(),
+            "imported.rego",
+            "package h.imported\n\nimport data.h.transitive\n\nyes if transitive.yes\n",
+        );
+        write(
+            dir.path(),
+            "transitive.rego",
+            "package h.transitive\n\nyes := true\n",
+        );
+        write(
+            dir.path(),
+            "qualified.rego",
+            "package h.qualified\n\nyes := true\n",
+        );
+        write(
+            dir.path(),
+            "unused.rego",
+            "package h.unused\n\nno := true\n",
+        );
+
+        let files = scan(dir.path()).unwrap();
+        let used: BTreeSet<&str> = referenced("p.a", &files)
+            .iter()
+            .map(|f| f.package.as_str())
+            .collect();
+        assert_eq!(
+            used,
+            BTreeSet::from(["h.imported", "h.qualified", "h.transitive", "p.a"])
+        );
+
+        let set = PolicySet::load(dir.path()).unwrap();
+        let allow = set.entrypoints["p/a"]
+            .allow
+            .eval_with_input(regorus::Value::new_object())
+            .unwrap();
+        assert_eq!(allow, regorus::Value::Bool(true));
     }
 
     #[cfg(unix)]
@@ -342,13 +420,13 @@ fn test_stale_revocation_denies_sensitive_actions() {
     // No flag (a token of this authority) and an explicit false.
     for stale in [None, Some(false)] {
         assert!(
-            e.evaluate("identity/trust/create", trust(stale))
+            e.evaluate("identity/trust/create", with_facts(trust(stale)))
                 .unwrap()
                 .allow()
         );
     }
     assert!(
-        !e.evaluate("identity/trust/create", trust(Some(true)))
+        !e.evaluate("identity/trust/create", with_facts(trust(Some(true))))
             .unwrap()
             .allow()
     );
@@ -362,12 +440,12 @@ fn test_stale_revocation_denies_sensitive_actions() {
         })
     };
     assert!(
-        e.evaluate("identity/user/delete", delete(false))
+        e.evaluate("identity/user/delete", with_facts(delete(false)))
             .unwrap()
             .allow()
     );
     assert!(
-        !e.evaluate("identity/user/delete", delete(true))
+        !e.evaluate("identity/user/delete", with_facts(delete(true)))
             .unwrap()
             .allow()
     );
@@ -378,7 +456,11 @@ fn test_stale_revocation_denies_sensitive_actions() {
         "target": null,
         "existing": {"role": {"id": "r", "domain_id": "d"}}
     });
-    assert!(e.evaluate("identity/role/show", show).unwrap().allow());
+    assert!(
+        e.evaluate("identity/role/show", with_facts(show))
+            .unwrap()
+            .allow()
+    );
 }
 
 /// An unscoped, role-free context of `user-1`.
@@ -622,14 +704,358 @@ async fn test_policies_behave_as_their_account_access_declares() {
     ])))
     .await;
 
-    // With the scope an application reaches what the user reaches.
-    assert_eq!(with, user);
+    // With the scope an application reaches what the user reaches, except
+    // what asks for a role on any resource: a token bound with
+    // `OpenStack-Target` counts only its system roles there.
+    assert!(with.is_subset(&user), "{:?}", with.difference(&user));
     // Without it, it is refused exactly what is declared as not open.
-    let refused: Vec<&str> = user.difference(&without).copied().collect();
+    let refused: Vec<&str> = with.difference(&without).copied().collect();
     let protected: Vec<&str> = declared
         .iter()
         .filter(|(_, class)| class.as_deref() != Some("open"))
         .map(|(name, _)| name.as_str())
         .collect();
     assert_eq!(refused, protected);
+}
+
+/// A handler that passes no facts still gets a decision for a scoped
+/// token: they are derived from the roles of its scope.
+#[tokio::test]
+async fn test_scoped_token_decides_on_facts_of_its_scope() {
+    use openstack_keystone_core::policy::PolicyEnforcer;
+    let e = enforcer();
+    let manager = bound_user(
+        AuthenticationContext::Password,
+        ScopeInfo::Domain(DomainRef {
+            id: "d".into(),
+            name: "d".into(),
+            enabled: true,
+        }),
+        &["manager"],
+    );
+    let allowed = async |domain: &str| {
+        e.enforce(
+            "identity/user/create",
+            &manager,
+            json!({"user": {"domain_id": domain}}),
+            None,
+        )
+        .await
+        .is_ok()
+    };
+    assert!(allowed("d").await);
+    assert!(!allowed("other").await);
+}
+
+/// The roles of the token grant nothing by themselves: without `input.facts`
+/// the subject holds no role.
+#[test]
+fn test_roles_of_the_token_grant_nothing_without_facts() {
+    let input = json!({"credentials": {"roles": ["admin"]}});
+    let e = enforcer();
+    assert!(
+        !e.evaluate("identity/role/show", input.clone())
+            .unwrap()
+            .allow()
+    );
+    assert!(
+        e.evaluate("identity/role/show", with_facts(input))
+            .unwrap()
+            .allow()
+    );
+}
+
+/// Policies decide on `input.facts` (`common.grant`), not on the roles of the
+/// token. A rule reading `input.credentials.roles` or `.system` matches nothing
+/// for a token without a scope, and a rule written as an exception to one fails
+/// open there.
+#[test]
+fn test_policies_do_not_read_the_roles_of_the_token() {
+    let reading: Vec<String> = scan(&policy_dir())
+        .unwrap()
+        .into_iter()
+        .filter(|f| !f.is_test)
+        .filter(|f| {
+            let source = std::fs::read_to_string(&f.path).unwrap();
+            ["input.credentials.roles", "input.credentials.system"]
+                .iter()
+                .any(|needle| {
+                    source.match_indices(needle).any(|(at, _)| {
+                        !source[at + needle.len()..]
+                            .starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                    })
+                })
+        })
+        .map(|f| f.path.to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        reading.is_empty(),
+        "decide on `input.facts` through `common.grant`: {reading:?}"
+    );
+}
+
+/// Every policy of the tree decides as the one of `OLD_POLICY_DIR` (the
+/// policies of `main`, `tools/policy-equivalence.sh` extracts them) for tokens
+/// with a scope: the same `allow` and the same violations, over every
+/// credential and resource shape below. What changed on purpose is listed in
+/// `INTENDED`.
+#[test]
+#[ignore = "needs OLD_POLICY_DIR with the policy tree to compare with"]
+fn test_decisions_equal_those_of_the_old_tree() {
+    use std::collections::BTreeMap;
+
+    // Policies whose answer changed on purpose, and why.
+    // A member may make a restriction for themselves only in their own domain.
+    const INTENDED: &[&str] = &["identity/token/token_restriction/create"];
+
+    let old_dir = std::env::var("OLD_POLICY_DIR").expect("OLD_POLICY_DIR");
+    let old = RegorusPolicyEnforcer::new(Path::new(&old_dir)).unwrap();
+    let new = enforcer();
+
+    let role_sets: [&[&str]; 9] = [
+        &["admin"],
+        &["manager"],
+        &["member"],
+        &["reader"],
+        &["service"],
+        &["scim_provisioner"],
+        &["admin", "reader"],
+        &["manager", "reader"],
+        &["member", "reader"],
+    ];
+    // (scope, key of the scope, extra credentials)
+    let mut credentials: Vec<serde_json::Value> = Vec::new();
+    let auths = [
+        ("password", false),
+        ("application_credential", true),
+        ("service_grant", true),
+    ];
+    for (auth, delegated) in auths {
+        let base = |extra: serde_json::Value| {
+            let mut c = json!({
+                "is_admin": false, "user_id": "u1", "user_domain_id": "d", "auth_type": auth,
+                "is_delegated": delegated,
+            });
+            if delegated {
+                c["delegated_project_id"] = json!("p");
+            }
+            for (k, v) in extra.as_object().unwrap() {
+                c[k] = v.clone();
+            }
+            c
+        };
+        credentials.push(base(json!({"roles": []})));
+        for roles in role_sets {
+            credentials.push(base(json!({"roles": roles, "system": "all"})));
+            credentials.push(base(
+                json!({"roles": roles, "domain_id": "d", "system": null}),
+            ));
+            credentials.push(base(json!({
+                "roles": roles, "project_id": "p", "project_domain_id": "d", "system": null,
+            })));
+            // Scope in a domain other than the one of the user.
+            credentials.push(base(
+                json!({"roles": roles, "domain_id": "other", "system": null}),
+            ));
+            credentials.push(base(json!({
+                "roles": roles, "project_id": "p", "project_domain_id": "other", "system": null,
+            })));
+        }
+    }
+    credentials.push(json!({"is_admin": true, "roles": [], "user_id": "u1",
+        "auth_type": "password", "is_delegated": false}));
+
+    let mut resources: Vec<serde_json::Value> = Vec::new();
+    for domain in [json!("d"), json!("other"), json!(null)] {
+        for owner in ["u1", "u2"] {
+            for project in ["p"] {
+                resources.push(json!({
+                    "id": owner, "user_id": owner, "domain_id": domain,
+                    "user": {"id": owner, "domain_id": domain},
+                    "group": {"id": "g", "domain_id": domain},
+                    "project": {"id": project, "domain_id": domain},
+                    "domain": {"id": domain},
+                    "role": {"id": "r", "name": "member", "domain_id": domain},
+                    "credential": {"user_id": owner, "project_id": project},
+                    "trust": {"trustor_user_id": owner, "project_id": project},
+                    "application_credential": {"user_id": owner},
+                    "api_key": {"domain_id": domain},
+                    "oauth2_client": {"domain_id": domain, "confidential": true},
+                    "service_grant": {"grantor_user_id": owner, "domain_id": domain},
+                    "identity_link": {"domain_id": domain, "is_system": false},
+                    "identity_provider": {"domain_id": domain},
+                    "mapping": {"domain_id": domain},
+                    "instance": {"domain_id": domain},
+                    "invitation": {"domain_id": domain},
+                    "restriction": {"domain_id": domain, "user_id": owner},
+                    "assignment": {"domain_id": domain},
+                    "scim_realm": {"domain_id": domain},
+                    "oauth2_session": {"domain_id": domain},
+                    "settings": {"domain_id": domain},
+                    "identity_provider_id": "idp",
+                }));
+            }
+        }
+    }
+
+    let names = new.policy_names();
+    let mut differ: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut compared = 0usize;
+    for name in names.iter().filter(|n| old.contains(n)) {
+        for creds in &credentials {
+            for res in &resources {
+                // Where the handler puts the resource: the new one in `target`
+                // (create, grant, list, update), the stored one in `existing`
+                // (show, delete, revoke, update).
+                let null = serde_json::Value::Null;
+                let in_target = (res.clone(), null.clone());
+                let in_existing = (null.clone(), res.clone());
+                let in_both = (res.clone(), res.clone());
+                let placements: Vec<&(serde_json::Value, serde_json::Value)> =
+                    match name.rsplit('/').next().unwrap_or_default() {
+                        "create" | "list" | "grant" | "add" => vec![&in_target],
+                        "show" | "delete" | "check" | "revoke" | "remove" => vec![&in_existing],
+                        "update" => vec![&in_both],
+                        _ => vec![&in_target, &in_existing, &in_both],
+                    };
+                for (target, existing) in placements.into_iter().cloned() {
+                    // The old tree reads the credentials, the new one the facts.
+                    let input = with_facts(
+                        json!({"credentials": creds, "target": target, "existing": existing}),
+                    );
+                    let (Ok(a), Ok(b)) =
+                        (old.evaluate(name, input.clone()), new.evaluate(name, input))
+                    else {
+                        continue;
+                    };
+                    compared += 1;
+                    let set = |r: &openstack_keystone_core::policy::PolicyEvaluationResult| {
+                        r.violations
+                            .iter()
+                            .flatten()
+                            .map(|v| format!("{:?}: {}", v.field, v.msg))
+                            .collect::<std::collections::BTreeSet<_>>()
+                    };
+                    let (va, vb) = (set(&a), set(&b));
+                    // Violations are only read for a denial.
+                    let same = a.allow() == b.allow() && (a.allow() || va == vb);
+                    if !same {
+                        let entry = differ.entry(name.clone()).or_default();
+                        if entry.len() < 3 {
+                            entry.push(format!(
+                                "old {} {:?} / new {} {:?} for {} on domain {}",
+                                a.allow(),
+                                va,
+                                b.allow(),
+                                vb,
+                                creds,
+                                res["domain_id"],
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("compared {compared} decisions in {} policies", names.len());
+    let unexpected: Vec<_> = differ
+        .iter()
+        .filter(|(name, _)| !INTENDED.contains(&name.as_str()))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "{} policies differ:\n{}",
+        unexpected.len(),
+        unexpected
+            .iter()
+            .map(|(n, d)| format!("{n}\n  {}", d.join("\n  ")))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+/// The files that still match the resource against the scope of the token
+/// (`input.credentials.domain_id`, `.project_id`, `.project_domain_id`), and how
+/// often. For a token without a scope these are null, so such a rule never
+/// matches and fails closed, but the place of a resource belongs in the facts
+/// (`grant.domain(role, id)`). A file may not read more than listed and a new
+/// file may not read them; convert a file, then lower its number.
+const SCOPE_READS: &[(&str, usize)] = &[
+    ("api_key/common.rego", 2),
+    ("assignment/common.rego", 28),
+    ("auth_plugin/identity_link/create.rego", 2),
+    ("auth_plugin/identity_link/delete.rego", 2),
+    ("credential/common.rego", 1),
+    ("credential/show.rego", 1),
+    ("federation/common.rego", 4),
+    ("identity/user/list.rego", 1),
+    ("identity/user/update.rego", 1),
+    ("identity_domain.rego", 7),
+    ("identity_role.rego", 2),
+    ("invitation/common.rego", 2),
+    ("limit/list.rego", 2),
+    ("limit/model.rego", 2),
+    ("limit/show.rego", 6),
+    ("mapping/common.rego", 2),
+    ("oauth2/client/common.rego", 2),
+    ("oauth2/revocation/create.rego", 2),
+    ("oauth2/session/list.rego", 2),
+    ("oauth2/session/show.rego", 2),
+    ("oauth2/settings/common.rego", 2),
+    ("registered_limit/list.rego", 2),
+    ("registered_limit/show.rego", 2),
+    ("resource/domain/show.rego", 1),
+    ("resource/project/tag/common.rego", 3),
+    ("scim_realm/disable.rego", 1),
+    ("scim_realm/purge.rego", 1),
+    ("service_grant/common.rego", 3),
+    ("token/common.rego", 2),
+    ("trust/common.rego", 1),
+];
+
+#[test]
+fn test_policies_do_not_read_the_scope_of_the_token_more() {
+    let policy_dir = policy_dir();
+    let needles = [
+        "input.credentials.domain_id",
+        "input.credentials.project_id",
+        "input.credentials.project_domain_id",
+    ];
+    let mut more = Vec::new();
+    for f in scan(&policy_dir)
+        .unwrap()
+        .into_iter()
+        .filter(|f| !f.is_test)
+    {
+        let source = std::fs::read_to_string(&f.path).unwrap();
+        let count: usize = needles
+            .iter()
+            .map(|needle| {
+                source
+                    .match_indices(needle)
+                    .filter(|(at, _)| {
+                        !source[at + needle.len()..]
+                            .starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                    })
+                    .count()
+            })
+            .sum();
+        let name = f
+            .path
+            .strip_prefix(&policy_dir)
+            .unwrap_or(&f.path)
+            .to_string_lossy()
+            .into_owned();
+        let allowed = SCOPE_READS
+            .iter()
+            .find(|(p, _)| *p == name)
+            .map_or(0, |(_, n)| *n);
+        if count > allowed {
+            more.push(format!("{name}: {count} > {allowed}"));
+        }
+    }
+    assert!(
+        more.is_empty(),
+        "ask the facts through `common.grant`, not the scope of the token: {more:?}"
+    );
 }

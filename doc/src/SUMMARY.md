@@ -168,3 +168,4 @@ ______________________________________________________________________
     - [Raft Keyspace Watermarks](adr/0048-raft-keyspace-watermarks.md)
     - [OAuth2 JWT as Keystone Token](adr/0049-oauth2-jwt-as-keystone-token.md)
     - [Operator Approval of Admin CLI Requests](adr/0050-operator-approval.md)
+    - [Policy Decisions on Grants](adr/0051-policy-on-grants.md)

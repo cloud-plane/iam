@@ -7,6 +7,7 @@
 package identity.credential.delete
 
 import data.common.credential as credential_common
+import data.common.grant
 import data.common.service_delegation
 import data.common.user_access_token
 
@@ -27,7 +28,7 @@ import data.common.user_access_token
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -41,7 +42,7 @@ allow if {
 # METADATA
 # description: "A non-delegated caller may delete their own credential."
 allow if {
-	"member" in input.credentials.roles
+	grant.anywhere("member")
 	not input.credentials.is_delegated
 	input.existing.credential.user_id == input.credentials.user_id
 	user_access_token.account_access
@@ -51,7 +52,7 @@ allow if {
 # METADATA
 # description: "A delegated caller may delete their own credential only when it is bound to the delegation's own project."
 allow if {
-	"member" in input.credentials.roles
+	grant.anywhere("member")
 	input.credentials.is_delegated
 	input.existing.credential.user_id == input.credentials.user_id
 	credential_common.bound_to_own_delegation_project(object.get(input.existing.credential, "project_id", null))

@@ -2,6 +2,8 @@
 # description: Role scoping predicates
 package common.identity_role
 
+import data.common.grant
+
 # A role without a domain_id (orphaned).
 # For create/update: in input.target.role.
 # For show/delete: in input.existing.role.
@@ -48,4 +50,23 @@ domain_managed_target_role if {
 
 domain_managed_target_role if {
 	input.existing.role.name in {"manager", "member", "reader"}
+}
+
+own_role_held(role) if {
+	input.target.role.domain_id != null
+	grant.domain(role, input.target.role.domain_id)
+}
+
+own_role_held(role) if {
+	input.existing.role.domain_id != null
+	grant.domain(role, input.existing.role.domain_id)
+}
+
+own_role_or_global_role_held(role) if {
+	grant.global(role)
+	global_role
+}
+
+own_role_or_global_role_held(role) if {
+	own_role_held(role)
 }

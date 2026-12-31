@@ -117,6 +117,7 @@ pub mod oauth2_session;
 pub mod orphan_sweep;
 pub mod plugin_manager;
 pub mod policy;
+pub mod policy_grants;
 pub mod policy_metrics;
 pub mod policy_store;
 pub mod projection_cache;

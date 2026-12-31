@@ -6,6 +6,8 @@
 package identity.federation.identity_provider.list
 
 import data.common.federation as common_federation
+import data.common.grant
+import data.common.list_filters
 
 # List identity providers
 #
@@ -19,37 +21,32 @@ import data.common.federation as common_federation
 #
 default allow := false
 
-default can_see_other_domain_resources := false
-
-can_see_other_domain_resources if {
-	"admin" in input.credentials.roles
-}
+filters := list_filters.own_domain("identity_provider")
 
 allow if {
-	common_federation.own_idp
-	"reader" in input.credentials.roles
+	common_federation.own_idp_held("reader")
 }
 
 allow if {
 	common_federation.global_idp
-	"reader" in input.credentials.roles
+	grant.anywhere("reader")
 }
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 violation contains {"field": "domain_id", "msg": "listing federated identity providers owned by other domain requires `admin` role."} if {
 	common_federation.foreign_idp
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 }
 
 violation contains {"field": "role", "msg": "listing federated identity providers owned by the domain requires `reader` role."} if {
 	common_federation.own_idp
-	not "reader" in input.credentials.roles
+	not grant.anywhere("reader")
 }
 
 violation contains {"field": "role", "msg": "listing global federated identity providers requires `reader` role."} if {
 	common_federation.global_idp
-	not "reader" in input.credentials.roles
+	not grant.anywhere("reader")
 }

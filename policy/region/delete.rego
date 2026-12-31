@@ -6,6 +6,7 @@
 # description: Policy for deleting a catalog region
 package identity.region.delete
 
+import data.common.operation
 import data.common.service_delegation
 
 # Delete region.
@@ -22,7 +23,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	operation.holds_action("identity:region:delete", {})
 	service_delegation.write_access
 }
 

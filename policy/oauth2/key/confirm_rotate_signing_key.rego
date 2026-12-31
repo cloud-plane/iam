@@ -5,6 +5,7 @@
 # description: Policy for confirming a pending emergency signing key rotation (ADR 0026 §3)
 package identity.oauth2.key.confirm_rotate_signing_key
 
+import data.common.grant
 import data.common.service_delegation
 
 # Confirm stage 2 of an emergency rotation (POST
@@ -16,7 +17,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -26,7 +27,7 @@ allow if {
 }
 
 violation contains {"field": "role", "msg": msg} if {
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "confirming an OAuth2 emergency signing key rotation requires SystemAdmin."
 }

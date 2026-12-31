@@ -5,6 +5,8 @@
 # description: Policy for listing roles of a user on system
 package identity.system.user.role.list
 
+import data.common.grant
+
 # List direct (non-effective) user roles on the system.
 #
 # The `input.target` contains resolved user object:
@@ -15,7 +17,7 @@ package identity.system.user.role.list
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -23,15 +25,14 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 violation contains {"field": "system", "msg": "listing system-user-role assignment requires admin role."} if {
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 }
 
 violation contains {"field": "system", "msg": "listing system-user-role assignment requires system scope for reader role."} if {
-	"reader" in input.credentials.roles
-	input.credentials.system != "all"
+	grant.anywhere("reader")
+	not grant.system_any
 }

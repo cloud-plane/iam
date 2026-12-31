@@ -5,6 +5,7 @@
 # description: Policy for granting roles to users on system
 package identity.system.user.role.grant
 
+import data.common.grant
 import data.common.service_delegation
 
 # Grant user a role on the system scope.
@@ -12,7 +13,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -22,18 +23,17 @@ allow if {
 }
 
 allow if {
-	"manager" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("manager")
 	service_delegation.write_access
 }
 
 violation contains {"field": "system", "msg": "granting a role to a user on the system requires admin role."} if {
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 }
 
 violation contains {"field": "system", "msg": "granting a role to a user on the system requires system scope for manager role."} if {
-	"manager" in input.credentials.roles
-	input.credentials.system != "all"
+	grant.anywhere("manager")
+	not grant.system_any
 }
 
 violation contains service_delegation.refusal if service_delegation.delegated_service

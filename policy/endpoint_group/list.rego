@@ -6,6 +6,8 @@
 # description: Policy for listing endpoint groups
 package identity.endpoint_group.list
 
+import data.common.operation
+
 # List endpoint groups.
 #
 # The `input.target.endpoint_group` contains the query parameters (name).
@@ -18,16 +20,9 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	operation.holds_action("identity:endpoint_group:list", {})
 }
 
 allow if {
 	input.credentials.is_admin
-}
-
-# METADATA
-# description: "System readers may read endpoint groups"
-allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
 }

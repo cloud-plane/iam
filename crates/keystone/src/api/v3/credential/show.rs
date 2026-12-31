@@ -12,16 +12,18 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::api::auth::TargetedAuth;
+use crate::api::target::enforce_placed;
 use axum::{
     Json,
     extract::{OriginalUri, Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
+use openstack_keystone_core::policy_grants::Place;
 
 use openstack_keystone_api_types::v3::credential::{Credential, CredentialResponse};
 
-use crate::api::auth::Auth;
 use crate::api::common::with_self_link;
 use crate::api::error::KeystoneApiError;
 use crate::keystone::ServiceState;
@@ -41,7 +43,10 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[tracing::instrument(name = "api::credential_get", level = "debug", skip(state))]
 pub(super) async fn show(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path(credential_id): Path<String>,
     OriginalUri(original_url): OriginalUri,
     State(state): State<ServiceState>,
@@ -55,15 +60,22 @@ pub(super) async fn show(
         )
         .await?;
 
-    state
-        .policy_enforcer
-        .enforce(
-            "identity/credential/show",
-            &user_auth,
-            serde_json::Value::Null,
-            Some(super::credential_policy_input(&current)),
-        )
-        .await?;
+    let places: Vec<Place> = current
+        .as_ref()
+        .and_then(|credential| credential.project_id.clone())
+        .map(Place::Project)
+        .into_iter()
+        .collect();
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &places,
+        "identity/credential/show",
+        serde_json::Value::Null,
+        Some(super::credential_policy_input(&current)),
+    )
+    .await?;
 
     match current {
         Some(current) => Ok((
@@ -82,6 +94,9 @@ pub(super) async fn show(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send, system_only};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
     use axum::{
         body::Body,
         http::{Request, StatusCode},
@@ -288,5 +303,66 @@ mod tests {
             .await;
             assert_eq!(status, StatusCode::FORBIDDEN);
         }
+    }
+
+    /// Show a credential of project "p1", or a missing one.
+    async fn show_scopeless(
+        target: Option<&str>,
+        found: bool,
+    ) -> (StatusCode, Vec<serde_json::Value>) {
+        let mut credential_mock = MockCredentialProvider::default();
+        credential_mock
+            .expect_get_credential()
+            .returning(move |_, _| {
+                Ok(found.then(|| {
+                    CredentialBuilder::default()
+                        .id("c1")
+                        .user_id("uid")
+                        .project_id("p1")
+                        .r#type("ec2")
+                        .blob("{}")
+                        .build()
+                        .unwrap()
+                }))
+            });
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_credential(credential_mock),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            1,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(router, "GET", "/c1", target, None).await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // The stored credential says where it sits. Which roles count there is for
+    // the rule.
+    #[tokio::test]
+    async fn test_show_resolves_roles_where_the_credential_sits() {
+        let both = serde_json::json!({"systems": {"all": ["member"]}, "domains": {},
+            "projects": {"p1": ["member"]}, "anywhere": ["member"], "global": ["member"]});
+        for target in [None, Some("project=\"p1\"")] {
+            assert_eq!(
+                show_scopeless(target, true).await,
+                (StatusCode::OK, vec![both.clone()]),
+                "{target:?}"
+            );
+        }
+        assert_eq!(
+            show_scopeless(Some("system-scope=\"all\""), true).await,
+            (StatusCode::OK, vec![system_only()])
+        );
+    }
+
+    #[tokio::test]
+    async fn test_show_target_disagreeing_with_the_credential() {
+        let (status, _) = show_scopeless(Some("project=\"p2\""), true).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = show_scopeless(Some("project=\"p2\""), false).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 }

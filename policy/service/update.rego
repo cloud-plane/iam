@@ -6,6 +6,7 @@
 # description: Policy for updating a catalog service
 package identity.service.update
 
+import data.common.operation
 import data.common.service_delegation
 
 # Update service.
@@ -23,7 +24,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	operation.holds_action("identity:service:update", {})
 	service_delegation.write_access
 }
 

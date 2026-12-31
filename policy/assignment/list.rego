@@ -6,7 +6,7 @@
 # description: Policy for listing identity assignments
 package identity.assignment.list
 
-import data.common.assignment
+import data.common.grant
 
 # List role assignments.
 #
@@ -26,25 +26,24 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 # METADATA
 # description: "'reader' in the system scope can list any role assignments."
-allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system != null
-	"all" == input.credentials.system
-}
+allow if grant.system("reader")
 
 # METADATA
 # description: "`Manager` is allowed if the request is scoped to their domain and all other filters match that domain."
 allow if {
-	"manager" in input.credentials.roles
-
-	# assignment.all_filters_match_scope
-	assignment.is_scoped_to_token_domain
+	grant.domain("manager", input.target.assignment.domain_id)
 
 	# The query drops the domain filter when a project is named too.
+	object.get(input.target, ["assignment", "scope.project.id"], null) == null
+}
+
+allow if {
+	grant.domain("manager", input.target.assignment["scope.domain.id"])
+
 	object.get(input.target, ["assignment", "scope.project.id"], null) == null
 }

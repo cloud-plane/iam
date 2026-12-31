@@ -5,6 +5,7 @@
 # description: Policy for updating a SCIM-provisioned user (ADR 0024 §3, §8)
 package identity.scim.user.update
 
+import data.common.grant
 import data.common.identity_domain
 import data.common.service_delegation
 
@@ -18,7 +19,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -28,26 +29,24 @@ allow if {
 }
 
 allow if {
-	"manager" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	identity_domain.holds_on_domain("manager")
 	service_delegation.write_access
 }
 
 allow if {
-	"scim_provisioner" in input.credentials.roles
-	identity_domain.domain_matches_domain_scope
+	identity_domain.holds_on_domain("scim_provisioner")
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": "updating a SCIM user in a domain different to the domain scope requires `admin` role."} if {
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not identity_domain.domain_matches_domain_scope
 }
 
 violation contains {"field": "roles", "msg": "updating a SCIM user requires a scim_provisioner or manager role with the domain scope."} if {
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
-	not "scim_provisioner" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("manager")
+	not grant.anywhere("scim_provisioner")
 	identity_domain.domain_matches_domain_scope
 }
 

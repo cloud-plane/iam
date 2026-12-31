@@ -6,6 +6,7 @@
 # description: Policy for fetching a single trust
 package identity.trust.show
 
+import data.common.grant
 import data.common.trust as trust_common
 
 # Show trust.
@@ -21,7 +22,7 @@ import data.common.trust as trust_common
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -29,8 +30,7 @@ allow if {
 }
 
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 # METADATA

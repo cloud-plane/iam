@@ -13,7 +13,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! # Assignment driver to the OpenStack Keystone for the SQL database.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
@@ -30,6 +30,7 @@ use openstack_keystone_core::table_watermark;
 use openstack_keystone_core::{SqlDriver, SqlDriverRegistration};
 use openstack_keystone_core_types::assignment::*;
 use openstack_keystone_core_types::freshness::Freshness;
+use openstack_keystone_core_types::resource::{Project, ProjectListParameters};
 use openstack_keystone_core_types::role::{RoleInference, RoleListParameters};
 
 use openstack_keystone_core::auth::ExecutionContext;
@@ -258,6 +259,93 @@ impl SqlBackend {
     }
 }
 
+/// Where the grants counting on a project sit: on the project itself, and
+/// those inherited from its parents and from the domain owning it.
+fn project_targets(
+    project_id: &str,
+    inherited: bool,
+    parent_ids: Vec<String>,
+    domain_id: Option<String>,
+) -> Vec<RoleAssignmentTarget> {
+    let target = |id, r#type, inherited| RoleAssignmentTarget {
+        id,
+        r#type,
+        inherited: Some(inherited),
+    };
+    let mut targets = vec![target(
+        project_id.to_string(),
+        RoleAssignmentTargetType::Project,
+        inherited,
+    )];
+    targets.extend(
+        parent_ids
+            .into_iter()
+            .map(|id| target(id, RoleAssignmentTargetType::Project, true)),
+    );
+    if let Some(id) = domain_id {
+        targets.push(target(id, RoleAssignmentTargetType::Domain, true));
+    }
+    targets
+}
+
+/// Where a grant sits: on the system or not, the target and whether it is
+/// inherited.
+type GrantKey = (bool, String, bool);
+
+fn grant_key(assignment: &Assignment) -> GrantKey {
+    (
+        matches!(
+            assignment.r#type,
+            AssignmentType::UserSystem | AssignmentType::GroupSystem
+        ),
+        assignment.target_id.clone(),
+        assignment.inherited,
+    )
+}
+
+/// The projects of `ids` and all their parents, read one level of the tree at a
+/// time: the number of queries follows the depth, not the number of projects.
+async fn projects_with_parents(
+    exec: &ExecutionContext<'_>,
+    ids: HashSet<String>,
+) -> Result<HashMap<String, Project>, AssignmentProviderError> {
+    let mut projects: HashMap<String, Project> = HashMap::new();
+    let mut wanted = ids;
+    // Every id is asked for once: a parent that has no row (or is hidden)
+    // must not be asked for again.
+    let mut asked: HashSet<String> = HashSet::new();
+    // An empty `ids` filter would list every project.
+    while !wanted.is_empty() {
+        asked.extend(wanted.iter().cloned());
+        let found = exec
+            .state()
+            .provider
+            .get_resource_provider()
+            .list_projects(
+                exec,
+                &ProjectListParameters {
+                    ids: Some(std::mem::take(&mut wanted)),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        for project in found {
+            projects.insert(project.id.clone(), project);
+        }
+        wanted = projects
+            .values()
+            .filter_map(|project| {
+                let parent = project.parent_id.as_ref()?;
+                (parent != &project.domain_id
+                    && !projects.contains_key(parent)
+                    && !asked.contains(parent))
+                .then(|| parent.clone())
+            })
+            .collect();
+    }
+    Ok(projects)
+}
+
 #[async_trait]
 impl SqlDriver for SqlBackend {
     /// Set up the database tables.
@@ -418,31 +506,12 @@ impl AssignmentBackend for SqlBackend {
             actors.extend(groups.into_iter().map(|x| x.id));
         }
         if let Some(val) = &params.project_id {
-            targets.push(RoleAssignmentTarget {
-                id: val.clone(),
-                r#type: RoleAssignmentTargetType::Project,
-                inherited: Some(params.inherited.unwrap_or(false)),
-            });
-            if let Some(parent_ids) = parent_ids {
-                // All assignments for parent projects having `inherited=true`
-                // must be included.
-                targets.extend(
-                    parent_ids
-                        .into_iter()
-                        .map(|parent_id| RoleAssignmentTarget {
-                            id: parent_id,
-                            r#type: RoleAssignmentTargetType::Project,
-                            inherited: Some(true),
-                        }),
-                );
-            }
-            if let Some(domain_id) = project_domain_id {
-                targets.push(RoleAssignmentTarget {
-                    id: domain_id,
-                    r#type: RoleAssignmentTargetType::Domain,
-                    inherited: Some(true),
-                });
-            }
+            targets.extend(project_targets(
+                val,
+                params.inherited.unwrap_or(false),
+                parent_ids.unwrap_or_default(),
+                project_domain_id,
+            ));
         } else if let Some(val) = &params.domain_id {
             targets.push(RoleAssignmentTarget {
                 id: val.clone(),
@@ -497,6 +566,108 @@ impl AssignmentBackend for SqlBackend {
         Ok(assignments)
     }
 
+    /// All grants of the user and their groups are read once and matched to
+    /// the targets by the rules of the effective listing.
+    #[tracing::instrument(
+        name = "driver.sql.assignment.list_roles_on_targets",
+        level = "debug",
+        skip_all
+    )]
+    async fn list_roles_on_targets(
+        &self,
+        state: &ServiceState,
+        user_id: &str,
+        targets: &[RoleTarget],
+    ) -> Result<BTreeMap<RoleTarget, Vec<Assignment>>, AssignmentProviderError> {
+        let exec = ExecutionContext::internal(state);
+        let mut actors = vec![user_id.to_string()];
+        actors.extend(
+            state
+                .provider
+                .get_identity_provider()
+                .list_groups_of_user(&exec, user_id)
+                .await?
+                .into_iter()
+                .map(|group| group.id),
+        );
+        let projects = projects_with_parents(
+            &exec,
+            targets
+                .iter()
+                .filter_map(|target| match target {
+                    RoleTarget::Project(id) => Some(id.clone()),
+                    _ => None,
+                })
+                .collect(),
+        )
+        .await?;
+
+        let wanted: Vec<(&RoleTarget, Vec<GrantKey>)> = targets
+            .iter()
+            .map(|target| {
+                let keys = match target {
+                    RoleTarget::System(id) => vec![(true, id.clone(), false)],
+                    RoleTarget::Domain(id) => vec![(false, id.clone(), false)],
+                    RoleTarget::Project(id) => {
+                        let project = projects.get(id);
+                        let parents = std::iter::successors(project, |child| {
+                            projects.get(child.parent_id.as_ref()?)
+                        })
+                        .skip(1)
+                        .take(projects.len())
+                        .map(|parent| parent.id.clone())
+                        .collect();
+                        let domain = project.map(|project| project.domain_id.clone());
+                        project_targets(id, false, parents, domain)
+                            .into_iter()
+                            .map(|t| (false, t.id, t.inherited == Some(true)))
+                            .collect()
+                    }
+                };
+                (target, keys)
+            })
+            .collect();
+
+        // No target filter: thousands of alternatives would not fit in one
+        // statement.
+        let mut assignments = self
+            .list_assignments_for_multiple_actors_and_targets(
+                state,
+                &RoleAssignmentListForMultipleActorTargetParametersBuilder::default()
+                    .actors(actors)
+                    .targets(Vec::new())
+                    .resolve_implied_roles(false)
+                    .build()?,
+                false,
+            )
+            .await?;
+        let counted: HashSet<&GrantKey> = wanted.iter().flat_map(|(_, keys)| keys).collect();
+        assignments.retain(|a| counted.contains(&grant_key(a)));
+        let mut assignments = self.resolve_implied_roles(state, assignments, true).await?;
+        self.drop_domain_specific_roles(state, &mut assignments)
+            .await?;
+
+        let mut by_key: HashMap<GrantKey, Vec<Assignment>> = HashMap::new();
+        for assignment in assignments {
+            by_key
+                .entry(grant_key(&assignment))
+                .or_default()
+                .push(assignment);
+        }
+        Ok(wanted
+            .into_iter()
+            .map(|(target, keys)| {
+                let found = keys
+                    .iter()
+                    .filter_map(|key| by_key.get(key))
+                    .flatten()
+                    .cloned()
+                    .collect();
+                (target.clone(), found)
+            })
+            .collect())
+    }
+
     /// Revoke assignment grant.
     ///
     /// # Parameters
@@ -527,6 +698,7 @@ mod tests {
 
     use cadf::AuditDispatcher;
     use openstack_keystone_config::{Config, ConfigManager};
+    use openstack_keystone_core::identity::MockIdentityProvider;
     use openstack_keystone_core::keystone::Service;
     use openstack_keystone_core::policy::MockPolicy;
     use openstack_keystone_core::provider::Provider;
@@ -987,6 +1159,89 @@ mod tests {
                 "effective={effective}: {log}"
             );
         }
+    }
+
+    /// Many targets cost the same queries as one: the projects are read once
+    /// per level of the tree and the grants of the actors once.
+    #[tokio::test]
+    async fn test_list_roles_on_targets_does_not_query_per_target() {
+        let row = |target: &str, role: &str, inherited: bool| {
+            let mut row = get_role_assignment_mock(role);
+            row.target_id = target.into();
+            row.inherited = inherited;
+            row
+        };
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([vec![
+                row("parent", "from_parent", true),
+                row("parent", "on_parent", false),
+                row("p1", "on_p1", false),
+                row("d", "from_domain", true),
+            ]])
+            .append_query_results([Vec::<crate::entity::system_assignment::Model>::new()])
+            .into_connection();
+        let mut resource_mock = MockResourceProvider::default();
+        // Two levels: the asked projects, then their parent.
+        resource_mock
+            .expect_list_projects()
+            .times(2)
+            .returning(|_, params| {
+                Ok(params
+                    .ids
+                    .iter()
+                    .flatten()
+                    .map(|id| {
+                        let mut project = ProjectBuilder::default();
+                        project.id(id).domain_id("d").name(id).enabled(true);
+                        if id != "parent" {
+                            project.parent_id("parent");
+                        }
+                        project.build().unwrap()
+                    })
+                    .collect())
+            });
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock
+            .expect_list_groups_of_user()
+            .times(1)
+            .returning(|_, _| Ok(Vec::new()));
+        let mut role_mock = MockRoleProvider::default();
+        role_mock
+            .expect_get_role_inference()
+            .returning(|_| Ok(Default::default()));
+        role_mock
+            .expect_list_roles()
+            .returning(|_, _| Ok(Vec::new()));
+        let provider = Provider::mocked_builder()
+            .mock_identity(identity_mock)
+            .mock_resource(resource_mock)
+            .mock_role(role_mock)
+            .build()
+            .unwrap();
+        let state = get_mock_state(db, provider).await;
+
+        let targets: Vec<RoleTarget> = (0..100)
+            .map(|i| RoleTarget::Project(format!("p{i}")))
+            .collect();
+        let found = SqlBackend::default()
+            .list_roles_on_targets(&state, "actor", &targets)
+            .await
+            .unwrap();
+
+        let roles = |id: &str| -> BTreeSet<String> {
+            found[&RoleTarget::Project(id.into())]
+                .iter()
+                .map(|a| a.role_id.clone())
+                .collect()
+        };
+        assert_eq!(
+            roles("p1"),
+            BTreeSet::from(["from_parent", "on_p1", "from_domain"].map(String::from))
+        );
+        assert_eq!(
+            roles("p2"),
+            BTreeSet::from(["from_parent", "from_domain"].map(String::from))
+        );
     }
 
     #[tokio::test]

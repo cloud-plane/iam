@@ -30,7 +30,7 @@
 //!   entrypoint package is therefore compiled in its own engine together with
 //!   the *helper* packages (modules not defining `allow`).
 //! * OPA returns the whole package document (`allow`, `violation`,
-//!   `can_see_other_domain_resources`). regorus can only compile a rule path,
+//!   `filters`). regorus can only compile a rule path,
 //!   so each of the three rules is compiled and evaluated separately.
 //!   The production path ([`RegorusPolicyEnforcer::evaluate_json`]) skips
 //!   `violation` for an allow, as nothing reads it; `evaluate` keeps the
@@ -39,7 +39,7 @@
 //!   [`RegorusPolicyEnforcer::reload`] can atomically replace the policies
 //!   while in-flight evaluations finish on the old set. Keystone calls it on
 //!   `SIGHUP`.
-//! * Optional rules (`violation`, `can_see_other_domain_resources`) that a
+//! * Optional rules (`violation`, `filters`) that a
 //!   package declares but that fail to compile abort the load instead of being
 //!   treated as absent. Symlinks and hidden entries (Kubernetes `..data`) in
 //!   the policy directory are not followed.

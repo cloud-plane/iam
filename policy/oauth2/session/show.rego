@@ -5,6 +5,8 @@
 # description: Policy for reading one OAuth2 session (refresh token family)
 package identity.oauth2.session.show
 
+import data.common.grant
+
 # Read one refresh token family of a user. Also invoked by
 # `identity/oauth2/session/list` for every family it returns, so a listed
 # family is shown only to a caller that may read it.
@@ -18,7 +20,7 @@ package identity.oauth2.session.show
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -26,20 +28,19 @@ allow if {
 }
 
 allow if {
-	input.existing.oauth2_session.domain_id == input.credentials.domain_id
-	"manager" in input.credentials.roles
+	grant.domain("manager", input.existing.oauth2_session.domain_id)
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	input.existing.oauth2_session.domain_id != input.credentials.domain_id
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "reading OAuth2 sessions in another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	input.existing.oauth2_session.domain_id == input.credentials.domain_id
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("manager")
 	msg := "reading OAuth2 sessions requires `manager` role."
 }

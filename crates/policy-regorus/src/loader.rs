@@ -56,7 +56,7 @@ pub enum RegorusError {
 pub(crate) struct Entrypoint {
     pub allow: regorus::CompiledPolicy,
     pub violation: Option<regorus::CompiledPolicy>,
-    pub can_see_other_domain_resources: Option<regorus::CompiledPolicy>,
+    pub filters: Option<regorus::CompiledPolicy>,
 }
 
 /// A compiled, immutable set of policies.
@@ -76,6 +76,61 @@ pub(crate) struct SourceFile {
     /// The module defines a top-level `allow` rule.
     pub is_entrypoint: bool,
     pub is_test: bool,
+    /// `data` paths the module refers to (`common.grant`), by an import or by
+    /// the full path. `None` in the list stands for a path only known at
+    /// evaluation (`data[x]`).
+    pub refs: Vec<Option<String>>,
+}
+
+/// The `data` paths in the source. A path in a comment counts too: loading a
+/// module too many is harmless.
+fn data_refs(src: &str) -> Vec<Option<String>> {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    src.match_indices("data")
+        .filter(|(at, _)| !src[..*at].ends_with(|c: char| ident(c) || c == '.'))
+        .filter_map(|(at, _)| {
+            let rest = &src[at + "data".len()..];
+            if rest.starts_with('[') {
+                return Some(None);
+            }
+            let path = rest.strip_prefix('.')?;
+            let end = path
+                .find(|c: char| !(ident(c) || c == '.'))
+                .unwrap_or(path.len());
+            Some(Some(path[..end].to_string()))
+        })
+        .collect()
+}
+
+/// Whether a reference to `path` may read the package: one is inside the other.
+fn refers(path: &str, package: &str) -> bool {
+    let inside = |a: &str, b: &str| {
+        a.strip_prefix(b)
+            .is_some_and(|r| r.is_empty() || r.starts_with('.'))
+    };
+    inside(path, package) || inside(package, path)
+}
+
+/// The modules of the package and those they refer to, directly or through
+/// each other.
+pub(crate) fn referenced<'a>(package: &str, files: &'a [SourceFile]) -> Vec<&'a SourceFile> {
+    let mut used: Vec<bool> = files.iter().map(|f| f.package == package).collect();
+    let mut todo: Vec<&SourceFile> = files.iter().filter(|f| f.package == package).collect();
+    while let Some(next) = todo.pop() {
+        for path in &next.refs {
+            for (f, used) in files.iter().zip(used.iter_mut()) {
+                if !*used && path.as_deref().is_none_or(|p| refers(p, &f.package)) {
+                    *used = true;
+                    todo.push(f);
+                }
+            }
+        }
+    }
+    files
+        .iter()
+        .zip(used)
+        .filter_map(|(f, used)| used.then_some(f))
+        .collect()
 }
 
 impl PolicySet {
@@ -99,7 +154,6 @@ impl PolicySet {
     /// `*_test.rego` files are ignored.
     pub fn load(dir: &Path) -> Result<Self, RegorusError> {
         let files: Vec<SourceFile> = scan(dir)?.into_iter().filter(|f| !f.is_test).collect();
-        let helpers: Vec<&SourceFile> = files.iter().filter(|f| !f.is_entrypoint).collect();
         let mut by_package: BTreeMap<&str, Vec<&SourceFile>> = BTreeMap::new();
         for f in files.iter().filter(|f| f.is_entrypoint) {
             by_package.entry(f.package.as_str()).or_default().push(f);
@@ -110,10 +164,10 @@ impl PolicySet {
 
         let mut entrypoints = HashMap::with_capacity(by_package.len());
         for (package, modules) in by_package {
-            let engine = engine_for(
-                package,
-                helpers.iter().copied().chain(modules.iter().copied()),
-            )?;
+            // Only what the entrypoint refers to: every module more costs load
+            // time, and there is one engine per entrypoint.
+            let used = referenced(package, &files);
+            let engine = engine_for(package, used.into_iter())?;
             let declares = |rule: &str| modules.iter().any(|f| f.rules.contains(rule));
             let ep = compile_entrypoint(package, engine, declares)?;
             entrypoints.insert(package.replace('.', "/"), ep);
@@ -167,11 +221,11 @@ fn compile_entrypoint(
         }
     };
     let violation = optional("violation")?;
-    let can_see_other_domain_resources = optional("can_see_other_domain_resources")?;
+    let filters = optional("filters")?;
     Ok(Entrypoint {
         allow,
         violation,
-        can_see_other_domain_resources,
+        filters,
     })
 }
 
@@ -251,6 +305,7 @@ pub(crate) fn scan(dir: &Path) -> Result<Vec<SourceFile>, RegorusError> {
                     rules,
                     is_entrypoint,
                     is_test,
+                    refs: data_refs(&src),
                 });
             }
         }

@@ -5,6 +5,7 @@
 # description: Policy for reconciling a node-local quorum-bypass emergency signing key rotation (ADR 0028 §6)
 package identity.oauth2.key.reconcile_local_emergency_key
 
+import data.common.grant
 import data.common.service_delegation
 
 # Reconcile a `--local-quorum-bypass` candidate into Raft-replicated state
@@ -17,7 +18,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -27,7 +28,7 @@ allow if {
 }
 
 violation contains {"field": "role", "msg": msg} if {
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "reconciling a node-local emergency signing key rotation requires SystemAdmin."
 }

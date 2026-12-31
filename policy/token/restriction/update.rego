@@ -5,6 +5,7 @@
 # description: Policy for updating token restrictions
 package identity.token.token_restriction.update
 
+import data.common.grant
 import data.common.service_delegation
 import data.common.token
 
@@ -29,18 +30,17 @@ import data.common.token
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
 allow if {
-	"manager" in input.credentials.roles
-	token.own_token_restriction
+	token.own_token_restriction_held("manager")
 	service_delegation.write_access
 }
 
 allow if {
-	"member" in input.credentials.roles
+	grant.anywhere("member")
 	input.existing.restriction.user_id != null
 	input.credentials.user_id == input.existing.restriction.user_id
 	service_delegation.write_access
@@ -48,7 +48,7 @@ allow if {
 
 violation contains {"field": "domain_id", "msg": "updating token restrictions in other domain requires `admin` role."} if {
 	token.foreign_token_restriction
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 }
 
 violation contains service_delegation.refusal if service_delegation.delegated_service

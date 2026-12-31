@@ -18,18 +18,66 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::auth::ValidatedSecurityContext;
+use openstack_keystone_core::policy_grants::Place;
+use openstack_keystone_core_types::auth::RequestTarget;
 use validator::Validate;
 
 use openstack_keystone_api_types::PaginationQuery;
 use openstack_keystone_core_types::ListPagination;
 
 use super::types::{User, UserList, UserListParameters};
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::{paginate_forward, with_self_link};
 use crate::api::error::KeystoneApiError;
+use crate::api::target::enforce_at;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
+
+/// Apply the requested target to the listing and tell where the listed
+/// users sit.
+///
+/// `target` names the parent of the listed users, so it becomes the domain
+/// filter: what the policy allows for the domain must be what is listed.
+pub(crate) fn apply_target(
+    target: Option<&RequestTarget>,
+    domain_id: &mut Option<String>,
+) -> Result<Vec<Place>, KeystoneApiError> {
+    let refused = |msg: &str| Err(KeystoneApiError::BadRequest(msg.into()));
+    Ok(match target {
+        Some(RequestTarget::Project(_)) => {
+            return refused("users belong to a domain, not to a project");
+        }
+        Some(RequestTarget::Domain(id)) => {
+            if domain_id.as_ref().is_some_and(|domain| domain != id) {
+                return refused("domain_id differs from OpenStack-Target");
+            }
+            *domain_id = Some(id.clone());
+            vec![Place::Domain(id.clone())]
+        }
+        // Only the system counts for a global query.
+        Some(RequestTarget::System) => vec![Place::System],
+        None => domain_id.iter().cloned().map(Place::Domain).collect(),
+    })
+}
+
+/// Enforce `identity/user/list` on the query the listing runs with.
+pub(crate) async fn authorize(
+    state: &ServiceState,
+    subject: &ValidatedSecurityContext,
+    places: &[Place],
+    query: serde_json::Value,
+) -> Result<(), KeystoneApiError> {
+    enforce_at(
+        state,
+        subject,
+        places,
+        "identity/user/list",
+        serde_json::json!({ "user": query }),
+        None,
+    )
+    .await
+}
 
 /// List users
 #[utoipa::path(
@@ -45,22 +93,18 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[tracing::instrument(name = "api::user_list", level = "debug", skip(state))]
 pub(super) async fn list(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     OriginalUri(original_url): OriginalUri,
-    Query(query): Query<UserListParameters>,
+    Query(mut query): Query<UserListParameters>,
     Query(pagination): Query<PaginationQuery>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     query.validate()?;
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/user/list",
-            &user_auth,
-            &policy_object!({"user": query}),
-            None,
-        )
-        .await?;
+    let places = apply_target(target.as_ref(), &mut query.domain_id)?;
+    authorize(&state, &user_auth, &places, serde_json::to_value(&query)?).await?;
 
     let config = state.config_manager.config.read().await;
     let mut provider_params =
@@ -111,11 +155,26 @@ mod tests {
 
     use openstack_keystone_core_types::identity::{UserListParameters, UserResponseBuilder};
 
+    use openstack_keystone_core::policy_grants::Place;
+    use openstack_keystone_core_types::auth::RequestTarget;
+
     use super::super::openapi_router;
-    use crate::api::tests::{get_mocked_state, test_fixture_scoped};
+    use super::apply_target;
+    use crate::api::tests::{get_mocked_state, test_fixture_scoped, test_fixture_scopeless};
     use crate::api::v3::user::types::{UserBuilder as ApiUser, UserList};
+    use crate::assignment::MockAssignmentProvider;
     use crate::identity::MockIdentityProvider;
     use crate::provider::Provider;
+    use crate::resource::MockResourceProvider;
+
+    /// A query on the system names it as the place of the listed users.
+    #[test]
+    fn test_apply_target_system() {
+        let mut domain_id = None;
+        let places = apply_target(Some(&RequestTarget::System), &mut domain_id).unwrap();
+        assert_eq!(places, [Place::System]);
+        assert_eq!(domain_id, None);
+    }
 
     #[tokio::test]
     async fn test_list() {
@@ -377,5 +436,92 @@ mod tests {
         let res: UserList = serde_json::from_slice(&body).unwrap();
         assert_eq!(res.users.len(), 1);
         assert_eq!(res.links, None);
+    }
+
+    /// The `domain_id` the listing was authorized and filtered with for a
+    /// request of a scope-less token, or the status refusing it.
+    async fn scopeless(target: Option<&str>, uri: &str) -> (StatusCode, Option<Option<String>>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        let listed = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let seen = listed.clone();
+        identity_mock
+            .expect_list_users()
+            .returning(move |_, qp: &UserListParameters| {
+                *seen.lock().unwrap() = Some(qp.domain_id.clone());
+                Ok(Vec::new())
+            });
+        identity_mock
+            .expect_list_groups_of_user()
+            .returning(|_, _| Ok(Vec::new()));
+        let mut assignment_mock = MockAssignmentProvider::default();
+        assignment_mock
+            .expect_list_user_roles_on_targets()
+            .returning(|_, _, _| Ok(Default::default()));
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock
+            .expect_list_domains()
+            .returning(|_, _| Ok(Vec::new()));
+
+        let state = get_mocked_state(
+            Provider::mocked_builder()
+                .mock_identity(identity_mock)
+                .mock_assignment(assignment_mock)
+                .mock_resource(resource_mock),
+            true,
+            None,
+        )
+        .await;
+        let mut api = openapi_router()
+            .layer(TraceLayer::new_for_http())
+            .with_state(state);
+
+        let mut request = Request::builder()
+            .uri(uri)
+            .extension(test_fixture_scopeless());
+        if let Some(target) = target {
+            request = request.header("OpenStack-Target", target);
+        }
+        let response = api
+            .as_service()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let listed = listed.lock().unwrap().clone();
+        (response.status(), listed)
+    }
+
+    // The roles on the target are not bound before the policy: the subject
+    // here holds none and still reaches it.
+    #[tokio::test]
+    async fn test_list_target_header_filters() {
+        assert_eq!(
+            scopeless(Some("domain=\"d1\""), "/").await,
+            (StatusCode::OK, Some(Some("d1".into())))
+        );
+        assert_eq!(
+            scopeless(Some("domain=\"d1\""), "/?domain_id=d1").await,
+            (StatusCode::OK, Some(Some("d1".into())))
+        );
+        assert_eq!(
+            scopeless(Some("system-scope=\"all\""), "/").await,
+            (StatusCode::OK, Some(None))
+        );
+        assert_eq!(
+            scopeless(None, "/?domain_id=d2").await,
+            (StatusCode::OK, Some(Some("d2".into())))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_list_target_header_refused() {
+        // Another domain than the one filtered by, and a parent no user has.
+        assert_eq!(
+            scopeless(Some("domain=\"d1\""), "/?domain_id=d2").await,
+            (StatusCode::BAD_REQUEST, None)
+        );
+        assert_eq!(
+            scopeless(Some("project=\"p1\""), "/").await,
+            (StatusCode::BAD_REQUEST, None)
+        );
     }
 }

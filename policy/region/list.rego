@@ -6,6 +6,8 @@
 # description: Policy for listing catalog regions
 package identity.region.list
 
+import data.common.operation
+
 # List regions.
 #
 # The `input.target.region` contains query parameters (RegionListParameters):
@@ -18,5 +20,5 @@ package identity.region.list
 default allow := false
 
 allow if {
-	input.credentials.user_id != ""
+	operation.holds_action("identity:region:list", {})
 }

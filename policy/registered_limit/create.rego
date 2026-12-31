@@ -6,6 +6,7 @@
 # description: Policy for creating registered limits (batch)
 package identity.registered_limit.create
 
+import data.common.grant
 import data.common.service_delegation
 
 # Create registered limits.
@@ -26,7 +27,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 

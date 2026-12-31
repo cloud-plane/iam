@@ -6,6 +6,7 @@
 package identity.api_key.revoke
 
 import data.common.api_key as api_key_common
+import data.common.grant
 import data.common.service_delegation
 
 # Revoke ApiClientResource (POST /v4/api-keys/{client_id}/revoke).
@@ -20,7 +21,7 @@ import data.common.service_delegation
 default allow := false
 
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -30,22 +31,21 @@ allow if {
 }
 
 allow if {
-	api_key_common.own_key
-	"manager" in input.credentials.roles
+	api_key_common.own_key_held("manager")
 	service_delegation.write_access
 }
 
 violation contains {"field": "domain_id", "msg": msg} if {
 	api_key_common.foreign_key
-	not "admin" in input.credentials.roles
+	not grant.global("admin")
 	not input.credentials.is_admin
 	msg := "revoking an API key in another domain requires `admin` role."
 }
 
 violation contains {"field": "role", "msg": msg} if {
 	api_key_common.own_key
-	not "admin" in input.credentials.roles
-	not "manager" in input.credentials.roles
+	not grant.global("admin")
+	not grant.anywhere("manager")
 	msg := "revoking an API key requires `manager` role."
 }
 

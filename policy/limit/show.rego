@@ -7,6 +7,7 @@
 package identity.limit.show
 
 import data.common.credential
+import data.common.grant
 
 # Show limit.
 #
@@ -39,7 +40,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 }
 
 allow if {
@@ -49,8 +50,7 @@ allow if {
 # METADATA
 # description: "'reader' in the system scope can show any limit."
 allow if {
-	"reader" in input.credentials.roles
-	input.credentials.system == "all"
+	grant.system("reader")
 }
 
 # METADATA

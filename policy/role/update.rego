@@ -6,6 +6,7 @@
 # description: Policy for updating a role
 package identity.role.update
 
+import data.common.grant
 import data.common.identity_role
 import data.common.service_delegation
 
@@ -26,7 +27,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	service_delegation.write_access
 }
 
@@ -38,8 +39,7 @@ allow if {
 # METADATA
 # description: "`Manager` is allowed for global roles and roles belonging to the scope domain."
 allow if {
-	"manager" in input.credentials.roles
-	identity_role.own_role_or_global_role
+	identity_role.own_role_or_global_role_held("manager")
 	service_delegation.write_access
 }
 

@@ -7,6 +7,7 @@
 package identity.credential.update
 
 import data.common.credential as credential_common
+import data.common.grant
 import data.common.revocation as revocation_common
 import data.common.service_delegation
 import data.common.user_access_token
@@ -33,7 +34,7 @@ default allow := false
 
 allow if {
 	revocation_common.fresh
-	"admin" in input.credentials.roles
+	grant.global("admin")
 	user_access_token.account_access
 	service_delegation.write_access
 }
@@ -49,7 +50,7 @@ allow if {
 # description: "A non-delegated caller may update their own credential."
 allow if {
 	revocation_common.fresh
-	"member" in input.credentials.roles
+	grant.anywhere("member")
 	not input.credentials.is_delegated
 	input.existing.credential.user_id == input.credentials.user_id
 	user_access_token.account_access
@@ -60,7 +61,7 @@ allow if {
 # description: "A delegated caller may update their own credential only when it stays bound to the delegation's own project."
 allow if {
 	revocation_common.fresh
-	"member" in input.credentials.roles
+	grant.anywhere("member")
 	input.credentials.is_delegated
 	input.existing.credential.user_id == input.credentials.user_id
 	credential_common.bound_to_own_delegation_project(object.get(input.existing.credential, "project_id", null))

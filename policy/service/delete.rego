@@ -6,6 +6,7 @@
 # description: Policy for deleting a catalog service
 package identity.service.delete
 
+import data.common.operation
 import data.common.service_delegation
 
 # Delete service.
@@ -23,7 +24,7 @@ default allow := false
 # METADATA
 # description: "`Admin` is allowed by default"
 allow if {
-	"admin" in input.credentials.roles
+	operation.holds_action("identity:service:delete", {})
 	service_delegation.write_access
 }
 
