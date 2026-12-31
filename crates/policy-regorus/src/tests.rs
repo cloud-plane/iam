@@ -1064,3 +1064,35 @@ fn test_policies_do_not_read_the_scope_of_the_token_more() {
         "ask the facts through `common.grant`, not the scope of the token: {more:?}"
     );
 }
+
+/// A passkey signs in as its owner, so only the user itself or an admin may
+/// register one, never on stale revocation state. The handlers pass the
+/// stored user itself as the `target`.
+#[test]
+fn test_passkey_register_callers() {
+    let e = enforcer();
+    for policy in [
+        "identity/user/passkey/register/start",
+        "identity/user/passkey/register/finish",
+    ] {
+        let allowed = |role: &str, user_id: &str, stale: bool| {
+            let input = with_facts(json!({
+                "credentials": {
+                    "roles": [role], "is_admin": false, "domain_id": "d",
+                    "user_id": user_id, "revocation_stale": stale
+                },
+                "target": {"id": "u1", "name": "u", "domain_id": "d", "enabled": true},
+                "existing": null
+            }));
+            e.evaluate(policy, input).unwrap().allow()
+        };
+        assert!(allowed("admin", "other", false), "{policy}: admin refused");
+        assert!(allowed("member", "u1", false), "{policy}: self refused");
+        assert!(
+            !allowed("manager", "mgr", false),
+            "{policy}: domain manager may sign in as another user"
+        );
+        assert!(!allowed("admin", "other", true), "{policy}: stale admin");
+        assert!(!allowed("member", "u1", true), "{policy}: stale self");
+    }
+}

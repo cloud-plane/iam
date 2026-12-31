@@ -389,7 +389,8 @@ of a token is set only after its signature verified against the keys of that
 issuer; no format accepts a foreign issuer yet (ADR 0049 issuer registry).
 
 Today the sensitive set is `identity.trust.create`,
-`identity.credential.{create,update}` and `identity.user.{update,delete}`; a new
+`identity.credential.{create,update}`, `identity.user.{update,delete}` and
+`identity.user.passkey.register.{start,finish}`; a new
 policy that creates a standing credential or changes who can authenticate must
 join it. Tokens of this authority are never stale.
 

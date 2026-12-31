@@ -14,7 +14,7 @@
 //! # Mapping provider
 
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -229,6 +229,14 @@ fn check_group_domains(
             })
         }
     }
+}
+
+/// The groups a login joins: those that exist and those still to be created.
+#[derive(Default)]
+struct ResolvedGroups {
+    existing: HashSet<String>,
+    /// `(domain_id, name)`.
+    missing: BTreeSet<(String, String)>,
 }
 
 impl MappingService {
@@ -463,6 +471,12 @@ impl MappingService {
                 "domain_id required for local identity mode".to_string(),
             ))?;
 
+        // A refused login must leave nothing behind, so the groups are
+        // resolved before the user or any group is created.
+        let groups = self
+            .resolve_user_groups(state, &domain_id, match_result)
+            .await?;
+
         let user = self
             .find_or_create_federated_user(
                 state,
@@ -491,8 +505,7 @@ impl MappingService {
 
         // Always sync group memberships to reflect current claims, not just
         // on first-time creation.
-        self.sync_user_groups(state, &user, match_result, idp_id)
-            .await?;
+        self.sync_user_groups(state, &user, groups, idp_id).await?;
 
         let user_groups = state
             .provider
@@ -618,35 +631,52 @@ impl MappingService {
         Ok(user)
     }
 
-    /// Sync user group memberships based on mapping rule's group bindings.
-    async fn sync_user_groups(
+    /// Resolve the mapping rule's group bindings without writing anything.
+    ///
+    /// Fails for a binding that requires an existing group which is missing.
+    async fn resolve_user_groups(
         &self,
         state: &ServiceState,
-        user: &UserResponse,
+        user_domain_id: &str,
         match_result: &MatchResult,
-        idp_id: &str,
-    ) -> Result<(), MappingProviderError> {
+    ) -> Result<ResolvedGroups, MappingProviderError> {
         let ctx = ExecutionContext::internal(state);
         let identity_provider = state.provider.get_identity_provider();
 
         // Group names are unique per domain, so look each binding up in the
         // domain it would be created in.
         let mut groups_by_domain: HashMap<String, HashMap<String, String>> = HashMap::new();
-        let mut group_ids = HashSet::new();
+        let mut resolved = ResolvedGroups::default();
 
         for binding in &match_result.resolved_group_bindings {
             let Some(group_name) = &binding.name else {
                 continue;
             };
-            let domain_id = binding.domain_id.as_ref().unwrap_or(&user.domain_id);
-            let domain_groups = match groups_by_domain.entry(domain_id.clone()) {
+            let domain_id = binding.domain_id.as_deref().unwrap_or(user_domain_id);
+            if !binding.id.is_empty() {
+                // An explicit group ID must name an existing group of the
+                // domain; such a group is never created.
+                let found = identity_provider
+                    .get_group(&ctx, &binding.id)
+                    .await
+                    .map_err(MappingProviderError::driver)?
+                    .filter(|g| g.domain_id == domain_id);
+                match found {
+                    Some(g) => {
+                        resolved.existing.insert(g.id);
+                        continue;
+                    }
+                    None => return Err(MappingProviderError::GroupNotFound(binding.id.clone())),
+                }
+            }
+            let domain_groups = match groups_by_domain.entry(domain_id.to_string()) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => entry.insert(
                     identity_provider
                         .list_groups(
                             &ctx,
                             &GroupListParameters {
-                                domain_id: Some(domain_id.clone()),
+                                domain_id: Some(domain_id.to_string()),
                                 ..Default::default()
                             },
                         )
@@ -657,25 +687,46 @@ impl MappingService {
                         .collect(),
                 ),
             };
-            let group_id = if let Some(id) = domain_groups.get(group_name) {
-                id.clone()
+            if let Some(id) = domain_groups.get(group_name) {
+                resolved.existing.insert(id.clone());
+            } else if binding.existing_only {
+                return Err(MappingProviderError::GroupNotFound(group_name.clone()));
             } else {
-                let created = identity_provider
-                    .create_group(
-                        &ctx,
-                        GroupCreate {
-                            domain_id: domain_id.clone(),
-                            name: group_name.clone(),
-                            ..Default::default()
-                        },
-                    )
-                    .await
-                    .map_err(MappingProviderError::driver)?;
                 // A claim may repeat a value.
-                domain_groups.insert(group_name.clone(), created.id.clone());
-                created.id
-            };
-            group_ids.insert(group_id);
+                resolved
+                    .missing
+                    .insert((domain_id.to_string(), group_name.clone()));
+            }
+        }
+
+        Ok(resolved)
+    }
+
+    /// Create the missing groups and sync the user's memberships to them.
+    async fn sync_user_groups(
+        &self,
+        state: &ServiceState,
+        user: &UserResponse,
+        groups: ResolvedGroups,
+        idp_id: &str,
+    ) -> Result<(), MappingProviderError> {
+        let ctx = ExecutionContext::internal(state);
+        let identity_provider = state.provider.get_identity_provider();
+        let mut group_ids = groups.existing;
+
+        for (domain_id, name) in groups.missing {
+            let created = identity_provider
+                .create_group(
+                    &ctx,
+                    GroupCreate {
+                        domain_id,
+                        name,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .map_err(MappingProviderError::driver)?;
+            group_ids.insert(created.id);
         }
 
         if !group_ids.is_empty() {
@@ -2972,6 +3023,211 @@ mod tests {
             panic!("Expected a User principal");
         };
         assert_eq!(user_identity.user_id, scim_user_id);
+    }
+
+    /// Log a user of `domain-1` in with one group assignment. The domain holds
+    /// the group `ops` (`ops-id`), `foreign-id` belongs to another domain and
+    /// no group may be created.
+    async fn login_with_group(
+        assignment: GroupAssignment,
+    ) -> Result<AuthenticationResult, MappingProviderError> {
+        login_with_groups(vec![assignment], true).await
+    }
+
+    /// As `login_with_group`. A user that does not exist yet must not be
+    /// created.
+    async fn login_with_groups(
+        assignments: Vec<GroupAssignment>,
+        user_exists: bool,
+    ) -> Result<AuthenticationResult, MappingProviderError> {
+        let mut mock_backend = MockMappingBackend::new();
+
+        let source = IdentitySource::Federation {
+            idp_id: "okta".to_string(),
+        };
+
+        let rules = vec![MappingRule {
+            name: "matching-rule".to_string(),
+            description: None,
+            r#match: MatchCriteria::AllOf(vec![MatchCondition::Condition(
+                ClaimCondition::Equals {
+                    claim: "sub".to_string(),
+                    value: Value::String("ext-1".to_string()),
+                },
+            )]),
+            identity: IdentityBinding {
+                identity_mode: Some(IdentityMode::Local),
+                user_name: "should-not-be-used".to_string(),
+                user_id: None,
+                user_domain_id: None,
+                is_system: false,
+            },
+            authorizations: vec![],
+            groups: assignments.clone(),
+        }];
+
+        let matching_ruleset = MappingRuleSet {
+            mapping_id: "test-mapping".to_string(),
+            domain_id: Some("domain-1".to_string()),
+            source: source.clone(),
+            domain_resolution_mode: DomainResolutionMode::Fixed,
+            enabled: true,
+            rules,
+            ruleset_version: 1,
+        };
+
+        mock_backend
+            .expect_get_ruleset_by_source()
+            .returning(move |_, _, _| Ok(Some(matching_ruleset.clone())));
+
+        let scim_user_id = crate::identity::generate_public_id("domain-1", "ext-1", "user");
+        let scim_user_id_clone = scim_user_id.clone();
+
+        let mut federation_mock = crate::federation::MockFederationProvider::default();
+        federation_mock
+            .expect_get_identity_provider()
+            .returning(|_, id| {
+                Ok(Some(
+                    openstack_keystone_core_types::federation::IdentityProviderBuilder::default()
+                        .id(id)
+                        .name("okta")
+                        .enabled(true)
+                        .build()
+                        .unwrap(),
+                ))
+            });
+
+        let mut identity_mock = crate::identity::MockIdentityProvider::default();
+        identity_mock.expect_get_user().returning(move |_, id| {
+            if user_exists && id == scim_user_id_clone {
+                Ok(Some(
+                    openstack_keystone_core_types::identity::UserResponseBuilder::default()
+                        .id(id.to_string())
+                        .domain_id("domain-1".to_string())
+                        .name("scim-provisioned-user".to_string())
+                        .enabled(true)
+                        .build()
+                        .unwrap(),
+                ))
+            } else {
+                Ok(None)
+            }
+        });
+        // Must never be reached: the deterministic-id pre-check short-
+        // circuits before this legacy lookup/create fallback.
+        identity_mock
+            .expect_find_federated_user()
+            .returning(|_, _, _| Ok(None));
+        identity_mock.expect_create_user().never();
+        identity_mock
+            .expect_list_groups_of_user()
+            .returning(|_, _| Ok(vec![]));
+        let group = |id: &str, domain_id: &str| openstack_keystone_core_types::identity::Group {
+            description: None,
+            domain_id: domain_id.to_string(),
+            extra: HashMap::new(),
+            id: id.to_string(),
+            name: "ops".to_string(),
+        };
+        identity_mock.expect_get_group().returning(move |_, id| {
+            Ok(match id {
+                "ops-id" => Some(group(id, "domain-1")),
+                "foreign-id" => Some(group(id, "domain-2")),
+                _ => None,
+            })
+        });
+        identity_mock
+            .expect_list_groups()
+            .returning(move |_, _| Ok(vec![group("ops-id", "domain-1")]));
+        identity_mock.expect_create_group().never();
+        identity_mock
+            .expect_set_user_groups_expiring()
+            .withf(|_, _, ids, _, _| ids.len() == 1 && ids.contains("ops-id"))
+            .returning(|_, _, _, _, _| Ok(()));
+
+        let provider = crate::provider::Provider::mocked_builder()
+            .mock_identity(identity_mock)
+            .mock_federation(federation_mock);
+        let mut cfg = Config::default();
+        cfg.mapping.cluster_salt = Some(SecretString::from("test-salt-for-hmac-derivation!"));
+        let state = get_mocked_state(Some(cfg), Some(provider)).await;
+
+        let service = MappingService::from_driver(mock_backend);
+
+        let mut claims = HashMap::new();
+        claims.insert("sub".to_string(), vec!["ext-1".to_string()]);
+
+        service
+            .authenticate_by_mapping(
+                &ExecutionContext::internal(&state),
+                &MappingAuthRequest {
+                    domain_id: Some("domain-1".to_string()),
+                    source: source.clone(),
+                    unique_workload_id: "ext-1".to_string(),
+                    claims,
+                    rule_name: None,
+                },
+            )
+            .await
+    }
+
+    fn group_assignment(group_id: Option<&str>, group_name: &str) -> GroupAssignment {
+        GroupAssignment {
+            group_id: group_id.map(str::to_string),
+            group_domain_id: None,
+            group_name: group_name.to_string(),
+            strategy: Some(openstack_keystone_core_types::mapping::GroupStrategy::Get),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_group_strategy_get_refuses_missing_group() {
+        // A `get` group binding must not create a missing group: the login
+        // fails instead.
+        let result = login_with_group(group_assignment(None, "missing")).await;
+        assert!(
+            matches!(&result, Err(MappingProviderError::GroupNotFound(g)) if g == "missing"),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_refused_login_creates_no_user_or_group() {
+        // The first binding would be created; the second refuses the login.
+        let create = GroupAssignment {
+            strategy: None,
+            ..group_assignment(None, "newteam")
+        };
+        let result =
+            login_with_groups(vec![create, group_assignment(None, "missing")], false).await;
+        assert!(
+            matches!(&result, Err(MappingProviderError::GroupNotFound(g)) if g == "missing"),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_group_strategy_get_joins_existing_group() {
+        let result = login_with_group(group_assignment(None, "ops")).await;
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn test_group_id_of_the_domain_is_joined() {
+        let result = login_with_group(group_assignment(Some("ops-id"), "any")).await;
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn test_group_id_missing_or_foreign_is_refused() {
+        // `ops` exists by name, which must not replace the ID.
+        for id in ["missing-id", "foreign-id"] {
+            let result = login_with_group(group_assignment(Some(id), "ops")).await;
+            assert!(
+                matches!(&result, Err(MappingProviderError::GroupNotFound(g)) if g == id),
+                "{id}: {result:?}"
+            );
+        }
     }
 
     #[tokio::test]

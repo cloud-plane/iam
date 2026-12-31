@@ -377,6 +377,7 @@ fn interpolate_groups(
     let mut resolved = Vec::new();
 
     for g in groups {
+        let existing_only = g.strategy == Some(GroupStrategy::Get);
         let interpolated = interpolation::interpolate(&g.group_name, claims, enclosing)?;
 
         // Check if the original template referenced a multi-value claim.
@@ -390,6 +391,7 @@ fn interpolate_groups(
                     domain_id: g.group_domain_id.clone(),
                     id: g.group_id.clone().unwrap_or_default(),
                     name: Some(value),
+                    existing_only,
                 });
             }
         } else {
@@ -397,6 +399,7 @@ fn interpolate_groups(
                 domain_id: g.group_domain_id.clone(),
                 id: g.group_id.clone().unwrap_or_default(),
                 name: Some(interpolated.clone()),
+                existing_only,
             });
         }
     }
