@@ -18,7 +18,11 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use openstack_keystone_core::auth::{ExecutionContext, ValidatedSecurityContext};
 
+use openstack_keystone_core::policy_grants::Place;
+use openstack_keystone_core_types::auth::RequestTarget;
+
 use crate::api::error::KeystoneApiError;
+use crate::api::target::enforce_placed;
 use crate::keystone::ServiceState;
 
 mod add;
@@ -42,29 +46,51 @@ pub(crate) fn openapi_router() -> OpenApiRouter<ServiceState> {
         .routes(routes!(remove::remove))
 }
 
-/// Load the group and the user of a membership operation.
+/// Load the group and the user of a membership operation and enforce `policy`
+/// on them.
 ///
-/// Both are returned as the policy `existing` document (`null` members for
+/// Both are passed as the policy `existing` document (`null` members for
 /// missing objects) so the policy is always evaluated before the 404 is
-/// reported (security model I10).
+/// reported (security model I10). They say where they sit, a header may only
+/// agree.
 ///
 /// # Returns
-/// The `existing` policy document and the presence flags (`group`, `user`).
-async fn load_membership(
+/// The presence flags (`group`, `user`).
+async fn authorize_membership(
     state: &ServiceState,
     user_auth: &ValidatedSecurityContext,
+    target: Option<&RequestTarget>,
+    policy: &'static str,
     group_id: &str,
     user_id: &str,
-) -> Result<(Value, bool, bool), KeystoneApiError> {
+) -> Result<(bool, bool), KeystoneApiError> {
     let ctx = ExecutionContext::from_auth(state, user_auth);
     let identity = state.provider.get_identity_provider();
     let group = identity.get_group(&ctx, group_id).await?;
     let user = identity.get_user(&ctx, user_id).await?;
-    Ok((
-        json!({"group": group, "user": user}),
-        group.is_some(),
-        user.is_some(),
-    ))
+    let mut places: Vec<Place> = Vec::new();
+    for domain_id in group
+        .iter()
+        .map(|group| &group.domain_id)
+        .chain(user.iter().map(|user| &user.domain_id))
+    {
+        let place = Place::Domain(domain_id.clone());
+        if !places.contains(&place) {
+            places.push(place);
+        }
+    }
+    let flags = (group.is_some(), user.is_some());
+    enforce_placed(
+        state,
+        user_auth,
+        target,
+        &places,
+        policy,
+        Value::Null,
+        Some(json!({"group": group, "user": user})),
+    )
+    .await?;
+    Ok(flags)
 }
 
 /// Report which of the membership objects is missing.

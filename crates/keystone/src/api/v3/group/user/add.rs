@@ -17,7 +17,7 @@ use axum::{
     response::IntoResponse,
 };
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::error::KeystoneApiError;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
@@ -42,22 +42,22 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[tracing::instrument(name = "api::group_user_add", level = "debug", skip(state, user_auth))]
 pub(super) async fn add(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path((group_id, user_id)): Path<(String, String)>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
-    let (existing, group_found, user_found) =
-        super::load_membership(&state, &user_auth, &group_id, &user_id).await?;
-
-    state
-        .policy_enforcer
-        .enforce(
-            "identity/group/user/add",
-            &user_auth,
-            serde_json::Value::Null,
-            Some(existing),
-        )
-        .await?;
+    let (group_found, user_found) = super::authorize_membership(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        "identity/group/user/add",
+        &group_id,
+        &user_id,
+    )
+    .await?;
 
     if !(group_found && user_found) {
         return Err(super::not_found(group_found, &group_id, &user_id));
@@ -77,10 +77,14 @@ pub(super) async fn add(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
     use axum::{
         body::Body,
         http::{Request, StatusCode},
     };
+    use serde_json::{Value, json};
     use tower::ServiceExt; // for `call`, `oneshot`, and `ready`
     use tower_http::trace::TraceLayer;
 
@@ -238,5 +242,56 @@ mod tests {
         let existing = calls[0].existing.as_ref().unwrap();
         policy_contract::assert_object_keys(existing, &["group", "user"]);
         policy_contract::assert_no_secrets(existing);
+    }
+
+    async fn add_scopeless(target: Option<&str>) -> (StatusCode, Vec<Value>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock.expect_get_group().returning(|_, _| {
+            Ok(Some(Group {
+                id: "g1".into(),
+                name: "group".into(),
+                domain_id: "d1".into(),
+                ..Default::default()
+            }))
+        });
+        identity_mock.expect_get_user().returning(|_, _| {
+            Ok(Some(
+                UserResponseBuilder::default()
+                    .id("u1")
+                    .domain_id("d1")
+                    .enabled(true)
+                    .name("u1")
+                    .build()
+                    .unwrap(),
+            ))
+        });
+        identity_mock
+            .expect_add_user_to_group()
+            .returning(|_, _, _| Ok(()));
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_identity(identity_mock),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            8,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(router, "PUT", "/g1/users/u1", target, None).await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // The group and the user say where they sit, a header may only agree.
+    #[tokio::test]
+    async fn test_add_resolves_roles_where_the_members_sit() {
+        for target in [None, Some("domain=\"d1\"")] {
+            let (status, seen) = add_scopeless(target).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{target:?}");
+            assert_eq!(seen[0]["domains"], json!({"d1": ["manager"]}), "{target:?}");
+        }
+        for target in ["domain=\"d2\"", "project=\"p1\""] {
+            assert_eq!(add_scopeless(Some(target)).await.0, StatusCode::BAD_REQUEST);
+        }
     }
 }

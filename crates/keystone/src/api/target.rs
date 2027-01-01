@@ -115,6 +115,35 @@ pub(crate) async fn enforce_existing(
     .await
 }
 
+/// Apply the requested target to a listing of resources that belong to a
+/// domain, and tell where the listed resources sit.
+///
+/// `target` names the parent of the listed resources, so it becomes the domain
+/// filter: what the policy allows for the domain must be what is listed.
+/// `noun` names the resources in the refusal.
+pub(crate) fn apply_domain_target(
+    target: Option<&RequestTarget>,
+    domain_id: &mut Option<String>,
+    noun: &str,
+) -> Result<Vec<Place>, KeystoneApiError> {
+    let refused = |msg: String| Err(KeystoneApiError::BadRequest(msg));
+    Ok(match target {
+        Some(RequestTarget::Project(_)) => {
+            return refused(format!("{noun} belong to a domain, not to a project"));
+        }
+        Some(RequestTarget::Domain(id)) => {
+            if domain_id.as_ref().is_some_and(|domain| domain != id) {
+                return refused("domain_id differs from OpenStack-Target".into());
+            }
+            *domain_id = Some(id.clone());
+            vec![Place::Domain(id.clone())]
+        }
+        // Only the system counts for a global query.
+        Some(RequestTarget::System) => vec![Place::System],
+        None => domain_id.iter().cloned().map(Place::Domain).collect(),
+    })
+}
+
 /// Refuse a target below the system, for a request on global resources or on a
 /// listing that cannot be narrowed to it.
 pub(crate) fn require_system(requested: Option<&RequestTarget>) -> Result<(), KeystoneApiError> {

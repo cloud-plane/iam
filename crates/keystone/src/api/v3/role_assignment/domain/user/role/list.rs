@@ -19,16 +19,16 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
 use tracing::info;
 
 use openstack_keystone_api_types::v3::role_assignment::{Role, RoleAssignmentRoleList};
 use openstack_keystone_core_types::assignment::RoleAssignmentListParameters;
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::with_self_link;
 use crate::api::error::KeystoneApiError;
-use crate::api::v3::role_assignment::policy_target;
+use crate::api::target::enforce_placed;
+use crate::api::v3::role_assignment::{domain_places, policy_target};
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -53,17 +53,17 @@ use openstack_keystone_core::auth::ExecutionContext;
 #[tracing::instrument(
     name = "api::v3::domain_user_role_list",
     level = "debug",
-    skip(state, user_auth),
+    skip(state, auth),
     err(Debug)
 )]
 pub(super) async fn list(
-    Auth(user_auth): Auth,
+    auth: TargetedAuth,
     Path((domain_id, user_id)): Path<(String, String)>,
     State(state): State<ServiceState>,
     OriginalUri(original_url): OriginalUri,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     list_inner(
-        Auth(user_auth),
+        auth,
         Path((domain_id, user_id)),
         State(state),
         OriginalUri(original_url),
@@ -74,7 +74,10 @@ pub(super) async fn list(
 
 /// Shared implementation of the plain and `OS-INHERIT` variants.
 pub(in crate::api::v3::role_assignment) async fn list_inner(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path((domain_id, user_id)): Path<(String, String)>,
     State(state): State<ServiceState>,
     OriginalUri(original_url): OriginalUri,
@@ -104,10 +107,16 @@ pub(in crate::api::v3::role_assignment) async fn list_inner(
     let domain = domain?;
     let user = user?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized("identity/domain/user/role/list", &user_auth, &policy_object!({"domain": policy_target(&domain, &domain_id), "user": policy_target(&user, &user_id)}), None)
-        .await?;
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &domain_places(&domain),
+        "identity/domain/user/role/list",
+        serde_json::json!({"domain": policy_target(&domain, &domain_id), "user": policy_target(&user, &user_id)}),
+        None,
+    )
+    .await?;
 
     domain.ok_or_else(|| {
         info!("Domain {} was not found", domain_id);
@@ -146,10 +155,12 @@ pub(in crate::api::v3::role_assignment) async fn list_inner(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send};
     use axum::{
         body::Body,
         http::{Request, StatusCode},
     };
+    use serde_json::{Value, json};
     use tower::ServiceExt;
     use tower_http::trace::TraceLayer;
     use tracing_test::traced_test;
@@ -390,5 +401,65 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// The scope-less caller holds `manager` on domain "d1", where the domain
+    /// assignment sits.
+    async fn list_scopeless(target: Option<&str>) -> (StatusCode, Vec<Value>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock.expect_get_user().returning(|_, _| {
+            Ok(Some(
+                UserResponseBuilder::default()
+                    .id("u1")
+                    .domain_id("d1")
+                    .enabled(true)
+                    .name("u1")
+                    .build()
+                    .unwrap(),
+            ))
+        });
+        let mut assignment_mock = MockAssignmentProvider::default();
+        assignment_mock
+            .expect_list_role_assignments()
+            .returning(|_, _| Ok(Vec::new()));
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_domain().returning(|_, id| {
+            Ok(Some(
+                DomainBuilder::default()
+                    .id(id)
+                    .name(id)
+                    .enabled(true)
+                    .build()
+                    .unwrap(),
+            ))
+        });
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_identity(identity_mock),
+            assignment_mock,
+            resource_mock,
+            1,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(router, "GET", "/domains/d1/users/u1/roles", target, None).await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // The domain says where the assignment sits, a header may only agree.
+    #[tokio::test]
+    async fn test_list_resolves_roles_where_the_domain_sits() {
+        for target in [None, Some("domain=\"d1\"")] {
+            let (status, seen) = list_scopeless(target).await;
+            assert_eq!(status, StatusCode::OK, "{target:?}");
+            assert_eq!(seen[0]["domains"], json!({"d1": ["manager"]}), "{target:?}");
+        }
+        for target in ["domain=\"d2\"", "project=\"p1\""] {
+            assert_eq!(
+                list_scopeless(Some(target)).await.0,
+                StatusCode::BAD_REQUEST
+            );
+        }
     }
 }

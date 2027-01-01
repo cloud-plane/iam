@@ -19,13 +19,14 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::{PolicyObject, policy_object};
+use openstack_keystone_core::policy_grants::Place;
 use validator::Validate;
 
 use super::types::{User, UserResponse, UserUpdateRequest};
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::with_self_link;
 use crate::api::error::KeystoneApiError;
+use crate::api::target::enforce_placed;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -43,7 +44,10 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[tracing::instrument(name = "api::update_user", level = "debug", skip(state))]
 pub(super) async fn update(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     OriginalUri(original_url): OriginalUri,
     Path(user_id): Path<String>,
     State(state): State<ServiceState>,
@@ -57,17 +61,21 @@ pub(super) async fn update(
         .get_user(&ExecutionContext::from_auth(&state, &user_auth), &user_id)
         .await?;
 
-    let existing_user = current.as_ref().map(|c| PolicyObject::single("user", c));
-
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/user/update",
-            &user_auth,
-            &policy_object!({"user": req.user.to_policy_input()}),
-            existing_user.as_ref().map(|v| v as _),
-        )
-        .await?;
+    // The stored user says where it sits, the header may only agree.
+    let places: Vec<Place> = current
+        .iter()
+        .map(|user| Place::Domain(user.domain_id.clone()))
+        .collect();
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &places,
+        "identity/user/update",
+        serde_json::json!({"user": req.user.to_policy_input()}),
+        Some(serde_json::json!({"user": current})),
+    )
+    .await?;
 
     match current {
         Some(_) => {
@@ -96,6 +104,9 @@ pub(super) async fn update(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
     use std::{collections::HashMap, sync::Arc};
 
     use axum::{
@@ -264,8 +275,8 @@ mod tests {
 
         let mut policy_enforcer_mock = MockPolicy::default();
         policy_enforcer_mock
-            .expect_enforce()
-            .returning(|_, _, target, existing| {
+            .expect_enforce_with_facts()
+            .returning(|_, _, _, target, existing| {
                 assert!(!target.to_string().contains(POLICY_PASSWORD));
                 let user = target.get("user").and_then(Value::as_object);
                 assert!(user.is_some_and(|user| !user.contains_key("password")));
@@ -430,5 +441,74 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// The scope-less caller holds `manager` on domain "d1", where the user sits.
+    async fn update_scopeless(target: Option<&str>) -> (StatusCode, Vec<Value>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock.expect_get_user().returning(|_, _| {
+            Ok(Some(
+                UserResponseBuilder::default()
+                    .id("uid2")
+                    .domain_id("d1")
+                    .enabled(true)
+                    .name("name")
+                    .build()
+                    .unwrap(),
+            ))
+        });
+        identity_mock.expect_update_user().returning(|_, _, _| {
+            Ok(UserResponseBuilder::default()
+                .id("uid2")
+                .domain_id("d1")
+                .enabled(true)
+                .name("name")
+                .build()
+                .unwrap())
+        });
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_identity(identity_mock),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            1,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(
+            router,
+            "PUT",
+            "/uid2",
+            target,
+            Some(json!({"user": {"name": "new"}})),
+        )
+        .await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // The stored user says where the user sits, a header may only agree.
+    #[tokio::test]
+    async fn test_update_resolves_roles_where_the_user_sits() {
+        for target in [None, Some("domain=\"d1\"")] {
+            let (status, seen) = update_scopeless(target).await;
+            assert_eq!(status, StatusCode::OK, "{target:?}");
+            assert_eq!(seen[0]["domains"], json!({"d1": ["manager"]}), "{target:?}");
+        }
+        assert_eq!(
+            update_scopeless(Some("system-scope=\"all\"")).await.1[0]["domains"],
+            json!({})
+        );
+    }
+
+    #[tokio::test]
+    async fn test_update_target_disagreeing_with_the_user() {
+        for target in ["domain=\"d2\"", "project=\"p1\""] {
+            assert_eq!(
+                update_scopeless(Some(target)).await.0,
+                StatusCode::BAD_REQUEST,
+                "{target}"
+            );
+        }
     }
 }

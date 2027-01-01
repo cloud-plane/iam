@@ -19,16 +19,16 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
 use tracing::info;
 
 use openstack_keystone_api_types::v3::role_assignment::{Role, RoleAssignmentRoleList};
 use openstack_keystone_core_types::assignment::RoleAssignmentListParameters;
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::with_self_link;
 use crate::api::error::KeystoneApiError;
-use crate::api::v3::role_assignment::policy_target;
+use crate::api::target::enforce_placed;
+use crate::api::v3::role_assignment::{policy_target, project_places};
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -57,7 +57,10 @@ use openstack_keystone_core::auth::ExecutionContext;
     err(Debug)
 )]
 pub(super) async fn list(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path((project_id, group_id)): Path<(String, String)>,
     State(state): State<ServiceState>,
     OriginalUri(original_url): OriginalUri,
@@ -85,10 +88,16 @@ pub(super) async fn list(
     let project = project?;
     let group = group?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized("identity/project/group/role/list", &user_auth, &policy_object!({"project": policy_target(&project, &project_id), "group": policy_target(&group, &group_id)}), None)
-        .await?;
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &project_places(&project),
+        "identity/project/group/role/list",
+        serde_json::json!({"project": policy_target(&project, &project_id), "group": policy_target(&group, &group_id)}),
+        None,
+    )
+    .await?;
 
     project.ok_or_else(|| {
         info!("Project {} was not found", project_id);
@@ -127,10 +136,12 @@ pub(super) async fn list(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send};
     use axum::{
         body::Body,
         http::{Request, StatusCode},
     };
+    use serde_json::{Value, json};
     use tower::ServiceExt;
     use tower_http::trace::TraceLayer;
     use tracing_test::traced_test;
@@ -367,5 +378,65 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// The scope-less caller holds `manager` on domain "d1" and `member` on its
+    /// project "p1".
+    async fn list_scopeless(target: Option<&str>) -> (StatusCode, Vec<Value>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock.expect_get_group().returning(|_, _| {
+            Ok(Some(openstack_keystone_core_types::identity::Group {
+                id: "g1".into(),
+                name: "group".into(),
+                domain_id: "d1".into(),
+                ..Default::default()
+            }))
+        });
+        let mut assignment_mock = MockAssignmentProvider::default();
+        assignment_mock
+            .expect_list_role_assignments()
+            .returning(|_, _| Ok(Vec::new()));
+        let mut resource_mock = MockResourceProvider::default();
+        resource_mock.expect_get_project().returning(|_, id| {
+            Ok(Some(
+                openstack_keystone_core_types::resource::ProjectBuilder::default()
+                    .id(id)
+                    .name(id)
+                    .domain_id("d1")
+                    .enabled(true)
+                    .build()
+                    .unwrap(),
+            ))
+        });
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_identity(identity_mock),
+            assignment_mock,
+            resource_mock,
+            1,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(router, "GET", "/projects/p1/groups/g1/roles", target, None).await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // The project says where the assignment sits: the roles on it and on its
+    // domain count, a header may only agree.
+    #[tokio::test]
+    async fn test_list_resolves_roles_where_the_project_sits() {
+        let both = json!({"d1": ["manager"]});
+        for target in [None, Some("project=\"p1\""), Some("domain=\"d1\"")] {
+            let (status, seen) = list_scopeless(target).await;
+            assert_eq!(status, StatusCode::OK, "{target:?}");
+            assert_eq!(seen[0]["domains"], both, "{target:?}");
+        }
+        for target in ["project=\"p2\"", "domain=\"d2\""] {
+            assert_eq!(
+                list_scopeless(Some(target)).await.0,
+                StatusCode::BAD_REQUEST
+            );
+        }
     }
 }

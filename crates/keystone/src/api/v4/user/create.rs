@@ -19,15 +19,17 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::policy_grants::Place;
 use validator::Validate;
 
 use super::types::{User, UserCreateRequest, UserResponse};
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::with_self_link;
 use crate::api::error::KeystoneApiError;
+use crate::api::target::enforce_placed;
 use crate::keystone::ServiceState;
-use openstack_keystone_core::auth::ExecutionContext;
+use openstack_keystone_core::auth::{ExecutionContext, scope_domain_id};
+use openstack_keystone_core_types::auth::RequestTarget;
 
 /// Create user
 #[utoipa::path(
@@ -41,27 +43,52 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[tracing::instrument(name = "api::create_user", level = "debug", skip(state))]
 pub(super) async fn create(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     OriginalUri(original_url): OriginalUri,
     State(state): State<ServiceState>,
-    Json(req): Json<UserCreateRequest>,
+    Json(mut req): Json<UserCreateRequest>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     req.validate()?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/user/create",
-            &user_auth,
-            &policy_object!({"user": req.user.to_policy_input()}),
-            None,
-        )
-        .await?;
+    // The new user says where it sits, a targeted domain stands in for a
+    // missing `domain_id`. Otherwise the header may only agree.
+    if req.user.domain_id.is_none()
+        && let Some(RequestTarget::Domain(id)) = &target
+    {
+        req.user.domain_id = Some(id.clone());
+    }
+    let places: Vec<Place> = req
+        .user
+        .domain_id
+        .iter()
+        .cloned()
+        .map(Place::Domain)
+        .collect();
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &places,
+        "identity/user/create",
+        serde_json::json!({"user": req.user.to_policy_input()}),
+        None,
+    )
+    .await?;
 
+    let ctx = ExecutionContext::from_auth(&state, &user_auth);
+    // A domain or project scope still supplies the domain below.
+    if req.user.domain_id.is_none() && scope_domain_id(&ctx).is_none() {
+        return Err(KeystoneApiError::BadRequest(
+            "domain_id is required without a domain scope".into(),
+        ));
+    }
     let user = state
         .provider
         .get_identity_provider()
-        .create_user(&ExecutionContext::from_auth(&state, &user_auth), req.into())
+        .create_user(&ctx, req.into())
         .await?;
 
     Ok((
@@ -75,6 +102,9 @@ pub(super) async fn create(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
     use std::sync::Arc;
 
     use axum::{
@@ -190,8 +220,8 @@ mod tests {
 
         let mut policy_enforcer_mock = MockPolicy::default();
         policy_enforcer_mock
-            .expect_enforce()
-            .returning(|_, _, target, existing| {
+            .expect_enforce_with_facts()
+            .returning(|_, _, _, target, existing| {
                 assert!(existing.is_none());
                 assert!(!target.to_string().contains(POLICY_PASSWORD));
                 let user = target.get("user").and_then(Value::as_object);
@@ -299,5 +329,84 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// The scope-less caller holds `manager` on domain "d1", where the user sits.
+    async fn create_scopeless(target: Option<&str>) -> (StatusCode, Vec<Value>) {
+        create_scopeless_user(target, json!({"domain_id": "d1", "name": "name"})).await
+    }
+
+    async fn create_scopeless_user(target: Option<&str>, user: Value) -> (StatusCode, Vec<Value>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock.expect_create_user().returning(|_, req| {
+            // The driver cannot persist a user sitting nowhere.
+            assert_eq!(req.domain_id.as_deref(), Some("d1"));
+            Ok(UserResponseBuilder::default()
+                .id("uid2")
+                .domain_id("d1")
+                .enabled(true)
+                .name("name")
+                .build()
+                .unwrap())
+        });
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_identity(identity_mock),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            1,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(router, "POST", "/", target, Some(json!({"user": user}))).await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // The request says where the user sits, a header may only agree.
+    #[tokio::test]
+    async fn test_create_resolves_roles_where_the_user_sits() {
+        for target in [None, Some("domain=\"d1\"")] {
+            let (status, seen) = create_scopeless(target).await;
+            assert_eq!(status, StatusCode::CREATED, "{target:?}");
+            assert_eq!(seen[0]["domains"], json!({"d1": ["manager"]}), "{target:?}");
+        }
+        assert_eq!(
+            create_scopeless(Some("system-scope=\"all\"")).await.1[0]["domains"],
+            json!({})
+        );
+    }
+
+    #[tokio::test]
+    async fn test_create_target_disagreeing_with_the_user() {
+        for target in ["domain=\"d2\"", "project=\"p1\""] {
+            assert_eq!(
+                create_scopeless(Some(target)).await.0,
+                StatusCode::BAD_REQUEST,
+                "{target}"
+            );
+        }
+    }
+
+    // Without `domain_id` the targeted domain is where the user sits.
+    #[tokio::test]
+    async fn test_create_takes_the_domain_of_the_target() {
+        let (status, seen) =
+            create_scopeless_user(Some("domain=\"d1\""), json!({"name": "name"})).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(seen[0]["domains"], json!({"d1": ["manager"]}));
+    }
+
+    #[tokio::test]
+    async fn test_create_without_any_domain() {
+        for target in [None, Some("system-scope=\"all\"")] {
+            assert_eq!(
+                create_scopeless_user(target, json!({"name": "name"}))
+                    .await
+                    .0,
+                StatusCode::BAD_REQUEST,
+                "{target:?}"
+            );
+        }
     }
 }

@@ -19,16 +19,17 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::policy_grants::Place;
 
 use tracing::info;
 
 use openstack_keystone_api_types::v3::role_assignment::{Role, RoleAssignmentRoleList};
 use openstack_keystone_core_types::assignment::RoleAssignmentListParameters;
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::with_self_link;
 use crate::api::error::KeystoneApiError;
+use crate::api::target::enforce_placed;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -55,7 +56,10 @@ use openstack_keystone_core::auth::ExecutionContext;
     err(Debug)
 )]
 pub(super) async fn list(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path((project_id, user_id)): Path<(String, String)>,
     State(state): State<ServiceState>,
     OriginalUri(original_url): OriginalUri,
@@ -102,15 +106,19 @@ pub(super) async fn list(
         }
     })?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/project/user/role/list",
-            &user_auth,
-            &policy_object!({"user": user, "project": project}),
-            None,
-        )
-        .await?;
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &[
+            Place::Project(project.id.clone()),
+            Place::Domain(project.domain_id.clone()),
+        ],
+        "identity/project/user/role/list",
+        serde_json::json!({"user": user, "project": project}),
+        None,
+    )
+    .await?;
 
     let assignments = assignments?;
     // Collect to HashSet<Role> to deduplicate, then convert to Vec for API

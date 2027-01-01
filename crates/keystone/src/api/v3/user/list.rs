@@ -30,7 +30,7 @@ use super::types::{User, UserList, UserListParameters};
 use crate::api::auth::TargetedAuth;
 use crate::api::common::{paginate_forward, with_self_link};
 use crate::api::error::KeystoneApiError;
-use crate::api::target::enforce_at;
+use crate::api::target::{apply_domain_target, enforce_at};
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -43,22 +43,7 @@ pub(crate) fn apply_target(
     target: Option<&RequestTarget>,
     domain_id: &mut Option<String>,
 ) -> Result<Vec<Place>, KeystoneApiError> {
-    let refused = |msg: &str| Err(KeystoneApiError::BadRequest(msg.into()));
-    Ok(match target {
-        Some(RequestTarget::Project(_)) => {
-            return refused("users belong to a domain, not to a project");
-        }
-        Some(RequestTarget::Domain(id)) => {
-            if domain_id.as_ref().is_some_and(|domain| domain != id) {
-                return refused("domain_id differs from OpenStack-Target");
-            }
-            *domain_id = Some(id.clone());
-            vec![Place::Domain(id.clone())]
-        }
-        // Only the system counts for a global query.
-        Some(RequestTarget::System) => vec![Place::System],
-        None => domain_id.iter().cloned().map(Place::Domain).collect(),
-    })
+    apply_domain_target(target, domain_id, "users")
 }
 
 /// Enforce `identity/user/list` on the query the listing runs with.

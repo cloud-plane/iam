@@ -17,7 +17,7 @@ use axum::{
     response::IntoResponse,
 };
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::error::KeystoneApiError;
 use crate::keystone::ServiceState;
 
@@ -45,16 +45,16 @@ use crate::keystone::ServiceState;
 #[tracing::instrument(
     name = "api::v3::os_inherit_project_user_role_check",
     level = "debug",
-    skip(state, user_auth),
+    skip(state, auth),
     err(Debug)
 )]
 pub(super) async fn check(
-    Auth(user_auth): Auth,
+    auth: TargetedAuth,
     Path((project_id, user_id, role_id)): Path<(String, String, String)>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     crate::api::v3::role_assignment::project::user::role::check::check_inner(
-        Auth(user_auth),
+        auth,
         Path((project_id, user_id, role_id)),
         State(state),
         true,

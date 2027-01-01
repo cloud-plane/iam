@@ -16,10 +16,11 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::policy_grants::Place;
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::error::KeystoneApiError;
+use crate::api::target::enforce_existing;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -36,7 +37,10 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[tracing::instrument(name = "api::group_delete", level = "debug", skip(state))]
 pub async fn delete(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path(group_id): Path<String>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
@@ -46,15 +50,17 @@ pub async fn delete(
         .get_group(&ExecutionContext::from_auth(&state, &user_auth), &group_id)
         .await?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/group/delete",
-            &user_auth,
-            &serde_json::Value::Null,
-            Some(&policy_object!({"group": current})),
-        )
-        .await?;
+    enforce_existing(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        current
+            .as_ref()
+            .map(|group| Place::Domain(group.domain_id.clone())),
+        "identity/group/delete",
+        serde_json::json!({"group": current}),
+    )
+    .await?;
 
     match current {
         Some(_) => {
@@ -74,10 +80,14 @@ pub async fn delete(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
     use axum::{
         body::Body,
         http::{Request, StatusCode},
     };
+    use serde_json::{Value, json};
     use tower::ServiceExt; // for `call`, `oneshot`, and `ready`
     use tower_http::trace::TraceLayer;
 
@@ -261,5 +271,56 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    /// The scope-less caller holds `manager` on domain "d1", where the group sits.
+    async fn delete_scopeless(target: Option<&str>) -> (StatusCode, Vec<Value>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock.expect_get_group().returning(|_, _| {
+            Ok(Some(Group {
+                id: "g1".into(),
+                name: "group".into(),
+                domain_id: "d1".into(),
+                ..Default::default()
+            }))
+        });
+        identity_mock.expect_delete_group().returning(|_, _| Ok(()));
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_identity(identity_mock),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            1,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(router, "DELETE", "/g1", target, None).await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // The stored group says where the group sits, a header may only agree.
+    #[tokio::test]
+    async fn test_delete_resolves_roles_where_the_group_sits() {
+        for target in [None, Some("domain=\"d1\"")] {
+            let (status, seen) = delete_scopeless(target).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{target:?}");
+            assert_eq!(seen[0]["domains"], json!({"d1": ["manager"]}), "{target:?}");
+        }
+        assert_eq!(
+            delete_scopeless(Some("system-scope=\"all\"")).await.1[0]["domains"],
+            json!({})
+        );
+    }
+
+    #[tokio::test]
+    async fn test_delete_target_disagreeing_with_the_group() {
+        for target in ["domain=\"d2\"", "project=\"p1\""] {
+            assert_eq!(
+                delete_scopeless(Some(target)).await.0,
+                StatusCode::BAD_REQUEST,
+                "{target}"
+            );
+        }
     }
 }

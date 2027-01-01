@@ -14,6 +14,8 @@
 
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+use openstack_keystone_core::policy_grants::Place;
+
 use crate::keystone::ServiceState;
 
 pub mod types;
@@ -32,6 +34,29 @@ pub(crate) fn policy_target<T: serde::Serialize>(obj: &Option<T>, id: &str) -> s
     obj.as_ref()
         .and_then(|x| serde_json::to_value(x).ok())
         .unwrap_or_else(|| serde_json::json!({"id": id}))
+}
+
+/// Where a domain sits, none for one that does not exist.
+pub(crate) fn domain_places(
+    domain: &Option<openstack_keystone_core_types::resource::Domain>,
+) -> Vec<Place> {
+    domain.iter().map(|d| Place::Domain(d.id.clone())).collect()
+}
+
+/// Where a project sits: the project and its domain, none for one that does
+/// not exist.
+pub(crate) fn project_places(
+    project: &Option<openstack_keystone_core_types::resource::Project>,
+) -> Vec<Place> {
+    project
+        .iter()
+        .flat_map(|p| {
+            [
+                Place::Project(p.id.clone()),
+                Place::Domain(p.domain_id.clone()),
+            ]
+        })
+        .collect()
 }
 
 pub(crate) fn openapi_router() -> OpenApiRouter<ServiceState> {
