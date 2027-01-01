@@ -224,3 +224,160 @@ async fn test_openstack_target_binds_user_api_token() -> Result<()> {
     domain_guard.delete().await?;
     Ok(())
 }
+
+/// `method path` with the bearer token, an optional `OpenStack-Target` and an
+/// optional JSON body.
+async fn call_as(
+    token: &str,
+    method: reqwest::Method,
+    path: &str,
+    target: Option<&str>,
+    body: Option<Value>,
+) -> Result<(StatusCode, Value)> {
+    let mut req = http_client()
+        .request(method, base_url()?.join(path)?)
+        .bearer_auth(token);
+    if let Some(target) = target {
+        req = req.header("OpenStack-Target", target);
+    }
+    if let Some(body) = body {
+        req = req.json(&body);
+    }
+    let rsp = req.send().await?;
+    let status = rsp.status();
+    Ok((status, rsp.json().await.unwrap_or(Value::Null)))
+}
+
+/// A domain manager manages the users and groups of the domain with a token
+/// that names no scope: the resource says where it sits.
+#[tokio::test]
+#[traced_test]
+async fn test_scopeless_manager_manages_users_and_groups() -> Result<()> {
+    use reqwest::Method;
+    let domain_guard = create_ready_domain("placed").await?;
+    let domain_id = domain_guard.id.clone();
+    let other_guard = create_ready_domain("placed-other").await?;
+    let other_id = other_guard.id.clone();
+    let (user_id, username) = create_browser_user(&domain_id).await?;
+
+    let roles = admin_call(Method::GET, "v3/roles?name=manager", None).await?;
+    let manager_id = roles["roles"][0]["id"]
+        .as_str()
+        .ok_or_else(|| eyre!("`manager` role not found: {roles}"))?;
+    admin_call(
+        Method::PUT,
+        &format!("v3/domains/{domain_id}/users/{user_id}/roles/{manager_id}"),
+        None,
+    )
+    .await?;
+
+    let provider_id = format!("placed-{}", Uuid::new_v4().simple());
+    let (client_id, _) = register_client(
+        &domain_id,
+        &provider_id,
+        vec![GrantType::DeviceCode],
+        vec!["openid".to_string(), "openstack:api".to_string()],
+        false,
+    )
+    .await?;
+    let token = user_api_token(&domain_id, &client_id, &username, "openstack:api").await?;
+    let domain_target = format!(r#"domain="{domain_id}""#);
+    let name = || format!("placed-{}", Uuid::new_v4().simple());
+
+    // Users: create, update, delete, without and with the header.
+    for target in [None, Some(domain_target.as_str())] {
+        let (status, body) = call_as(
+            &token,
+            Method::POST,
+            "v3/users",
+            target,
+            Some(json!({"user": {"name": name(), "domain_id": domain_id}})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::CREATED, "{target:?} {body}");
+        let id = body["user"]["id"].as_str().ok_or_else(|| eyre!("{body}"))?;
+        let path = format!("v3/users/{id}");
+        let (status, body) = call_as(
+            &token,
+            Method::PATCH,
+            &path,
+            target,
+            Some(json!({"user": {"description": "updated"}})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{target:?} {body}");
+        let (status, body) = call_as(&token, Method::DELETE, &path, target, None).await?;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{target:?} {body}");
+    }
+
+    // Groups and their members.
+    let (status, body) = call_as(
+        &token,
+        Method::POST,
+        "v3/groups",
+        None,
+        Some(json!({"group": {"name": name(), "domain_id": domain_id}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let group_id = body["group"]["id"]
+        .as_str()
+        .ok_or_else(|| eyre!("{body}"))?;
+    let group = format!("v3/groups/{group_id}");
+    let member = format!("{group}/users/{user_id}");
+    let (status, body) = call_as(&token, Method::GET, &group, None, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call_as(
+        &token,
+        Method::GET,
+        &format!("v3/groups?domain_id={domain_id}"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call_as(&token, Method::PUT, &member, None, None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = call_as(&token, Method::HEAD, &member, None, None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) =
+        call_as(&token, Method::GET, &format!("{group}/users"), None, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["users"].as_array().map(Vec::len), Some(1), "{body}");
+    let (status, body) = call_as(&token, Method::DELETE, &member, None, None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    // The header may only agree with where the group sits, and the manager
+    // holds nothing on another domain.
+    let other_target = format!(r#"domain="{other_id}""#);
+    let (status, _) = call_as(&token, Method::GET, &group, Some(&other_target), None).await?;
+    assert!(
+        [StatusCode::BAD_REQUEST, StatusCode::FORBIDDEN].contains(&status),
+        "{status}"
+    );
+    let (status, _) = call_as(
+        &token,
+        Method::POST,
+        "v3/groups",
+        None,
+        Some(json!({"group": {"name": name(), "domain_id": other_id}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call_as(
+        &token,
+        Method::POST,
+        "v3/users",
+        None,
+        Some(json!({"user": {"name": name(), "domain_id": other_id}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, body) = call_as(&token, Method::DELETE, &group, None, None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    other_guard.delete().await?;
+    domain_guard.delete().await?;
+    Ok(())
+}
