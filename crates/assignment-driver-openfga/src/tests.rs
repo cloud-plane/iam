@@ -25,7 +25,10 @@ use tracing_test::traced_test;
 use url::Url;
 
 use openstack_keystone_config::{Config, LoadedConfig};
+use openstack_keystone_core::provider::Provider;
+use openstack_keystone_core::role::MockRoleProvider;
 use openstack_keystone_core::tests::{get_mocked_state, get_mocked_state_loaded};
+use openstack_keystone_core_types::role::RoleBuilder;
 use oslo_config::{ParsedSection, SectionBag};
 
 use crate::config::{OpenFGAAssignmentDriver, OpenFGAIdTransform};
@@ -55,11 +58,34 @@ fn driver_config(host: &str) -> OpenFGAAssignmentDriver {
 }
 
 async fn state_with(cfg: OpenFGAAssignmentDriver) -> ServiceState {
+    // Every role is global unless a test says otherwise.
+    let mut role_mock = MockRoleProvider::default();
+    role_mock.expect_list_roles().returning(|_e, params| {
+        Ok(params
+            .ids
+            .iter()
+            .flatten()
+            .map(|id| {
+                RoleBuilder::default()
+                    .id(id.clone())
+                    .name(id.clone())
+                    .build()
+                    .expect("role")
+            })
+            .collect())
+    });
+    state_with_roles(cfg, role_mock).await
+}
+
+async fn state_with_roles(
+    cfg: OpenFGAAssignmentDriver,
+    role_mock: MockRoleProvider,
+) -> ServiceState {
     let mut sections = SectionBag::default();
     sections.insert(cfg);
     get_mocked_state_loaded(
         LoadedConfig::with_sections(Config::default(), sections),
-        None,
+        Some(Provider::mocked_builder().mock_role(role_mock)),
     )
     .await
 }
@@ -1591,5 +1617,65 @@ async fn global_driver_selected_with_section_builds() -> Result<()> {
     let loaded = LoadedConfig::with_sections(config, sections);
     let backends = registered_assignment_backends(&loaded.view()).await?;
     assert!(backends.contains_key("openfga"));
+    Ok(())
+}
+
+/// A domain-specific role never shows in the effective assignments, even
+/// when the authorization model grants it: only global roles do.
+#[tokio::test]
+async fn effective_listing_leaves_out_domain_specific_roles() -> Result<()> {
+    let srv = MockServer::start_async().await;
+    let mut cfg = driver_config(&srv.base_url());
+    cfg.role_to_relation = Some(HashMap::from([
+        ("domain_role".into(), "relation1".into()),
+        ("global_role".into(), "relation2".into()),
+    ]));
+    let mut role_mock = MockRoleProvider::default();
+    role_mock.expect_list_roles().returning(|_e, params| {
+        let all = [
+            RoleBuilder::default()
+                .id("domain_role")
+                .name("admin")
+                .domain_id("d1")
+                .build()
+                .expect("role"),
+            RoleBuilder::default()
+                .id("global_role")
+                .name("admin")
+                .build()
+                .expect("role"),
+        ];
+        Ok(all
+            .into_iter()
+            .filter(|r| params.ids.as_ref().is_none_or(|ids| ids.contains(&r.id)))
+            .collect())
+    });
+    let state = state_with_roles(cfg, role_mock).await;
+
+    srv.mock_async(|when, then| {
+        when.method("POST").path("/stores/store_id/batch-check");
+        then.status(200).json_body(json!({
+            "result": {
+                "domain_role": { "allowed": true },
+                "global_role": { "allowed": true },
+            }
+        }));
+    })
+    .await;
+
+    let res = driver()
+        .list_assignments(
+            &state,
+            &RoleAssignmentListParameters {
+                user_id: Some("user_id".into()),
+                project_id: Some("project_id".into()),
+                effective: Some(true),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    let roles: Vec<&str> = res.iter().map(|a| a.role_id.as_str()).collect();
+    assert_eq!(vec!["global_role"], roles);
     Ok(())
 }

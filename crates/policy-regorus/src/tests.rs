@@ -30,6 +30,8 @@ use openstack_keystone_core_types::role::RoleRefBuilder;
 use crate::RegorusPolicyEnforcer;
 use crate::loader::{SourceFile, engine_for, scan};
 
+mod scopeless_matrix;
+
 fn policy_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("POLICY_DIR") {
         return PathBuf::from(dir);
