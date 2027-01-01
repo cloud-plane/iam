@@ -19,16 +19,16 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
 use tracing::info;
 
 use openstack_keystone_api_types::v3::role_assignment::{Role, RoleAssignmentRoleList};
 use openstack_keystone_core_types::assignment::RoleAssignmentListParameters;
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::with_self_link;
 use crate::api::error::KeystoneApiError;
-use crate::api::v3::role_assignment::policy_target;
+use crate::api::target::enforce_placed;
+use crate::api::v3::role_assignment::{domain_places, policy_target};
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -53,17 +53,17 @@ use openstack_keystone_core::auth::ExecutionContext;
 #[tracing::instrument(
     name = "api::v3::domain_group_role_list",
     level = "debug",
-    skip(state, user_auth),
+    skip(state, auth),
     err(Debug)
 )]
 pub(super) async fn list(
-    Auth(user_auth): Auth,
+    auth: TargetedAuth,
     Path((domain_id, group_id)): Path<(String, String)>,
     State(state): State<ServiceState>,
     OriginalUri(original_url): OriginalUri,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     list_inner(
-        Auth(user_auth),
+        auth,
         Path((domain_id, group_id)),
         State(state),
         OriginalUri(original_url),
@@ -74,7 +74,10 @@ pub(super) async fn list(
 
 /// Shared implementation of the plain and `OS-INHERIT` variants.
 pub(in crate::api::v3::role_assignment) async fn list_inner(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path((domain_id, group_id)): Path<(String, String)>,
     State(state): State<ServiceState>,
     OriginalUri(original_url): OriginalUri,
@@ -104,10 +107,16 @@ pub(in crate::api::v3::role_assignment) async fn list_inner(
     let domain = domain?;
     let group = group?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized("identity/domain/group/role/list", &user_auth, &policy_object!({"domain": policy_target(&domain, &domain_id), "group": policy_target(&group, &group_id)}), None)
-        .await?;
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &domain_places(&domain),
+        "identity/domain/group/role/list",
+        serde_json::json!({"domain": policy_target(&domain, &domain_id), "group": policy_target(&group, &group_id)}),
+        None,
+    )
+    .await?;
 
     domain.ok_or_else(|| {
         info!("Domain {} was not found", domain_id);

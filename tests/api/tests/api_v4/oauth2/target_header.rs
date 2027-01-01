@@ -248,6 +248,10 @@ async fn call_as(
     Ok((status, rsp.json().await.unwrap_or(Value::Null)))
 }
 
+fn other_target_for(domain_id: &str) -> String {
+    format!(r#"domain="{domain_id}""#)
+}
+
 /// A domain manager manages the users and groups of the domain with a token
 /// that names no scope: the resource says where it sits.
 #[tokio::test]
@@ -346,6 +350,37 @@ async fn test_scopeless_manager_manages_users_and_groups() -> Result<()> {
     assert_eq!(body["users"].as_array().map(Vec::len), Some(1), "{body}");
     let (status, body) = call_as(&token, Method::DELETE, &member, None, None).await?;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    // Role assignments of the domain and of its projects are read where the
+    // resource sits.
+    let project_id = create_project(&domain_id).await?;
+    let (status, body) = call_as(
+        &token,
+        Method::GET,
+        &format!("v3/domains/{domain_id}/users/{user_id}/roles"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call_as(
+        &token,
+        Method::GET,
+        &format!("v3/projects/{project_id}/groups/{group_id}/roles"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = call_as(
+        &token,
+        Method::GET,
+        &format!("v3/domains/{domain_id}/users/{user_id}/roles"),
+        Some(&other_target_for(&other_id)),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 
     // The header may only agree with where the group sits, and the manager
     // holds nothing on another domain.

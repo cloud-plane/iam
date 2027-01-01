@@ -17,7 +17,7 @@ use axum::{
     response::IntoResponse,
 };
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::error::KeystoneApiError;
 use crate::keystone::ServiceState;
 
@@ -44,17 +44,17 @@ use crate::keystone::ServiceState;
 #[tracing::instrument(
     name = "api::v3::os_inherit_domain_group_role_list",
     level = "debug",
-    skip(state, user_auth),
+    skip(state, auth),
     err(Debug)
 )]
 pub(super) async fn list(
-    Auth(user_auth): Auth,
+    auth: TargetedAuth,
     Path((domain_id, group_id)): Path<(String, String)>,
     State(state): State<ServiceState>,
     OriginalUri(original_url): OriginalUri,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     crate::api::v3::role_assignment::domain::group::role::list::list_inner(
-        Auth(user_auth),
+        auth,
         Path((domain_id, group_id)),
         State(state),
         OriginalUri(original_url),

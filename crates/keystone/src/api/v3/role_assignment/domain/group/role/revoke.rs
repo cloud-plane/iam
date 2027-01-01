@@ -18,14 +18,14 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
 use tracing::info;
 
 use openstack_keystone_core_types::assignment::{AssignmentBuilder, AssignmentType};
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::error::KeystoneApiError;
-use crate::api::v3::role_assignment::policy_target;
+use crate::api::target::enforce_placed;
+use crate::api::v3::role_assignment::{domain_places, policy_target};
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -53,16 +53,16 @@ use openstack_keystone_core::auth::ExecutionContext;
 #[tracing::instrument(
     name = "api::v3::domain_group_role_revoke",
     level = "debug",
-    skip(state, user_auth),
+    skip(state, auth),
     err(Debug)
 )]
 pub(super) async fn revoke(
-    Auth(user_auth): Auth,
+    auth: TargetedAuth,
     Path((domain_id, group_id, role_id)): Path<(String, String, String)>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     revoke_inner(
-        Auth(user_auth),
+        auth,
         Path((domain_id, group_id, role_id)),
         State(state),
         false,
@@ -72,7 +72,10 @@ pub(super) async fn revoke(
 
 /// Shared implementation of the plain and `OS-INHERIT` variants.
 pub(in crate::api::v3::role_assignment) async fn revoke_inner(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path((domain_id, group_id, role_id)): Path<(String, String, String)>,
     State(state): State<ServiceState>,
     inherited: bool,
@@ -93,10 +96,16 @@ pub(in crate::api::v3::role_assignment) async fn revoke_inner(
     let group = group?;
     let role = role?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized("identity/domain/group/role/revoke", &user_auth, &policy_object!({"domain": policy_target(&domain, &domain_id), "group": policy_target(&group, &group_id), "role": policy_target(&role, &role_id)}), None)
-        .await?;
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &domain_places(&domain),
+        "identity/domain/group/role/revoke",
+        serde_json::json!({"domain": policy_target(&domain, &domain_id), "group": policy_target(&group, &group_id), "role": policy_target(&role, &role_id)}),
+        None,
+    )
+    .await?;
 
     domain.ok_or_else(|| {
         info!("Domain {} was not found", domain_id);

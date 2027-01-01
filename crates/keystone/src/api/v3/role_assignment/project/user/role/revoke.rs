@@ -19,12 +19,12 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
-use serde_json::Value;
+use openstack_keystone_core::policy_grants::Place;
 use tracing::info;
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::error::KeystoneApiError;
+use crate::api::target::enforce_placed;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 use openstack_keystone_core_types::assignment::{AssignmentBuilder, AssignmentType};
@@ -54,17 +54,17 @@ use openstack_keystone_core_types::assignment::{AssignmentBuilder, AssignmentTyp
 #[tracing::instrument(
     name = "api::v3::project_user_role_revoke",
     level = "debug",
-    skip(state, user_auth),
+    skip(state, auth),
     err(Debug)
 )]
 
 pub(super) async fn revoke(
-    Auth(user_auth): Auth,
+    auth: TargetedAuth,
     Path((project_id, user_id, role_id)): Path<(String, String, String)>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     revoke_inner(
-        Auth(user_auth),
+        auth,
         Path((project_id, user_id, role_id)),
         State(state),
         false,
@@ -74,7 +74,10 @@ pub(super) async fn revoke(
 
 /// Shared implementation of the plain and `OS-INHERIT` variants.
 pub(in crate::api::v3::role_assignment) async fn revoke_inner(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path((project_id, user_id, role_id)): Path<(String, String, String)>,
     State(state): State<ServiceState>,
     inherited: bool,
@@ -115,15 +118,19 @@ pub(in crate::api::v3::role_assignment) async fn revoke_inner(
         }
     })?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/project/user/role/revoke",
-            &user_auth,
-            &Value::Null,
-            Some(&policy_object!({"user": user, "role": role, "project": project})),
-        )
-        .await?;
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &[
+            Place::Project(project.id.clone()),
+            Place::Domain(project.domain_id.clone()),
+        ],
+        "identity/project/user/role/revoke",
+        serde_json::Value::Null,
+        Some(serde_json::json!({"user": user, "role": role, "project": project})),
+    )
+    .await?;
 
     let grant = AssignmentBuilder::default()
         .actor_id(user_id)
