@@ -18,13 +18,14 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::{PolicyObject, policy_object};
+use openstack_keystone_core::policy_grants::Place;
 use validator::Validate;
 
 use super::types::{Group, GroupResponse, GroupUpdateRequest};
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::with_self_link;
 use crate::api::error::KeystoneApiError;
+use crate::api::target::enforce_placed;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -42,7 +43,10 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[tracing::instrument(name = "api::update_group", level = "debug", skip(state))]
 pub(super) async fn update(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     OriginalUri(original_url): OriginalUri,
     Path(group_id): Path<String>,
     State(state): State<ServiceState>,
@@ -58,17 +62,21 @@ pub(super) async fn update(
         .get_group(&ExecutionContext::from_auth(&state, &user_auth), &group_id)
         .await?;
 
-    let existing_group = current.as_ref().map(|c| PolicyObject::single("group", c));
-
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/group/update",
-            &user_auth,
-            &policy_object!({"group": req.group}),
-            existing_group.as_ref().map(|v| v as _),
-        )
-        .await?;
+    // The stored group says where it sits, the header may only agree.
+    let places: Vec<Place> = current
+        .iter()
+        .map(|group| Place::Domain(group.domain_id.clone()))
+        .collect();
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &places,
+        "identity/group/update",
+        serde_json::json!({"group": req.group}),
+        Some(serde_json::json!({"group": current})),
+    )
+    .await?;
 
     match current {
         Some(_) => {
@@ -98,11 +106,15 @@ pub(super) async fn update(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
     use axum::{
         body::Body,
         http::{Request, StatusCode},
     };
     use http_body_util::BodyExt;
+    use serde_json::{Value, json};
     use tower::ServiceExt;
     use tower_http::trace::TraceLayer;
 
@@ -317,5 +329,70 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    /// The scope-less caller holds `manager` on domain "d1", where the group sits.
+    async fn update_scopeless(target: Option<&str>) -> (StatusCode, Vec<Value>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock.expect_get_group().returning(|_, _| {
+            Ok(Some(Group {
+                id: "g1".into(),
+                name: "group".into(),
+                domain_id: "d1".into(),
+                ..Default::default()
+            }))
+        });
+        identity_mock.expect_update_group().returning(|_, _, _| {
+            Ok(Group {
+                id: "g1".into(),
+                name: "group".into(),
+                domain_id: "d1".into(),
+                ..Default::default()
+            })
+        });
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_identity(identity_mock),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            1,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(
+            router,
+            "PATCH",
+            "/g1",
+            target,
+            Some(json!({"group": {"name": "new"}})),
+        )
+        .await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // The stored group says where the group sits, a header may only agree.
+    #[tokio::test]
+    async fn test_update_resolves_roles_where_the_group_sits() {
+        for target in [None, Some("domain=\"d1\"")] {
+            let (status, seen) = update_scopeless(target).await;
+            assert_eq!(status, StatusCode::OK, "{target:?}");
+            assert_eq!(seen[0]["domains"], json!({"d1": ["manager"]}), "{target:?}");
+        }
+        assert_eq!(
+            update_scopeless(Some("system-scope=\"all\"")).await.1[0]["domains"],
+            json!({})
+        );
+    }
+
+    #[tokio::test]
+    async fn test_update_target_disagreeing_with_the_group() {
+        for target in ["domain=\"d2\"", "project=\"p1\""] {
+            assert_eq!(
+                update_scopeless(Some(target)).await.0,
+                StatusCode::BAD_REQUEST,
+                "{target}"
+            );
+        }
     }
 }

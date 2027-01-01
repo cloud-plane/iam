@@ -17,13 +17,14 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use openstack_keystone_core::policy_grants::Place;
 use validator::Validate;
 
 use super::types::{Group, GroupCreateRequest, GroupResponse};
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::with_self_link;
 use crate::api::error::KeystoneApiError;
+use crate::api::target::enforce_placed;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -39,21 +40,26 @@ use openstack_keystone_core::auth::ExecutionContext;
 #[tracing::instrument(name = "api::create_group", level = "debug", skip(state))]
 #[debug_handler]
 pub async fn create(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     OriginalUri(original_url): OriginalUri,
     State(state): State<ServiceState>,
     Json(req): Json<GroupCreateRequest>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     req.validate()?;
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/group/create",
-            &user_auth,
-            &policy_object!({"group": req.group}),
-            None,
-        )
-        .await?;
+    // The new group says where it sits, the header may only agree.
+    enforce_placed(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        &[Place::Domain(req.group.domain_id.clone())],
+        "identity/group/create",
+        serde_json::json!({"group": req.group}),
+        None,
+    )
+    .await?;
 
     let res = state
         .provider
@@ -71,11 +77,15 @@ pub async fn create(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
     use axum::{
         body::Body,
         http::{Request, StatusCode, header},
     };
     use http_body_util::BodyExt; // for `collect`
+    use serde_json::{Value, json};
     use tower::ServiceExt; // for `call`, `oneshot`, and `ready`
     use tower_http::trace::TraceLayer;
 
@@ -221,5 +231,62 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    /// The scope-less caller holds `manager` on domain "d1", where the group sits.
+    async fn create_scopeless(target: Option<&str>) -> (StatusCode, Vec<Value>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock.expect_create_group().returning(|_, _| {
+            Ok(Group {
+                id: "g1".into(),
+                name: "group".into(),
+                domain_id: "d1".into(),
+                ..Default::default()
+            })
+        });
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_identity(identity_mock),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            1,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(
+            router,
+            "POST",
+            "/",
+            target,
+            Some(json!({"group": {"domain_id": "d1", "name": "group"}})),
+        )
+        .await;
+        let seen = seen.lock().unwrap().clone();
+        (status, seen)
+    }
+
+    // The request says where the group sits, a header may only agree.
+    #[tokio::test]
+    async fn test_create_resolves_roles_where_the_group_sits() {
+        for target in [None, Some("domain=\"d1\"")] {
+            let (status, seen) = create_scopeless(target).await;
+            assert_eq!(status, StatusCode::CREATED, "{target:?}");
+            assert_eq!(seen[0]["domains"], json!({"d1": ["manager"]}), "{target:?}");
+        }
+        assert_eq!(
+            create_scopeless(Some("system-scope=\"all\"")).await.1[0]["domains"],
+            json!({})
+        );
+    }
+
+    #[tokio::test]
+    async fn test_create_target_disagreeing_with_the_group() {
+        for target in ["domain=\"d2\"", "project=\"p1\""] {
+            assert_eq!(
+                create_scopeless(Some(target)).await.0,
+                StatusCode::BAD_REQUEST,
+                "{target}"
+            );
+        }
     }
 }

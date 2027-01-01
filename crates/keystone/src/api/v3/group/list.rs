@@ -17,16 +17,16 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
 use validator::Validate;
 
 use openstack_keystone_api_types::PaginationQuery;
 use openstack_keystone_core_types::ListPagination;
 
 use super::types::{Group, GroupList, GroupListParameters};
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::{paginate_forward, with_self_link};
 use crate::api::error::KeystoneApiError;
+use crate::api::target::{apply_domain_target, enforce_at};
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
 
@@ -43,22 +43,26 @@ use openstack_keystone_core::auth::ExecutionContext;
 )]
 #[tracing::instrument(name = "api::group_list", level = "debug", skip(state))]
 pub async fn list(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     OriginalUri(original_url): OriginalUri,
-    Query(query): Query<GroupListParameters>,
+    Query(mut query): Query<GroupListParameters>,
     Query(pagination): Query<PaginationQuery>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
     query.validate()?;
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/group/list",
-            &user_auth,
-            &policy_object!({"group": query}),
-            None,
-        )
-        .await?;
+    let places = apply_domain_target(target.as_ref(), &mut query.domain_id, "groups")?;
+    enforce_at(
+        &state,
+        &user_auth,
+        &places,
+        "identity/group/list",
+        serde_json::json!({"group": query}),
+        None,
+    )
+    .await?;
 
     let config = state.config_manager.config.read().await;
     let mut provider_params =

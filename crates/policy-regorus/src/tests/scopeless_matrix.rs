@@ -17,9 +17,9 @@
 //! change with `UPDATE_SCOPELESS_MATRIX=1`.
 //!
 //! This is a model of the handlers, not a run of them. A handler calling
-//! `enforce_at`, `enforce_placed` or `enforce_existing` is taken to name the
-//! project and domain of the resource; any other binds `OpenStack-Target` as
-//! the scope.
+//! `enforce_at`, `enforce_placed`, `enforce_existing` or
+//! `authorize_membership` is taken to name the project and domain of the
+//! resource; any other binds `OpenStack-Target` as the scope.
 
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -147,6 +147,10 @@ fn inputs(policy: &str) -> Vec<(Value, Value)> {
             let in_target = (resource.clone(), Value::Null);
             let in_existing = (Value::Null, resource.clone());
             let in_both = (resource.clone(), resource);
+            // A membership is added between a stored group and user.
+            if policy == "identity/group/user/add" {
+                return vec![in_existing];
+            }
             match policy.rsplit('/').next().unwrap_or_default() {
                 "create" | "list" | "grant" | "add" => vec![in_target],
                 "show" | "delete" | "check" | "revoke" | "remove" => vec![in_existing],
@@ -179,7 +183,12 @@ fn placed_policies() -> BTreeSet<String> {
     for file in files {
         let source = std::fs::read_to_string(&file).expect("source");
         let code = source.split("\n#[cfg(test)]").next().unwrap_or_default();
-        for call in ["enforce_at(", "enforce_placed(", "enforce_existing("] {
+        for call in [
+            "enforce_at(",
+            "enforce_placed(",
+            "enforce_existing(",
+            "authorize_membership(",
+        ] {
             for after in code.split(call).skip(1) {
                 let arguments = after.split(';').next().unwrap_or_default();
                 if let Some(name) = arguments.split('"').nth(1)

@@ -17,7 +17,7 @@ use axum::{
     response::IntoResponse,
 };
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::error::KeystoneApiError;
 use crate::keystone::ServiceState;
 use openstack_keystone_core::auth::ExecutionContext;
@@ -47,22 +47,22 @@ use openstack_keystone_core::auth::ExecutionContext;
     skip(state, user_auth)
 )]
 pub(super) async fn remove(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     Path((group_id, user_id)): Path<(String, String)>,
     State(state): State<ServiceState>,
 ) -> Result<impl IntoResponse, KeystoneApiError> {
-    let (existing, group_found, user_found) =
-        super::load_membership(&state, &user_auth, &group_id, &user_id).await?;
-
-    state
-        .policy_enforcer
-        .enforce(
-            "identity/group/user/remove",
-            &user_auth,
-            serde_json::Value::Null,
-            Some(existing),
-        )
-        .await?;
+    let (group_found, user_found) = super::authorize_membership(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        "identity/group/user/remove",
+        &group_id,
+        &user_id,
+    )
+    .await?;
 
     if !(group_found && user_found) {
         return Err(super::not_found(group_found, &group_id, &user_id));

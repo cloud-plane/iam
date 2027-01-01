@@ -17,17 +17,21 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use openstack_keystone_core::policy::policy_object;
+use std::sync::Arc;
+
+use openstack_keystone_core::policy_grants::{Facts, Place};
+use openstack_keystone_core_types::auth::RequestTarget;
+use tokio::sync::Mutex;
 use validator::Validate;
 
 use openstack_keystone_api_types::PaginationQuery;
 use openstack_keystone_core::auth::ExecutionContext;
-use openstack_keystone_core::policy::PolicyError;
 use openstack_keystone_core_types::ListPagination;
 
-use crate::api::auth::Auth;
+use crate::api::auth::TargetedAuth;
 use crate::api::common::{collect_authorized_page, paginate_forward_filtered, with_self_link};
 use crate::api::error::KeystoneApiError;
+use crate::api::target::{enforce_existing, facts_at};
 use crate::api::v3::user::types::{User, UserList, UserListParameters};
 use crate::keystone::ServiceState;
 
@@ -57,7 +61,10 @@ use crate::keystone::ServiceState;
 )]
 #[tracing::instrument(name = "api::group_user_list", level = "debug", skip(state, user_auth))]
 pub(super) async fn list(
-    Auth(user_auth): Auth,
+    TargetedAuth {
+        subject: user_auth,
+        target,
+    }: TargetedAuth,
     OriginalUri(original_url): OriginalUri,
     Path(group_id): Path<String>,
     Query(query): Query<UserListParameters>,
@@ -72,15 +79,17 @@ pub(super) async fn list(
         .get_group(&exec_ctx, &group_id)
         .await?;
 
-    state
-        .policy_enforcer
-        .enforce_serialized(
-            "identity/group/user/list",
-            &user_auth,
-            &serde_json::Value::Null,
-            Some(&policy_object!({"group": group})),
-        )
-        .await?;
+    enforce_existing(
+        &state,
+        &user_auth,
+        target.as_ref(),
+        group
+            .as_ref()
+            .map(|group| Place::Domain(group.domain_id.clone())),
+        "identity/group/user/list",
+        serde_json::json!({"group": group}),
+    )
+    .await?;
     if group.is_none() {
         return Err(KeystoneApiError::NotFound {
             resource: "group".into(),
@@ -95,8 +104,12 @@ pub(super) async fn list(
 
     let identity = state.provider.get_identity_provider();
     let exec = &exec_ctx;
-    let enforcer = &state.policy_enforcer;
+    let state = &state;
     let auth = &user_auth;
+    let requested = target.as_ref();
+    // Roles are read once per place, not once per member.
+    let cache: Mutex<Vec<(Place, Arc<Facts>)>> = Mutex::default();
+    let cache = &cache;
 
     let page = collect_authorized_page(
         limit,
@@ -118,18 +131,45 @@ pub(super) async fn list(
             }
         },
         |item: User| async move {
-            match enforcer
-                .enforce_serialized(
+            // Every user is read where it sits. A user elsewhere than the
+            // requested domain is not listed, it is not an error.
+            let place = Place::Domain(item.domain_id.clone());
+            if matches!(requested, Some(RequestTarget::Domain(id)) if Place::Domain(id.clone()) != place)
+            {
+                return Ok(None);
+            }
+            let loaded = match requested {
+                Some(RequestTarget::System) => Place::System,
+                _ => place,
+            };
+            let facts = {
+                let mut cache = cache.lock().await;
+                match cache.iter().find(|(place, _)| *place == loaded) {
+                    Some((_, facts)) => facts.clone(),
+                    None => {
+                        let facts = Arc::new(
+                            facts_at(state, auth, std::slice::from_ref(&loaded)).await?,
+                        );
+                        cache.push((loaded, facts.clone()));
+                        facts
+                    }
+                }
+            };
+            match state
+                .policy_enforcer
+                .enforce_with_facts(
                     "identity/user/show",
                     auth,
-                    &serde_json::Value::Null,
-                    Some(&policy_object!({"user": &item})),
+                    &facts,
+                    serde_json::Value::Null,
+                    Some(serde_json::json!({"user": &item})),
                 )
                 .await
+                .map_err(KeystoneApiError::from)
             {
                 Ok(_) => Ok(Some(item)),
-                Err(PolicyError::Forbidden(_)) => Ok(None),
-                Err(err) => Err(err.into()),
+                Err(KeystoneApiError::Forbidden { .. }) => Ok(None),
+                Err(err) => Err(err),
             }
         },
     )
@@ -153,11 +193,15 @@ pub(super) async fn list(
 
 #[cfg(test)]
 mod tests {
+    use crate::api::target::testing::{scopeless_state, send};
+    use crate::assignment::MockAssignmentProvider;
+    use crate::resource::MockResourceProvider;
     use axum::{
         body::Body,
         http::{Request, StatusCode},
     };
     use http_body_util::BodyExt; // for `collect`
+    use serde_json::Value;
     use tower::ServiceExt; // for `call`, `oneshot`, and `ready`
     use tower_http::trace::TraceLayer;
 
@@ -308,8 +352,8 @@ mod tests {
     async fn test_list_drops_users_denied_by_show_policy() {
         let mut policy = MockPolicy::default();
         policy
-            .expect_enforce()
-            .returning(|policy_name, _, _, existing| {
+            .expect_enforce_with_facts()
+            .returning(|policy_name, _, _, _, existing| {
                 let hidden = policy_name == "identity/user/show"
                     && existing
                         .as_ref()
@@ -347,13 +391,15 @@ mod tests {
     #[tokio::test]
     async fn test_list_propagates_policy_error() {
         let mut policy = MockPolicy::default();
-        policy.expect_enforce().returning(|policy_name, _, _, _| {
-            if policy_name == "identity/user/show" {
-                Err(PolicyError::Dummy)
-            } else {
-                Ok(PolicyEvaluationResult::allowed_admin())
-            }
-        });
+        policy
+            .expect_enforce_with_facts()
+            .returning(|policy_name, _, _, _, _| {
+                if policy_name == "identity/user/show" {
+                    Err(PolicyError::Dummy)
+                } else {
+                    Ok(PolicyEvaluationResult::allowed_admin())
+                }
+            });
         let state = get_state_with_mock_policy(
             Provider::mocked_builder().mock_identity(identity(true, vec![user("u1", "did")])),
             policy,
@@ -390,5 +436,105 @@ mod tests {
             policy_contract::assert_object_keys(existing, &[key]);
             policy_contract::assert_no_secrets(existing);
         }
+    }
+
+    /// Users of domains "d1" and "d2" are members of a group of "d1".
+    async fn list_scopeless(target: Option<&str>) -> (StatusCode, Vec<String>) {
+        let mut identity_mock = MockIdentityProvider::default();
+        identity_mock.expect_get_group().returning(|_, _| {
+            Ok(Some(Group {
+                id: "g1".into(),
+                name: "group".into(),
+                domain_id: "d1".into(),
+                ..Default::default()
+            }))
+        });
+        identity_mock.expect_list_users().returning(|_, _| {
+            Ok(vec![
+                UserResponseBuilder::default()
+                    .id("u1")
+                    .domain_id("d1")
+                    .enabled(true)
+                    .name("u1")
+                    .build()
+                    .unwrap(),
+                UserResponseBuilder::default()
+                    .id("u2")
+                    .domain_id("d2")
+                    .enabled(true)
+                    .name("u2")
+                    .build()
+                    .unwrap(),
+            ])
+        });
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_identity(identity_mock),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            8,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let response = router
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/g1/users")
+                    .extension(crate::api::tests::test_fixture_scopeless())
+                    .header("OpenStack-Target", target.unwrap_or("system-scope=\"all\""))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let _ = seen;
+        let body = http_body_util::BodyExt::collect(response.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let listed = serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|v| v["users"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|u| u["id"].as_str().map(String::from))
+            .collect();
+        (status, listed)
+    }
+
+    // Every user is read where it sits: a user of another domain than the
+    // requested one is not listed.
+    #[tokio::test]
+    async fn test_list_keeps_users_of_the_requested_domain() {
+        assert_eq!(
+            list_scopeless(Some("domain=\"d1\"")).await,
+            (StatusCode::OK, vec!["u1".to_string()])
+        );
+        assert_eq!(
+            list_scopeless(Some("domain=\"d2\"")).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    // Members of one domain share the roles read for it: once for the group,
+    // once for all of them.
+    #[tokio::test]
+    async fn test_list_reads_roles_once_per_domain() {
+        let (state, seen) = scopeless_state(
+            Provider::mocked_builder().mock_identity(identity(
+                true,
+                vec![user("u1", "did"), user("u2", "did"), user("u3", "did")],
+            )),
+            MockAssignmentProvider::default(),
+            MockResourceProvider::default(),
+            2,
+            true,
+        )
+        .await;
+        let router = axum::Router::from(openapi_router().with_state(state));
+        let status = send(router, "GET", "/g/users", None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(seen.lock().unwrap().len(), 4);
     }
 }
