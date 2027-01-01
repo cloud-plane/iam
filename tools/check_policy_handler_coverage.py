@@ -97,7 +97,7 @@ ALLOWLIST_NO_ENFORCE = {
 # take it after the subject and the places, none of which is a string literal.
 ENFORCE_CALL_RE = re.compile(
     r"(?:\.enforce(?:_serialized|_with_facts)?\(\s*"
-    r"|\benforce_(?:at|placed|existing)\([^;{\"]*?)"
+    r"|\b(?:enforce_(?:at|placed|existing)|authorize_membership)\([^;{\"]*?)"
     r"\"([\w/]+)\""
 )
 # An inline test module, as rustfmt lays it out: closed by a `}` in column 0.
