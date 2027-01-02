@@ -32,3 +32,11 @@ test_non_owner_violation if {
 	some v in violation
 	v.field == "user_id"
 }
+
+test_restricted_app_cred_forbidden if {
+	not create.allow with input as {"credentials": {"user_id": "uid", "is_delegated": true, "auth_type": "application_credential", "unrestricted": false}, "target": {"application_credential": {"user_id": "uid"}}}
+}
+
+test_unrestricted_app_cred_allowed if {
+	create.allow with input as {"credentials": {"user_id": "uid", "is_delegated": true, "auth_type": "application_credential", "unrestricted": true}, "target": {"application_credential": {"user_id": "uid"}}}
+}
