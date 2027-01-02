@@ -382,6 +382,75 @@ async fn test_scopeless_manager_manages_users_and_groups() -> Result<()> {
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    // Grants are made and taken back on the domain and on its projects, for
+    // users and groups, with roles read for the domain alone.
+    let roles = admin_call(Method::GET, "v3/roles?name=reader", None).await?;
+    let reader_id = roles["roles"][0]["id"]
+        .as_str()
+        .ok_or_else(|| eyre!("`reader` role not found: {roles}"))?;
+    let (peer_id, _) = create_browser_user(&domain_id).await?;
+    let grants = [
+        format!("v3/domains/{domain_id}/users/{peer_id}/roles/{reader_id}"),
+        format!("v3/domains/{domain_id}/groups/{group_id}/roles/{reader_id}"),
+        format!("v3/projects/{project_id}/users/{peer_id}/roles/{reader_id}"),
+        format!("v3/projects/{project_id}/groups/{group_id}/roles/{reader_id}"),
+    ];
+    for path in &grants {
+        for target in [None, Some(domain_target.as_str())] {
+            let (status, body) = call_as(&token, Method::PUT, path, target, None).await?;
+            assert_eq!(
+                status,
+                StatusCode::NO_CONTENT,
+                "PUT {path} {target:?} {body}"
+            );
+            let (status, _) = call_as(&token, Method::HEAD, path, target, None).await?;
+            assert_eq!(status, StatusCode::NO_CONTENT, "HEAD {path} {target:?}");
+            let (status, body) = call_as(&token, Method::DELETE, path, target, None).await?;
+            assert_eq!(
+                status,
+                StatusCode::NO_CONTENT,
+                "DELETE {path} {target:?} {body}"
+            );
+        }
+    }
+    // What a manager of the domain may not hand out: a role on another
+    // domain, a grant that leaves the domain, or a role beyond `manager`,
+    // `member` and `reader`.
+    let (status, _) = call_as(
+        &token,
+        Method::PUT,
+        &format!("v3/domains/{other_id}/users/{peer_id}/roles/{reader_id}"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call_as(
+        &token,
+        Method::PUT,
+        &grants[0],
+        Some(&other_target_for(&other_id)),
+        None,
+    )
+    .await?;
+    assert!(
+        [StatusCode::BAD_REQUEST, StatusCode::FORBIDDEN].contains(&status),
+        "{status}"
+    );
+    let admin_role = admin_call(Method::GET, "v3/roles?name=admin", None).await?;
+    let admin_role_id = admin_role["roles"][0]["id"]
+        .as_str()
+        .ok_or_else(|| eyre!("`admin` role not found"))?;
+    let (status, _) = call_as(
+        &token,
+        Method::PUT,
+        &format!("v3/domains/{domain_id}/users/{peer_id}/roles/{admin_role_id}"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
     // The header may only agree with where the group sits, and the manager
     // holds nothing on another domain.
     let other_target = format!(r#"domain="{other_id}""#);
@@ -414,5 +483,297 @@ async fn test_scopeless_manager_manages_users_and_groups() -> Result<()> {
 
     other_guard.delete().await?;
     domain_guard.delete().await?;
+    Ok(())
+}
+
+/// A credential to send a request with: a scoped token of the user, or its
+/// scope-less `openstack:api` token with an `OpenStack-Target`.
+enum Cred<'a> {
+    Scoped(&'a str),
+    Targeted(&'a str, &'a str),
+}
+
+async fn send_as(
+    cred: &Cred<'_>,
+    method: &reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<(StatusCode, Value)> {
+    let mut req = http_client().request(method.clone(), base_url()?.join(path)?);
+    req = match cred {
+        Cred::Scoped(token) => req.header("X-Auth-Token", *token),
+        Cred::Targeted(token, target) => req.bearer_auth(token).header("OpenStack-Target", *target),
+    };
+    if let Some(body) = body {
+        req = req.json(body);
+    }
+    let rsp = req.send().await?;
+    let status = rsp.status();
+    Ok((status, rsp.json().await.unwrap_or(Value::Null)))
+}
+
+/// A scoped token of the user, by password.
+async fn scoped_token(domain_id: &str, username: &str, scope: Value) -> Result<String> {
+    let rsp = http_client()
+        .post(base_url()?.join("v3/auth/tokens")?)
+        .json(&json!({"auth": {
+            "identity": {"methods": ["password"], "password": {"user": {
+                "name": username, "domain": {"id": domain_id}, "password": PASSWORD}}},
+            "scope": scope,
+        }}))
+        .send()
+        .await?;
+    let status = rsp.status();
+    rsp.headers()
+        .get("X-Subject-Token")
+        .and_then(|t| t.to_str().ok())
+        .map(str::to_string)
+        .ok_or_else(|| eyre!("no scoped token: {status}"))
+}
+
+/// What a request does, in order: `(method, path, body, captured id)`. `{id}`
+/// stands for the id captured by the last step that captures.
+type Step = (reqwest::Method, String, Option<Value>, bool);
+
+fn steps(domain_id: &str, project_id: &str, user_id: &str, role_id: &str, tag: &str) -> Vec<Step> {
+    use reqwest::Method;
+    const GET: Method = Method::GET;
+    const POST: Method = Method::POST;
+    const PUT: Method = Method::PUT;
+    const PATCH: Method = Method::PATCH;
+    const DELETE: Method = Method::DELETE;
+    let get = |path: String| (GET, path, None, false);
+    let mut steps: Vec<Step> = vec![
+        // Projects and domains.
+        get(format!("v3/projects?domain_id={domain_id}")),
+        get(format!("v3/projects/{project_id}")),
+        get(format!("v3/domains/{domain_id}")),
+        get("v3/domains".into()),
+        (
+            POST,
+            "v3/projects".into(),
+            Some(json!({"project": {"name": format!("parity-{tag}"), "domain_id": domain_id}})),
+            true,
+        ),
+        get("v3/projects/{id}".into()),
+        (
+            PATCH,
+            "v3/projects/{id}".into(),
+            Some(json!({"project": {"description": "x"}})),
+            false,
+        ),
+        (PUT, "v3/projects/{id}/tags/parity".into(), None, false),
+        get("v3/projects/{id}/tags".into()),
+        get("v4/projects/{id}/parents".into()),
+        (DELETE, "v3/projects/{id}".into(), None, false),
+        // Roles and assignments.
+        get("v3/roles".into()),
+        get(format!("v3/roles/{role_id}")),
+        get(format!("v3/role_assignments?user.id={user_id}")),
+        get("v3/role_inferences".into()),
+        (
+            POST,
+            "v3/roles".into(),
+            Some(json!({"role": {"name": format!("parity-{tag}")}})),
+            false,
+        ),
+        // Users, credentials, trusts.
+        get(format!("v3/users/{user_id}")),
+        get(format!("v3/users/{user_id}/projects")),
+        get(format!("v3/users/{user_id}/groups")),
+        get(format!("v4/users/{user_id}")),
+        // `v3/credentials` is not compared: a listing of secrets takes no target
+        // below the system and needs `openstack:account`, so it answers 400.
+        get("v3/OS-TRUST/trusts".into()),
+        get(format!("v3/users/{user_id}/application_credentials")),
+        // Catalog and system resources.
+        get("v3/services".into()),
+        get("v3/endpoints".into()),
+        get("v3/regions".into()),
+        get("v3/policies".into()),
+        (
+            POST,
+            "v3/regions".into(),
+            Some(json!({"region": {"id": format!("parity-{tag}")}})),
+            false,
+        ),
+        get("v3/limits".into()),
+        get("v3/registered_limits".into()),
+        get(format!("v3/domains/{domain_id}/config")),
+        // Authentication helpers.
+        get("v3/auth/projects".into()),
+        get("v3/auth/domains".into()),
+        get("v3/auth/catalog".into()),
+        // Version 4.
+        get(format!("v4/api-keys?domain_id={domain_id}")),
+        get(format!("v4/mappings/rulesets?domain_id={domain_id}")),
+        get("v4/federation/identity_providers".into()),
+        get("v4/k8s_auth/instances".into()),
+        get(format!("v4/scim_realms?domain_id={domain_id}")),
+        get("v4/service-grants".into()),
+        get("v4/tokens/restrictions".into()),
+        get(format!("v4/oauth2/{domain_id}/clients")),
+    ];
+    steps.shrink_to_fit();
+    steps
+}
+
+/// The items of the listings in a response, in a fixed order.
+fn listed(body: &Value) -> Vec<String> {
+    let mut items: Vec<String> = body
+        .as_object()
+        .into_iter()
+        .flat_map(|o| o.values())
+        .filter_map(Value::as_array)
+        .flatten()
+        .map(|item| item["id"].as_str().map_or(item.to_string(), str::to_string))
+        .collect();
+    items.sort();
+    items
+}
+
+/// A scope-less token with the `OpenStack-Target` of the scope gets the
+/// answers of a scoped token of the same roles, whatever the endpoint, and
+/// the same items where a listing holds only what this test created.
+/// Mismatches are listed with the full table.
+#[tokio::test]
+#[traced_test]
+#[allow(clippy::print_stderr)]
+async fn test_targeted_scopeless_token_answers_as_a_scoped_token() -> Result<()> {
+    use reqwest::Method;
+    let domain_guard = create_ready_domain("parity").await?;
+    let domain_id = domain_guard.id.clone();
+    let project_id = create_project(&domain_id).await?;
+    let provider_id = format!("parity-{}", Uuid::new_v4().simple());
+    let (client_id, _) = register_client(
+        &domain_id,
+        &provider_id,
+        vec![GrantType::DeviceCode],
+        vec!["openid".to_string(), "openstack:api".to_string()],
+        false,
+    )
+    .await?;
+    let role_id = |name: &'static str| async move {
+        let roles = admin_call(Method::GET, &format!("v3/roles?name={name}"), None).await?;
+        roles["roles"][0]["id"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| eyre!("`{name}` role not found"))
+    };
+    let (manager, member, reader) = (
+        role_id("manager").await?,
+        role_id("member").await?,
+        role_id("reader").await?,
+    );
+
+    // (persona, role, on a project?)
+    let mut table = Vec::new();
+    for (persona, role, on_project) in [
+        ("manager", &manager, false),
+        ("reader", &reader, false),
+        ("member", &member, true),
+    ] {
+        let (user_id, username) = create_browser_user(&domain_id).await?;
+        let (path, scope, target) = if on_project {
+            (
+                format!("v3/projects/{project_id}/users/{user_id}/roles/{role}"),
+                json!({"project": {"id": project_id}}),
+                format!(r#"project="{project_id}""#),
+            )
+        } else {
+            (
+                format!("v3/domains/{domain_id}/users/{user_id}/roles/{role}"),
+                json!({"domain": {"id": domain_id}}),
+                format!(r#"domain="{domain_id}""#),
+            )
+        };
+        admin_call(Method::PUT, &path, None).await?;
+        let scoped = scoped_token(&domain_id, &username, scope).await?;
+        let api = user_api_token(&domain_id, &client_id, &username, "openstack:api").await?;
+
+        // What the persona must reach, so that two tokens that are both
+        // refused everywhere do not pass as equal.
+        let reachable = match persona {
+            "member" => vec![format!("GET v3/projects/{project_id}")],
+            _ => vec![
+                format!("GET v3/users/{user_id}"),
+                format!("GET v3/projects?domain_id={domain_id}"),
+            ],
+        };
+
+        // The same requests in the same order for both tokens.
+        let mut seen = [Vec::new(), Vec::new()];
+        for (at, cred) in [Cred::Scoped(&scoped), Cred::Targeted(&api, &target)]
+            .iter()
+            .enumerate()
+        {
+            let mut captured = String::new();
+            for (method, path, body, capture) in steps(
+                &domain_id,
+                &project_id,
+                &user_id,
+                role,
+                &format!("{persona}{at}"),
+            ) {
+                let path = path.replace("{id}", &captured);
+                let (status, rsp) = send_as(cred, &method, &path, body.as_ref()).await?;
+                if capture && status.is_success() {
+                    captured = rsp["project"]["id"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string();
+                }
+                let request = format!("{method} {path}");
+                if reachable.contains(&request) {
+                    assert_eq!(status, StatusCode::OK, "{persona} {at} {request} {rsp}");
+                }
+                // Other tests add to the global listings while this one runs.
+                let own = path.contains(&domain_id)
+                    || path.contains(&user_id)
+                    || ["v3/auth/projects", "v3/auth/domains"].contains(&path.as_str());
+                let items = if own && method == Method::GET && status.is_success() {
+                    listed(&rsp)
+                } else {
+                    Vec::new()
+                };
+                seen[at].push((request, status.as_u16(), items));
+            }
+        }
+        let [scoped, targeted] = seen;
+        for (scoped, targeted) in scoped.into_iter().zip(targeted) {
+            table.push((persona, scoped, targeted));
+        }
+    }
+
+    let normal = |request: &str| {
+        // Created ids differ between the two tokens.
+        request
+            .split('/')
+            .map(|s| if s.len() == 32 { "{id}" } else { s })
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    let mut report = String::new();
+    let mut mismatches = 0;
+    for (persona, (request, scoped, scoped_items), (_, targeted, targeted_items)) in &table {
+        let flag = if scoped == targeted && scoped_items == targeted_items {
+            "  "
+        } else {
+            mismatches += 1;
+            "!!"
+        };
+        report.push_str(&format!(
+            "{flag} {persona:<8} {:<80} scoped {scoped} ({}) targeted {targeted} ({})\n",
+            normal(request),
+            scoped_items.len(),
+            targeted_items.len()
+        ));
+    }
+    eprintln!("{report}");
+    domain_guard.delete().await?;
+    assert_eq!(
+        mismatches, 0,
+        "targeted and scoped tokens differ:\n{report}"
+    );
     Ok(())
 }

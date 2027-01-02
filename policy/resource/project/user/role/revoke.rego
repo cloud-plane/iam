@@ -41,7 +41,7 @@ violation contains {"field": "role", "msg": "revoking a role from a user on a pr
 }
 
 violation contains {"field": "domain_id", "msg": "revoking a role from a user on a project requires domain scope matching the domain_id of the target project and role (or a global role)."} if {
-	not assignment.project_role_domain_matches
+	not assignment.project_role_domain_matches_held("manager")
 }
 
 violation contains service_delegation.refusal if service_delegation.delegated_service

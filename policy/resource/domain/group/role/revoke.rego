@@ -39,7 +39,7 @@ violation contains {"field": "role", "msg": "revoking a role from a group on a d
 }
 
 violation contains {"field": "domain_id", "msg": "revoking a role from a group on a domain requires domain scope matching the domain_id of the target domain, group and role (or a global role)."} if {
-	not assignment.domain_group_role_domain_matches
+	not assignment.domain_group_role_domain_matches_held("manager")
 }
 
 violation contains service_delegation.refusal if service_delegation.delegated_service
