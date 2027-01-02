@@ -20,3 +20,11 @@ test_non_owner_violation if {
 	some e in v
 	e.field == "user_id"
 }
+
+test_restricted_app_cred_forbidden if {
+	not delete.allow with input as {"credentials": {"user_id": "uid", "is_delegated": true, "auth_type": "application_credential", "unrestricted": false}, "existing": {"application_credential": {"user_id": "uid"}}}
+}
+
+test_unrestricted_app_cred_allowed if {
+	delete.allow with input as {"credentials": {"user_id": "uid", "is_delegated": true, "auth_type": "application_credential", "unrestricted": true}, "existing": {"application_credential": {"user_id": "uid"}}}
+}
