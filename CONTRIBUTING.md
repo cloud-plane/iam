@@ -418,6 +418,16 @@ Policy documentation must include the original Rust structure name (e.g.
 | Delete    | `null`               | stored resource  | before deletion |
 | List      | query parameters     | `null`           | before listing  |
 
+**Privilege guards**: `crates/policy-regorus/src/tests/privilege_guards.rs`
+runs every policy against callers with no roles, reader, member and manager
+roles, and delegated callers, and fails when one reaches more than its tier
+allows. A new policy that trips a guard is either wrong or belongs in an
+allowlist (`OPEN`, `FOREIGN`, `READER_WRITES`). Reviewers should read any
+change to those lists as a widening of access and ask for the reason.
+The guards use an engine-neutral test trait; run them against OPA with
+`POLICY_TEST_BACKEND=opa cargo test -p openstack-keystone-policy-regorus
+privilege`.
+
 ## Spec Documents
 
 Every architectural change requires an ADR in `doc/src/adr/`.
