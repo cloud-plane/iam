@@ -111,36 +111,50 @@ fn placed_facts(persona: &Persona) -> Value {
     facts
 }
 
+/// A resource of `owner` sitting in `domain` and `project`, under every key a
+/// handler may send it as.
+pub(super) fn resource(owner: &str, domain: &str, project: &str) -> Value {
+    json!({
+        "id": owner, "user_id": owner, "domain_id": domain, "project_id": project,
+        "user": {"id": owner, "domain_id": domain},
+        "group": {"id": "g", "domain_id": domain},
+        "project": {"id": project, "domain_id": domain},
+        "domain": {"id": domain},
+        "role": {"id": "r", "name": "member", "domain_id": null},
+        "credential": {"user_id": owner, "project_id": project},
+        "trust": {"trustor_user_id": owner, "project_id": project},
+        "application_credential": {"user_id": owner},
+        "api_key": {"domain_id": domain},
+        "oauth2_client": {"domain_id": domain, "confidential": true},
+        "service_grant": {"grantor_user_id": owner, "domain_id": domain},
+        "identity_link": {"domain_id": domain, "is_system": false},
+        "identity_provider": {"domain_id": domain},
+        "mapping": {"domain_id": domain},
+        "instance": {"domain_id": domain},
+        "invitation": {"domain_id": domain},
+        "restriction": {"domain_id": domain, "user_id": owner},
+        "assignment": {"domain_id": domain},
+        "scim_realm": {"domain_id": domain},
+        "oauth2_session": {"domain_id": domain},
+        "settings": {"domain_id": domain},
+        "identity_provider_id": "idp",
+    })
+}
+
 /// The inputs a handler of `policy` may send: the resource of the caller or of
 /// another user, placed by the verb of the policy.
 fn inputs(policy: &str) -> Vec<(Value, Value)> {
-    let resources = ["user-1", "user-2"].map(|owner| {
-        json!({
-            "id": owner, "user_id": owner, "domain_id": "d", "project_id": "p",
-            "user": {"id": owner, "domain_id": "d"},
-            "group": {"id": "g", "domain_id": "d"},
-            "project": {"id": "p", "domain_id": "d"},
-            "domain": {"id": "d"},
-            "role": {"id": "r", "name": "member", "domain_id": null},
-            "credential": {"user_id": owner, "project_id": "p"},
-            "trust": {"trustor_user_id": owner, "project_id": "p"},
-            "application_credential": {"user_id": owner},
-            "api_key": {"domain_id": "d"},
-            "oauth2_client": {"domain_id": "d", "confidential": true},
-            "service_grant": {"grantor_user_id": owner, "domain_id": "d"},
-            "identity_link": {"domain_id": "d", "is_system": false},
-            "identity_provider": {"domain_id": "d"},
-            "mapping": {"domain_id": "d"},
-            "instance": {"domain_id": "d"},
-            "invitation": {"domain_id": "d"},
-            "restriction": {"domain_id": "d", "user_id": owner},
-            "assignment": {"domain_id": "d"},
-            "scim_realm": {"domain_id": "d"},
-            "oauth2_session": {"domain_id": "d"},
-            "settings": {"domain_id": "d"},
-            "identity_provider_id": "idp",
-        })
-    });
+    inputs_of(
+        policy,
+        ["user-1", "user-2"].map(|owner| resource(owner, "d", "p")),
+    )
+}
+
+/// The inputs a handler of `policy` may send for the given `resources`.
+pub(super) fn inputs_of(
+    policy: &str,
+    resources: impl IntoIterator<Item = Value>,
+) -> Vec<(Value, Value)> {
     resources
         .into_iter()
         .flat_map(|resource| {

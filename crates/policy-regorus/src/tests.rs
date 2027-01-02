@@ -30,6 +30,8 @@ use openstack_keystone_core_types::role::RoleRefBuilder;
 use crate::RegorusPolicyEnforcer;
 use crate::loader::{SourceFile, engine_for, scan};
 
+mod backend;
+mod privilege_guards;
 mod scopeless_matrix;
 
 fn policy_dir() -> PathBuf {
