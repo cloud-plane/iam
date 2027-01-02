@@ -68,9 +68,10 @@ pub(super) struct DeviceAuthorizationResponse {
     params(
         ("domain_id" = String, Path, description = "Domain ID"),
     ),
+    request_body(content = DeviceAuthorizationForm, content_type = "application/x-www-form-urlencoded"),
     responses(
-        (status = OK, description = "Device authorization grant issued"),
-        (status = BAD_REQUEST, description = "Malformed request, unknown client, or invalid scope"),
+        (status = OK, description = "Device authorization grant issued (RFC 8628 §3.2)", body = DeviceAuthorizationResponse),
+        (status = BAD_REQUEST, description = "Malformed request, unknown client, or invalid scope (RFC 6749 §5.2 error)", body = Oauth2TokenError),
         (status = SERVICE_UNAVAILABLE, description = "`public_endpoint` is not configured"),
     ),
     tag = "oauth2"

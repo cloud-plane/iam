@@ -23,7 +23,7 @@ use serde::Serialize;
 use crate::api::v4::oauth2::html::no_store;
 
 /// RFC 6749 §5.2 token endpoint error response.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct Oauth2TokenError {
     #[serde(skip)]
     status: StatusCode,
@@ -32,7 +32,11 @@ pub(crate) struct Oauth2TokenError {
     /// Value of the `DPoP-Nonce` response header (RFC 9449 §8).
     #[serde(skip)]
     dpop_nonce: Option<String>,
+    /// RFC 6749 §5.2 / RFC 8628 §3.5 error code, e.g. `invalid_request`,
+    /// `invalid_grant`, `invalid_client`, `authorization_pending`,
+    /// `slow_down`, `expired_token`, `access_denied`.
     error: &'static str,
+    /// Human-readable detail.
     error_description: String,
 }
 

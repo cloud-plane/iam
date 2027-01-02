@@ -185,7 +185,8 @@ impl<S: Send + Sync> FromRequest<S> for TokenRequest {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[schema(as = Oauth2TokenResponse)]
 struct TokenResponse {
     access_token: String,
     /// Required for RFC 8693 exchanges, absent on other grants.
@@ -211,11 +212,12 @@ struct TokenResponse {
     params(
         ("domain_id" = String, Path, description = "Domain ID"),
     ),
+    request_body(content = TokenForm, content_type = "application/x-www-form-urlencoded"),
     responses(
-        (status = OK, description = "Access token issued"),
-        (status = BAD_REQUEST, description = "Malformed request, unsupported grant, or invalid scope"),
-        (status = UNAUTHORIZED, description = "Invalid client credentials"),
-        (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded"),
+        (status = OK, description = "Access token issued. `refresh_token` is present only for `authorization_code` and `device_code` grants (and rotated on `refresh_token`) when the client has `refresh_token` in its registered grant types", body = TokenResponse),
+        (status = BAD_REQUEST, description = "RFC 6749 §5.2 / RFC 8628 §3.5 error: invalid_request, invalid_grant, unsupported_grant_type, invalid_scope, authorization_pending, slow_down, expired_token, access_denied", body = Oauth2TokenError),
+        (status = UNAUTHORIZED, description = "Invalid client credentials (`invalid_client`)", body = Oauth2TokenError),
+        (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded", body = Oauth2TokenError),
         (status = SERVICE_UNAVAILABLE, description = "`public_endpoint` is not configured"),
     ),
     tag = "oauth2"
