@@ -1098,3 +1098,32 @@ fn test_passkey_register_callers() {
         assert!(!allowed("member", "u1", true), "{policy}: stale self");
     }
 }
+
+/// A manager of a domain hands out the global roles and the roles of that
+/// domain there, with roles read for the domain alone. A role of another
+/// domain, or a domain the manager holds nothing on, is refused.
+#[test]
+fn test_domain_manager_assigns_roles_from_roles_on_the_domain() {
+    let e = enforcer();
+    let facts = json!({"systems": {}, "domains": {"d1": ["manager"]}, "projects": {},
+        "anywhere": [], "global": []});
+    let decide = |domain: &str, role_domain: serde_json::Value| {
+        let input = json!({
+            "credentials": {},
+            "facts": facts,
+            "target": {
+                "domain": {"id": domain},
+                "user": {"id": "u", "domain_id": domain},
+                "role": {"id": "r", "name": "member", "domain_id": role_domain},
+            },
+            "existing": null,
+        });
+        e.evaluate("identity/domain/user/role/grant", input)
+            .unwrap()
+            .allow()
+    };
+    assert!(decide("d1", serde_json::Value::Null));
+    assert!(decide("d1", json!("d1")));
+    assert!(!decide("d1", json!("d2")));
+    assert!(!decide("d2", serde_json::Value::Null));
+}

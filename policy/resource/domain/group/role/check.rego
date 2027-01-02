@@ -27,5 +27,5 @@ allow if {
 }
 
 violation contains {"field": "domain_id", "msg": "checking domain-group-role assignment requires domain scope matching the domain of all targets."} if {
-	not assignment.domain_group_role_domain_matches
+	not assignment.domain_group_role_domain_matches_held("reader")
 }
