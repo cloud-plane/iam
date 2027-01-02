@@ -562,8 +562,8 @@ impl Storage {
         &self,
         command: crate::pb::api::CommandRequest,
     ) -> Result<crate::ZeroizingResponse, StoreError> {
-        // Feed kinds and event sizes are node-local config, so they are enforced here, before
-        // the proposal, and never on apply.
+        // Feed kinds and event sizes are node-local config, so they are
+        // enforced here, before the proposal, and never on apply.
         if let Ok(cmd) = crate::store_command::StoreCommand::unpack(&command.payload)
             && let Some(r) = self.state_machine_store.refused_emit(&cmd)
         {

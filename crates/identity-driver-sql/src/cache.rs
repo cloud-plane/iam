@@ -11,6 +11,8 @@
 // limitations under the License.
 //
 // SPDX-License-Identifier: Apache-2.0
+// The module docs end in a table, which the lint reads as a paragraph.
+#![allow(clippy::doc_paragraphs_missing_punctuation)]
 //! # Projection caches of the identity driver
 //!
 //! Only non-secret, rarely changing projections of a user are cached, and only

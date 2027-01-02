@@ -1136,8 +1136,9 @@ impl SpiffeTls {
 }
 
 impl DistributedStorageConfiguration {
-    /// [`ConfigSection::finish`] for the section `section` (`distributed_storage`
-    /// or a group section that mirrors it), so errors name the right section.
+    /// [`ConfigSection::finish`] for the section `section`
+    /// (`distributed_storage` or a group section that mirrors it), so errors
+    /// name the right section.
     fn finish_section(&mut self, section: &str) -> Result<(), ConfigError> {
         if let RaftTlsConfiguration::Tls(ref mut tls) = self.tls_configuration {
             tls.read_certs()

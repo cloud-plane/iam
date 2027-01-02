@@ -12,7 +12,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //! # OAuth2 browser session provider integration tests (ADR 0026 §10 Phase
-//! 4, §9)
+//! 4, §9).
 //!
 //! Raft-only backend -- these tests only run under the `raft` nextest
 //! profile (see `.config/nextest.toml`), matching the `mapping`/`api_key`

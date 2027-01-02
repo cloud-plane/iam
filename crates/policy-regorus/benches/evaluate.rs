@@ -138,8 +138,8 @@ fn bench(c: &mut Criterion) {
                 enforcer.evaluate_json("identity/auth/token/show", &input)
             })
         });
-        // A policy with a `violation` rule: `evaluate` also evaluates it on allow,
-        // `evaluate_json` does not.
+        // A policy with a `violation` rule: `evaluate` also evaluates it on
+        // allow, `evaluate_json` does not.
         let project_admin = json!({
             "credentials": {"roles": ["admin"], "is_admin": true, "system": "all",
                 "domain_id": null, "project_id": "p", "user_id": "u"},

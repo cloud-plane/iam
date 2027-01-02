@@ -118,7 +118,7 @@ async fn test_raw_statements_move_the_watermark() -> Result<()> {
 
     // A new row of `project` changes no cached entry: it does not move the
     // counter.
-    db.execute_unprepared(&insert).await?;
+    db.execute_unprepared(insert).await?;
     assert_eq!(last, stamps(&wm, &db).await[0], "an insert is neutral");
 
     for sql in [UPDATE_PROJECT, "DELETE FROM project WHERE id = 'wm-raw'"] {
@@ -146,11 +146,11 @@ async fn test_rolled_back_write_is_not_visible() -> Result<()> {
     let before = stamps(&wm, &db).await;
 
     let txn = db.begin().await?;
-    write_project(&txn, &insert).await?;
+    write_project(&txn, insert).await?;
     txn.rollback().await?;
 
     assert_eq!(before, stamps(&wm, &db).await);
-    write_project(&db, &insert).await?;
+    write_project(&db, insert).await?;
     assert!(stamps(&wm, &db).await[0] > before[0]);
     Ok(())
 }
@@ -164,7 +164,7 @@ async fn test_sync_sees_every_committed_write() -> Result<()> {
     let wm = registry();
     assert!(wm.sync(&db).await);
     let before = wm.stamp(PROJECT_TABLES).expect("synced");
-    write_project(&db, &insert).await?;
+    write_project(&db, insert).await?;
     // No poll in between: the sync alone must observe the write.
     assert!(wm.sync(&db).await);
     assert!(wm.stamp(PROJECT_TABLES).expect("synced") > before);
@@ -207,7 +207,7 @@ async fn test_setup_is_idempotent() -> Result<()> {
     assert!(after[0] >= before[0] && after[1] >= before[1]);
     let before = after;
 
-    write_project(&db, &insert).await?;
+    write_project(&db, insert).await?;
     assert!(stamps(&wm, &db).await[0] > before[0]);
     Ok(())
 }
@@ -230,13 +230,13 @@ async fn test_table_exists_and_reinstall() -> Result<()> {
     let wm = registry();
     wm.poll(&db).await?;
     assert!(wm.stamp(PROJECT_TABLES).is_none());
-    db.execute_unprepared(&insert).await?;
+    db.execute_unprepared(insert).await?;
     db.execute_unprepared("DELETE FROM project WHERE id = 'wm-raw'")
         .await?;
 
     openstack_keystone_core::table_watermark::install(&db, PROJECT_TABLES).await?;
     let before = stamps(&wm, &db).await[0];
-    write_project(&db, &insert).await?;
+    write_project(&db, insert).await?;
     assert!(stamps(&wm, &db).await[0] > before);
     Ok(())
 }

@@ -11,7 +11,8 @@
 // limitations under the License.
 //
 // SPDX-License-Identifier: Apache-2.0
-// Crypto inventory: TOK-4 (TLS verification of the bundle endpoint by `reqwest`).
+// Crypto inventory: TOK-4 (TLS verification of the bundle endpoint by
+// `reqwest`).
 //! # SPIRE trust-bundle fetching (ADR 0036 §5.1)
 //!
 //! Re-exports the bundle cache of the core crate and adds the fetcher that

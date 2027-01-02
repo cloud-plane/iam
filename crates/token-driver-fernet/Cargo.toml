@@ -11,6 +11,7 @@ repository.workspace = true
 [[bench]]
 name = "fernet_token"
 harness = false
+required-features = ["bench_internals"]
 
 [dependencies]
 base64.workspace = true

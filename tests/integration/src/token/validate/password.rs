@@ -75,7 +75,7 @@ async fn issue_token(
         .provider
         .get_token_provider()
         .encode_token(
-            &state,
+            state,
             vsc.inner().token().ok_or_else(|| eyre::eyre!("no token"))?,
         )
         .await?)

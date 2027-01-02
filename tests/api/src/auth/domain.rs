@@ -45,7 +45,7 @@ impl RestEndpoint for AuthDomainsRequest {
     }
 }
 
-/// List domains available to the user
+/// List domains available to the user.
 pub async fn list_auth_domains(client: &Arc<AsyncOpenStack>) -> Result<Vec<DomainShort>> {
     Ok(AuthDomainsRequest {}.query_async(client.as_ref()).await?)
 }

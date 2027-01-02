@@ -378,10 +378,11 @@ where
 ///
 /// The header is a client assertion naming the target the request acts on.
 /// A user's own `openstack:api` token takes it: the subject is bound to the
-/// target with the roles resolved live ([`crate::auth::request_target::bind_target`]).
-/// Every other credential keeps the scope it authenticated with, and a header
-/// naming another target is refused. A target that does not exist and one the
-/// subject holds no roles on are indistinguishable to the caller.
+/// target with the roles resolved live
+/// ([`crate::auth::request_target::bind_target`]). Every other credential keeps
+/// the scope it authenticated with, and a header naming another target is
+/// refused. A target that does not exist and one the subject holds no roles on
+/// are indistinguishable to the caller.
 ///
 /// The bound target selects the roles. The policies reachable with the access
 /// token also keep it within that target: none of them allows it on a role name

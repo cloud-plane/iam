@@ -21,8 +21,9 @@
 //!
 //! `meta` also holds a persisted floor ([`FLOOR_KEY`]): the index of the last
 //! restore or snapshot install, which replaced every keyspace. Per-record
-//! metadata is tracked per keyspace as `meta:<keyspace>` ([`record_meta_keyspace`]);
-//! engine state (DEKs, quarantine, sites, outbox) is tracked as `meta`.
+//! metadata is tracked per keyspace as `meta:<keyspace>`
+//! ([`record_meta_keyspace`]); engine state (DEKs, quarantine, sites, outbox)
+//! is tracked as `meta`.
 
 use dashmap::DashMap;
 use fjall::{Keyspace, UserKey};

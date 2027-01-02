@@ -475,7 +475,8 @@ impl ReservationStore {
                     .map(|_| report.released += 1)
             };
             match outcome {
-                // Released or changed meanwhile: the next pass sees the new state.
+                // Released or changed meanwhile: the next pass sees the new
+                // state.
                 Ok(()) | Err(ReservationError::NotFound | ReservationError::Conflict) => {}
                 Err(e) => {
                     tracing::warn!(

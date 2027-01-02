@@ -1360,9 +1360,13 @@ mod spiffe_clients_tests {
         let provider = openstack_keystone_tls_provider::provider();
         let _ = rustls::crypto::CryptoProvider::install_default(provider);
         Arc::new(
-            rustls::ClientConfig::builder()
-                .with_root_certificates(rustls::RootCertStore::empty())
-                .with_no_client_auth(),
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                openstack_keystone_tls_provider::provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth(),
         )
     }
 

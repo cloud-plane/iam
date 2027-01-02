@@ -353,7 +353,8 @@ mod tests {
         assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
     }
 
-    /// The scope-less caller holds `manager` on domain "d1", where the user sits.
+    /// The scope-less caller holds `manager` on domain "d1", where the user
+    /// sits.
     async fn update_scopeless(target: Option<&str>) -> (StatusCode, Vec<Value>) {
         let mut identity_mock = MockIdentityProvider::default();
         identity_mock.expect_get_user().returning(|_, _| {

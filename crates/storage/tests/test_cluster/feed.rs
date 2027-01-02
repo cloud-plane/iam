@@ -417,7 +417,8 @@ async fn test_subscribe_inner() -> Result<()> {
     let feed_ch = connect_as(&pki, &feed_cert, 1, PORT + 10).await?;
     let mut client = FeedServiceClient::new(feed_ch);
 
-    // The role alone is not enough: without a grant the subscriber gets nothing.
+    // The role alone is not enough: without a grant the subscriber gets
+    // nothing.
     let err = client
         .subscribe(pb::raft::SubscribeRequest::default())
         .await

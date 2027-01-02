@@ -233,6 +233,8 @@ async fn test_list_mixed_user_types() -> Result<()> {
 /// ```
 #[tokio::test]
 //#[traced_test]
+// The timings are the output of this test, read with `--nocapture`.
+#[allow(clippy::print_stdout)]
 async fn profile_user_list() -> Result<()> {
     // ---- tune these ----
     let user_count = 5000;

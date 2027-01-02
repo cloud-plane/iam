@@ -224,7 +224,7 @@ impl TestClient {
     }
 }
 
-/// Get the password auth identity struct
+/// Get the password auth identity struct.
 pub fn get_password_auth<U, P, DID>(
     username: U,
     password: P,
@@ -304,7 +304,7 @@ pub async fn get_session_by_user_password<U: AsRef<str>, D: AsRef<str>, P: AsRef
     Ok(Arc::new(AsyncOpenStack::new(&config).await?))
 }
 
-/// Get AsyncOpenStack session system scope
+/// Get AsyncOpenStack session system scope.
 pub async fn get_system_scope_session() -> Result<Arc<AsyncOpenStack>> {
     let test_client = AsyncOpenStack::new(&CloudConfig::from_env()?).await?;
     test_client

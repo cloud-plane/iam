@@ -44,7 +44,7 @@
         # Pinned to the workspace MSRV (`rust-version` in Cargo.toml) so that
         # `nix flake update` cannot silently pull in new clippy lints. Bump
         # together with the MSRV.
-        rustVersion = "1.96.0";
+        rustVersion = "1.97.0";
         rustToolchain = pkgs.rust-bin.stable.${rustVersion}.default.override {
           extensions = [
             "rust-src"

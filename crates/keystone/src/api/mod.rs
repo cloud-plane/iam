@@ -299,7 +299,6 @@ pub(crate) mod tests {
                         id: "d1".to_string(),
                         name: "d1".to_string(),
                         enabled: true,
-                        ..Default::default()
                     },
                 })
                 .roles(
@@ -359,7 +358,6 @@ pub(crate) mod tests {
                         id: "d1".to_string(),
                         name: "d1".to_string(),
                         enabled: true,
-                        ..Default::default()
                     },
                 })
                 .roles(vec![RoleRef {

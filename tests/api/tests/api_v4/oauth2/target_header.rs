@@ -582,8 +582,9 @@ fn steps(domain_id: &str, project_id: &str, user_id: &str, role_id: &str, tag: &
         get(format!("v3/users/{user_id}/projects")),
         get(format!("v3/users/{user_id}/groups")),
         get(format!("v4/users/{user_id}")),
-        // `v3/credentials` is not compared: a listing of secrets takes no target
-        // below the system and needs `openstack:account`, so it answers 400.
+        // `v3/credentials` is not compared: a listing of secrets takes no
+        // target below the system and needs `openstack:account`, so it answers
+        // 400.
         get("v3/OS-TRUST/trusts".into()),
         get(format!("v3/users/{user_id}/application_credentials")),
         // Catalog and system resources.

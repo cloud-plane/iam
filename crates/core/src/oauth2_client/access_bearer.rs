@@ -24,10 +24,10 @@
 //!
 //! - A `client_credentials` client is run through the mapping engine again,
 //!   exactly as `/token` did. The roles in the token are never used.
-//! - An external assertion is not kept, so its mapping cannot be run again.
-//!   The chain named by the token is checked live
-//!   ([`super::exchange_chain`]), and the roles are those the matched rule of
-//!   the unchanged ruleset assigns. The roles in the token are never used.
+//! - An external assertion is not kept, so its mapping cannot be run again. The
+//!   chain named by the token is checked live ([`super::exchange_chain`]), and
+//!   the roles are those the matched rule of the unchanged ruleset assigns. The
+//!   roles in the token are never used.
 //!
 //! - A user's own `openstack:api` token is unscoped and role-free. The client
 //!   and the user are checked live, and the context holds no roles.
@@ -681,7 +681,6 @@ mod tests {
                     id: id.to_string(),
                     name: id.to_string(),
                     enabled: true,
-                    ..Default::default()
                 }))
             });
         let mut config = openstack_keystone_config::Config::default();
@@ -842,7 +841,6 @@ mod tests {
             id: "domain-1".into(),
             name: "domain-1".into(),
             enabled: true,
-            ..Default::default()
         };
         let project = ScopeInfo::Project {
             project: ProjectRef {

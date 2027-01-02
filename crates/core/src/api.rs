@@ -129,7 +129,6 @@ pub mod tests {
                             id: "domain_id".to_string(),
                             name: "domain_name".to_string(),
                             enabled: true,
-                            ..Default::default()
                         })
                         .build()
                         .unwrap(),
@@ -187,7 +186,6 @@ pub mod tests {
                             id: "domain_id".to_string(),
                             name: "domain_name".to_string(),
                             enabled: true,
-                            ..Default::default()
                         })
                         .build()
                         .unwrap(),

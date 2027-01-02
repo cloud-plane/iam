@@ -268,7 +268,6 @@ mod tests {
                         id: caller_domain_id.to_string(),
                         name: caller_domain_id.to_string(),
                         enabled: true,
-                        ..Default::default()
                     },
                 ))
                 .roles(

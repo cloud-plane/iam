@@ -22,9 +22,8 @@
 //!   `single_use_{use_case}_{bucket}`, `bucket = expires / 300`. The bucket
 //!   comes from `expires`, not from the clock, so every presentation of one
 //!   credential resolves to the same keyspace and one atomic create decides.
-//! - Only a `CONFLICT` violation means replay. Any other refusal or a
-//!   transport failure is [`SingleUseError::Unavailable`]; it is never read as
-//!   a replay.
+//! - Only a `CONFLICT` violation means replay. Any other refusal or a transport
+//!   failure is [`SingleUseError::Unavailable`]; it is never read as a replay.
 //! - A per-scope admission rate and a cap on in-flight proposals bound the
 //!   replicated writes a caller can cause. A refused request writes nothing and
 //!   answers [`SingleUseError::Capacity`]. The bound on cluster-wide entries is

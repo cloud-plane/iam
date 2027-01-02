@@ -138,9 +138,12 @@ async fn verify_plain_tls_rejected_over_rest() -> Result<()> {
     // this handshake must fail (either at the TLS layer, or the server
     // simply drops the connection).
     let root_store = rustls::RootCertStore::empty();
-    let config = rustls::ClientConfig::builder()
-        .with_root_certificates(root_store)
-        .with_no_client_auth();
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        openstack_keystone_tls_provider::provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(root_store)
+    .with_no_client_auth();
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
     let server_name = rustls::pki_types::ServerName::try_from("keystone-rs-0")
         .map_err(|e| eyre!("invalid SNI server name: {e}"))?;

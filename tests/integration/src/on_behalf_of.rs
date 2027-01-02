@@ -147,6 +147,15 @@ async fn mint_hop(
     )?)
 }
 
+type Guard<T> = crate::common::AsyncResourceGuard<T, ServiceState>;
+
+type FixtureGuards = (
+    Guard<openstack_keystone_core_types::identity::UserResponse>,
+    Guard<openstack_keystone_core_types::resource::Project>,
+    Guard<openstack_keystone_core_types::role::Role>,
+    Guard<openstack_keystone_core_types::resource::Domain>,
+);
+
 struct Fixture {
     state: ServiceState,
     _tmp: tempfile::TempDir,
@@ -158,21 +167,7 @@ struct Fixture {
     token: openstack_keystone_core_types::token::FernetToken,
     encoded: String,
     // Keep the resources alive for the duration of the test.
-    _guards: (
-        crate::common::AsyncResourceGuard<
-            openstack_keystone_core_types::identity::UserResponse,
-            ServiceState,
-        >,
-        crate::common::AsyncResourceGuard<
-            openstack_keystone_core_types::resource::Project,
-            ServiceState,
-        >,
-        crate::common::AsyncResourceGuard<openstack_keystone_core_types::role::Role, ServiceState>,
-        crate::common::AsyncResourceGuard<
-            openstack_keystone_core_types::resource::Domain,
-            ServiceState,
-        >,
-    ),
+    _guards: FixtureGuards,
 }
 
 /// One user with a role on one project, holding a real project-scoped

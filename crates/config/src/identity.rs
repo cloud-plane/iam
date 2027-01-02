@@ -25,11 +25,11 @@ use crate::pagination::ListLimitConfig;
 /// related.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct IdentityProvider {
-    /// Maximum age of an entry of the projection caches (user options, password expiry, groups of a user, the user row) of the SQL
-    /// driver, in seconds. Caps `[database] projection_cache_ttl_ms`, the
-    /// smaller one wins; `0` disables the caches. A change of the tables is
-    /// noticed through the watermarks before this time. Only effective when
-    /// `caching` is enabled.
+    /// Maximum age of an entry of the projection caches (user options, password
+    /// expiry, groups of a user, the user row) of the SQL driver, in seconds.
+    /// Caps `[database] projection_cache_ttl_ms`, the smaller one wins; `0`
+    /// disables the caches. A change of the tables is noticed through the
+    /// watermarks before this time. Only effective when `caching` is enabled.
     #[serde(default = "default_cache_time")]
     pub cache_time: u64,
 

@@ -29,16 +29,16 @@
 //!   `hit` was served at once. `coalesced` was served after another reader's
 //!   load of the same key. The others needed a load: `absent` (no entry),
 //!   `expired` (older than the TTL), `invalidated` (a write of this replica
-//!   dropped it), `stale` (the table counters moved or the entry is older
-//!   than the tolerance) or `bypass` (the counters could not vouch for an
-//!   entry: the poller is not healthy, the tolerance is below its interval or
-//!   a linearizable read could not sync).
+//!   dropped it), `stale` (the table counters moved or the entry is older than
+//!   the tolerance) or `bypass` (the counters could not vouch for an entry: the
+//!   poller is not healthy, the tolerance is below its interval or a
+//!   linearizable read could not sync).
 //! - `keystone_projection_cache_load_duration_seconds{cache}`: the cost of a
 //!   miss, whose count is the number of loads.
 //! - `keystone_projection_cache_{entries,bytes,max_bytes}{cache}`: the use of
 //!   the memory budget.
-//! - `keystone_projection_cache_evictions_total{cache,reason}`: `capacity`
-//!   (the budget is too small), `ttl` and `invalidate`.
+//! - `keystone_projection_cache_evictions_total{cache,reason}`: `capacity` (the
+//!   budget is too small), `ttl` and `invalidate`.
 //! - `keystone_projection_cache_invalidations_total{cache}`, and
 //!   `keystone_projection_cache_discarded_loads_total{cache}` for loads that a
 //!   concurrent write made too old to store.

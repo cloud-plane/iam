@@ -56,8 +56,8 @@ pub(super) const SERVICE_GRANT_GRANT_TYPE: &str =
 ///   interface must match the grantee client's `spiffe_ids`.
 /// - `private_key_jwt` (ADR 0036 §5.1): on the public interface, a SPIRE
 ///   JWT-SVID as the `client_assertion`, verified against the trust domain's
-///   bundle, recorded against replay, and matched with `spiffe_ids` exactly like
-///   an X.509-SVID.
+///   bundle, recorded against replay, and matched with `spiffe_ids` exactly
+///   like an X.509-SVID.
 ///
 /// No client secret exists, and no refresh token is issued; the service
 /// redeems the grant again when the token nears expiry, which re-runs every
@@ -488,7 +488,6 @@ mod tests {
                 id: id.to_string(),
                 name: id.to_string(),
                 enabled: true,
-                ..Default::default()
             }))
         });
         let mut assignments = MockAssignmentProvider::default();

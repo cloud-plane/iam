@@ -467,8 +467,8 @@ pub fn build_user_access_token_claims(token: UserAccessToken<'_>) -> OpenStackAc
 /// For introspection, so a resource server is told at once.
 ///
 /// # Errors
-/// [`Oauth2ClientProviderError::Dependency`] when a lookup fails, which is never
-/// reported as an ended token.
+/// [`Oauth2ClientProviderError::Dependency`] when a lookup fails, which is
+/// never reported as an ended token.
 pub async fn is_user_token_live(
     state: &ServiceState,
     domain_id: &str,

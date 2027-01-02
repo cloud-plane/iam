@@ -1484,7 +1484,6 @@ mod access_rules {
                     id: "d1".to_string(),
                     enabled: true,
                     name: "d1".to_string(),
-                    ..Default::default()
                 },
             })
             .unwrap();

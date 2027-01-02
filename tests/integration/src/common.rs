@@ -65,7 +65,7 @@ pub async fn setup_schema(db: &DbConn) -> Result<()> {
     Ok(())
 }
 
-/// Prepare the isolated Database
+/// Prepare the isolated Database.
 ///
 /// Based on the `DATABASE_URL` environment variable prepare the database for
 /// the tests:
@@ -262,7 +262,7 @@ pub async fn get_state_with_config(
     Ok((state, tmp_dir))
 }
 
-/// Trait to allow State to delete various resource types T
+/// Trait to allow State to delete various resource types T.
 pub trait ResourceDeleter<T>: Send + Sync + 'static {
     fn delete(&self, resource: T) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
 }

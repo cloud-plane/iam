@@ -23,9 +23,9 @@
 //!
 //! Events of other authorities arrive over their priority feed (see
 //! [`RevocationFeedSink`]) and are kept apart in the `revocation_event_mirror`
-//! keyspace, keyed `<authority length>:<authority>:<event id>`. The authority comes from the
-//! subscription, never from the event, and a mirrored event revokes only the
-//! tokens that authority issued.
+//! keyspace, keyed `<authority length>:<authority>:<event id>`. The authority
+//! comes from the subscription, never from the event, and a mirrored event
+//! revokes only the tokens that authority issued.
 //!
 //! The check of a token runs on every validation, so it is answered from an
 //! in-memory copy of the (short lived) events. The copy is valid for one

@@ -1,3 +1,5 @@
+// Benchmarks are test code: a failed setup step should abort the run.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(feature = "bench_internals")]
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};

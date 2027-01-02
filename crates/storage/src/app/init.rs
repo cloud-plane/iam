@@ -693,11 +693,11 @@ pub async fn init_reservation_storage(
 
 /// Where a Raft group takes its configuration from and how it is exposed.
 ///
-/// A process runs one primary group (the authority core, `[distributed_storage]`)
-/// and may run further groups that share nothing with it: their own listener,
-/// Fjall database, log, DEK and KEK (ADR 0045 section 4, reservation group).
-/// The group's configuration and its TLS watcher both come from the source, so
-/// they cannot name different sections.
+/// A process runs one primary group (the authority core,
+/// `[distributed_storage]`) and may run further groups that share nothing with
+/// it: their own listener, Fjall database, log, DEK and KEK (ADR 0045 section
+/// 4, reservation group). The group's configuration and its TLS watcher both
+/// come from the source, so they cannot name different sections.
 #[derive(Clone, Copy)]
 enum GroupSource {
     /// The authority core, configured by `[distributed_storage]`.

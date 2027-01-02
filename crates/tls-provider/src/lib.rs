@@ -44,6 +44,10 @@
 //! Add a cargo feature with the provider's optional dependency, one arm to
 //! [`provider`], and extend the precedence order documented above.
 
+// `tonic` is a dependency only so that the provider features can switch on its
+// TLS backend.
+use tonic as _;
+
 use rustls::crypto::CryptoProvider;
 
 #[cfg(not(any(feature = "ring", feature = "aws-lc")))]
@@ -51,6 +55,10 @@ compile_error!("enable the `ring` (default) or the `aws-lc` feature");
 
 /// The crypto provider selected at build time.
 #[must_use]
+// rustls deprecates the `ring` provider (no post-quantum key exchange). It stays
+// the default here because it needs no C toolchain; use `aws-lc` for
+// post-quantum.
+#[allow(deprecated)]
 pub fn provider() -> CryptoProvider {
     #[cfg(feature = "aws-lc")]
     {
