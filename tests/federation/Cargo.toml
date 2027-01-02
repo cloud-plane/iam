@@ -17,7 +17,7 @@ hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio", "http1"] }
 eyre.workspace = true
 jsonwebtoken.workspace = true
-keycloak = { version = "26.7" }
+keycloak = { version = "26.8" }
 local-ip-address = { version = "0.6" }
 openstack-keystone-api-types = { workspace = true, features = ["builder" ] }
 openstack-keystone-core-types.workspace = true

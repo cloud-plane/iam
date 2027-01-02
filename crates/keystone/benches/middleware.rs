@@ -22,9 +22,9 @@
 //! - `none`: no subscriber (callsites are disabled);
 //! - `info`: a formatting layer writing to a sink, filtered like the log sinks
 //!   (INFO, `tower_http` pinned to INFO) – the default deployment;
-//! - `info+otel`: the same plus a layer that accepts the `http.server` span
-//!   and records its fields, as the OpenTelemetry layer does without the
-//!   exporter's network cost.
+//! - `info+otel`: the same plus a layer that accepts the `http.server` span and
+//!   records its fields, as the OpenTelemetry layer does without the exporter's
+//!   network cost.
 //!
 //! Run with `cargo bench -p openstack-keystone --bench middleware`.
 

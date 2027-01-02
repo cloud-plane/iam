@@ -47,6 +47,11 @@ pub use keygen::{
 
 use jsonwebtoken::crypto::{CryptoProvider, KeyUtils};
 
+// With both providers enabled `aws-lc` wins, which leaves the RSA key
+// generation dependencies of the `ring` build unused.
+#[cfg(all(feature = "aws-lc", feature = "rsa-keygen"))]
+use {rand as _, rsa as _};
+
 #[cfg(not(any(feature = "aws-lc", feature = "ring")))]
 compile_error!("enable the `ring` (default) or the `aws-lc` feature");
 

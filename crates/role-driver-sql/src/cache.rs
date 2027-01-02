@@ -18,9 +18,9 @@
 //!
 //! - the names of the roles a user holds, and
 //! - the role inference: the roles each role implies, directly or not. The
-//!   rules are stored as a graph, so the transitive closure is **resolved
-//!   once per version of the rules** ([`RoleInference::from_rules`]) and the
-//!   result is shared, instead of walking the graph for every request.
+//!   rules are stored as a graph, so the transitive closure is **resolved once
+//!   per version of the rules** ([`RoleInference::from_rules`]) and the result
+//!   is shared, instead of walking the graph for every request.
 //!
 //! Both depend on the `role` and `implied_role` tables only, which the
 //! watermark triggers watch. The reads are linearizable: a rule or a role

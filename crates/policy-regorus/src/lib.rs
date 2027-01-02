@@ -29,20 +29,20 @@
 //!   treated as a dependency on every rule below `data.identity`). Every
 //!   entrypoint package is therefore compiled in its own engine together with
 //!   the *helper* packages (modules not defining `allow`).
-//! * OPA returns the whole package document (`allow`, `violation`,
-//!   `filters`). regorus can only compile a rule path,
-//!   so each of the three rules is compiled and evaluated separately.
-//!   The production path ([`RegorusPolicyEnforcer::evaluate_json`]) skips
-//!   `violation` for an allow, as nothing reads it; `evaluate` keeps the
-//!   whole document for `tools/policy-diff.py`.
+//! * OPA returns the whole package document (`allow`, `violation`, `filters`).
+//!   regorus can only compile a rule path, so each of the three rules is
+//!   compiled and evaluated separately. The production path
+//!   ([`RegorusPolicyEnforcer::evaluate_json`]) skips `violation` for an allow,
+//!   as nothing reads it; `evaluate` keeps the whole document for
+//!   `tools/policy-diff.py`.
 //! * The compiled set sits in an [`ArcSwap`], so
 //!   [`RegorusPolicyEnforcer::reload`] can atomically replace the policies
 //!   while in-flight evaluations finish on the old set. Keystone calls it on
 //!   `SIGHUP`.
-//! * Optional rules (`violation`, `filters`) that a
-//!   package declares but that fail to compile abort the load instead of being
-//!   treated as absent. Symlinks and hidden entries (Kubernetes `..data`) in
-//!   the policy directory are not followed.
+//! * Optional rules (`violation`, `filters`) that a package declares but that
+//!   fail to compile abort the load instead of being treated as absent.
+//!   Symlinks and hidden entries (Kubernetes `..data`) in the policy directory
+//!   are not followed.
 
 //!
 //! ## Policy conventions required by regorus

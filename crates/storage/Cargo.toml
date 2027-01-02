@@ -28,14 +28,17 @@ doc_paragraphs_missing_punctuation = "warn"
 [[bench]]
 name = "write"
 harness = false
+required-features = ["bench_internals"]
 
 [[bench]]
 name = "encryption"
 harness = false
+required-features = ["bench_internals"]
 
 [[bench]]
 name = "state_machine"
 harness = false
+required-features = ["bench_internals"]
 
 [dependencies]
 async-trait.workspace = true

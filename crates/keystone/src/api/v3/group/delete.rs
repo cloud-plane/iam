@@ -273,7 +273,8 @@ mod tests {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
-    /// The scope-less caller holds `manager` on domain "d1", where the group sits.
+    /// The scope-less caller holds `manager` on domain "d1", where the group
+    /// sits.
     async fn delete_scopeless(target: Option<&str>) -> (StatusCode, Vec<Value>) {
         let mut identity_mock = MockIdentityProvider::default();
         identity_mock.expect_get_group().returning(|_, _| {

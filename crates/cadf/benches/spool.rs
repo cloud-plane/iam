@@ -20,9 +20,9 @@
 //! service spool uses, a tmpfs hides the fsync):
 //!
 //! - `critical_only`: `C` concurrent callers send critical events (the two
-//!   `audited_op!` events of a write) into the writer. Time covers the
-//!   callers and the writer finishing the spool, so it is the sustained
-//!   events/s the writer can take.
+//!   `audited_op!` events of a write) into the writer. Time covers the callers
+//!   and the writer finishing the spool, so it is the sustained events/s the
+//!   writer can take.
 //! - `critical_with_perimeter`: the same while a flood of perimeter events
 //!   (token validations) goes through the same writer.
 //!

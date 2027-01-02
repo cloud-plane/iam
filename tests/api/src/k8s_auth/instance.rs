@@ -52,13 +52,13 @@ impl RestEndpoint for K8sAuthInstanceCreateRequest {
         Some("instance".into())
     }
 
-    /// Returns required API version
+    /// Returns required API version.
     fn api_version(&self) -> Option<ApiVersion> {
         Some(ApiVersion::new(4, 0))
     }
 }
 
-/// Create auth instance
+/// Create auth instance.
 pub async fn create_auth_instance(
     tc: &Arc<AsyncOpenStack>,
     instance: K8sAuthInstanceCreate,
@@ -117,7 +117,7 @@ impl RestEndpoint for K8sAuthInstanceDeleteRequest<'_> {
         ServiceType::Identity
     }
 
-    /// Returns required API version
+    /// Returns required API version.
     fn api_version(&self) -> Option<ApiVersion> {
         Some(ApiVersion::new(4, 0))
     }

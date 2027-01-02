@@ -45,7 +45,7 @@ impl RestEndpoint for AuthCatalogRequest {
     }
 }
 
-/// Fetch the service catalog available to the user
+/// Fetch the service catalog available to the user.
 pub async fn show_auth_catalog(client: &Arc<AsyncOpenStack>) -> Result<Catalog> {
     Ok(AuthCatalogRequest {}.query_async(client.as_ref()).await?)
 }

@@ -147,8 +147,8 @@ impl SecurityContext {
                     }
                 }
                 // Only the trust's own project, and only for a context rebuilt
-                // without a bearer token (EC2 redemption): a presented trust token
-                // never rescopes. See I4 in
+                // without a bearer token (EC2 redemption): a presented trust
+                // token never rescopes. See I4 in
                 // `doc/src/contributor/security-model.md`.
                 AuthenticationContext::Trust { trust, token } => {
                     if token.is_some() || trust.project_id.as_deref() != Some(project.id.as_str()) {
@@ -157,7 +157,8 @@ impl SecurityContext {
                         Ok(())
                     }
                 }
-                // A service grant is bound to its own target project (ADR 0036 §5).
+                // A service grant is bound to its own target project (ADR 0036
+                // §5).
                 AuthenticationContext::ServiceGrant { grant, .. } => {
                     if grant.target.project_id() != project.id {
                         Err(AuthenticationError::ScopeNotAllowed)

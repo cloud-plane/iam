@@ -1157,7 +1157,7 @@ pub fn verify_revocable_access_token(
 pub enum IntrospectedAccessToken {
     /// OIDC access token (`aud` is the owning `client_id`), usable only
     /// against `/userinfo`.
-    Oidc(OidcAccessTokenClaims),
+    Oidc(Box<OidcAccessTokenClaims>),
     /// OpenStack access token (`aud` is `openstack-apis` or a narrowing).
     OpenStack(Box<OpenStackAccessTokenClaims>),
 }
@@ -1212,7 +1212,7 @@ pub fn verify_introspectable_access_token(
         Ok(IntrospectedAccessToken::OpenStack(Box::new(claims)))
     } else {
         let claims = decode::<OidcAccessTokenClaims>(token, &decoding_key, &validation)?.claims;
-        Ok(IntrospectedAccessToken::Oidc(claims))
+        Ok(IntrospectedAccessToken::Oidc(Box::new(claims)))
     }
 }
 
@@ -1941,7 +1941,8 @@ mod tests {
     #[test]
     fn jwt_svid_profile_enforces_300_second_ttl_and_age() {
         let now = chrono::Utc::now().timestamp();
-        // A `jwt_ttl` of one hour, far above SPIRE's stock 5 minutes, must be refused.
+        // A `jwt_ttl` of one hour, far above SPIRE's stock 5 minutes, must be
+        // refused.
         let mut stock = svid_claims(now);
         stock["exp"] = (now + 3600).into();
         assert!(matches!(

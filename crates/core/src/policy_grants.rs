@@ -69,9 +69,9 @@ pub struct Facts {
     /// system roles without a scope.
     anywhere: BTreeSet<String>,
     /// The roles that count on every resource, for the global operations: the
-    /// roles of a token scoped by its credential (an `admin` of any project is a
-    /// cloud administrator, as it always was), the system roles for a user's own
-    /// access token.
+    /// roles of a token scoped by its credential (an `admin` of any project is
+    /// a cloud administrator, as it always was), the system roles for a user's
+    /// own access token.
     global: BTreeSet<String>,
 }
 

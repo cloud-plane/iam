@@ -391,10 +391,13 @@ fn test_a_reader_changes_nothing_of_others() {
     }
 }
 
+/// Turns the credentials of a caller into those of one kind of delegation.
+type Shape = Box<dyn Fn(&mut Value)>;
+
 /// Callers acting through a delegation: restricted and unrestricted
 /// application credential, trust, and an application credential whose
 /// delegated project differs from its scope project ("drifted").
-fn delegated_shapes() -> Vec<(&'static str, Box<dyn Fn(&mut Value)>)> {
+fn delegated_shapes() -> Vec<(&'static str, Shape)> {
     vec![
         (
             "restricted app cred",

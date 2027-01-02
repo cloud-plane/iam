@@ -250,7 +250,8 @@ fn bench_read_write(c: &mut Criterion, group: &str, all: bool) {
                     async move {
                         let mut rng = Rng::new(t);
                         if t == tasks {
-                            // The writer: a write every few reads of the others.
+                            // The writer: a write every few reads of the
+                            // others.
                             for _ in 0..OPS / 4 {
                                 if all {
                                     cache.invalidate();

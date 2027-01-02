@@ -1,3 +1,5 @@
+// Benchmarks are test code: a failed setup step should abort the run.
+#![allow(clippy::unwrap_used)]
 #![cfg(feature = "bench_internals")]
 use std::collections::HashMap;
 use std::hint::black_box;
@@ -50,8 +52,8 @@ impl InstanceHolder {
     ) -> DistributedStorageConfiguration {
         DistributedStorageConfiguration {
             node_cluster_addr: format!("https://{}", addr).parse().unwrap(),
-            node_listener_addr: addr.clone(),
-            node_id: node_id,
+            node_listener_addr: *addr,
+            node_id,
             path: db_path,
             tls_configuration: RaftTlsConfiguration::Tls(tls_config.clone()),
             dev_mode: true,
@@ -80,19 +82,21 @@ impl InstanceHolder {
     }
 }
 
+// The address is the only way to see where the benchmark cluster listens.
+#[allow(clippy::print_stdout)]
 pub async fn start_raft_app(
     ds_config: &DistributedStorageConfiguration,
     storage: &Storage,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let addr = ds_config.node_listener_addr.clone();
+    let addr = ds_config.node_listener_addr;
     let node_id = ds_config.node_id;
 
     let mut server =
         tonic::transport::Server::builder().tls_config(get_server_tls_config(ds_config)?)?;
 
     let server_future = server
-        .add_routes(get_app_server(&storage).await?)
-        .serve(addr.clone());
+        .add_routes(get_app_server(storage).await?)
+        .serve(addr);
 
     println!("Node {node_id} starting server at {addr}");
     server_future.await?;
@@ -182,7 +186,7 @@ async fn build_cluster(count_nodes: u64) -> Result<Vec<Arc<InstanceHolder>>> {
     Ok(instances)
 }
 
-async fn test_write(instances: &Vec<Arc<InstanceHolder>>) {
+async fn test_write(instances: &[Arc<InstanceHolder>]) {
     if let Some(inst) = instances.first() {
         inst.storage
             .set_value(
@@ -199,21 +203,21 @@ async fn test_write(instances: &Vec<Arc<InstanceHolder>>) {
     }
 }
 
-async fn test_read(instances: &Vec<Arc<InstanceHolder>>) {
+async fn test_read(instances: &[Arc<InstanceHolder>]) {
     if let Some(inst) = instances.first() {
         let _: Option<StoreDataEnvelope<Vec<u8>>> =
             inst.storage.get_by_key(b"foo", None::<&str>).await.unwrap();
     }
 }
 
-async fn test_prefix(instances: &Vec<Arc<InstanceHolder>>) {
+async fn test_prefix(instances: &[Arc<InstanceHolder>]) {
     if let Some(inst) = instances.first() {
         let _: Vec<(String, StoreDataEnvelope<Vec<u8>>)> =
             inst.storage.prefix(b"foo", None::<&str>).await.unwrap();
     }
 }
 
-async fn test_remove(instances: &Vec<Arc<InstanceHolder>>) {
+async fn test_remove(instances: &[Arc<InstanceHolder>]) {
     if let Some(inst) = instances.first() {
         inst.storage.remove("foo".to_string(), None).await.unwrap();
     }

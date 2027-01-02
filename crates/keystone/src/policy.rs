@@ -151,7 +151,8 @@ impl HttpPolicyEnforcer {
             ))
             .await?;
 
-            // Serialising the result is only worth it when something records it.
+            // Serialising the result is only worth it when something records
+            // it.
             if !span.is_disabled() {
                 span.record("result", serde_json::to_string(&res)?);
             }

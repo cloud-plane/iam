@@ -143,7 +143,8 @@ pub(crate) async fn ensure(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         }
         manager.create_index(index.to_owned()).await?;
     }
-    // MySQL has no partial indexes: it keeps using `ix_revocation_event_unscoped`.
+    // MySQL has no partial indexes: it keeps using
+    // `ix_revocation_event_unscoped`.
     if !is_mysql {
         let mut index = Index::create();
         index

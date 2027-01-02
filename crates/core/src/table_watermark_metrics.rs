@@ -19,12 +19,12 @@
 //! and summed when scraped; the histograms are recorded only by the callers
 //! that wait for, or perform, a database read.
 //!
-//! - `keystone_watermark_syncs_total{outcome}`: one per [`TableWatermarks::sync`]
-//!   call. `scope` and `fresh` were answered without waiting (the request's
-//!   scope already synced, or a snapshot read after the arrival existed).
-//!   `joined` waited for the read of another caller. `performed` read the
-//!   counters itself. `failed` tried and the read failed, and `skipped`
-//!   did not try (a recent read failed, the back-off applies).
+//! - `keystone_watermark_syncs_total{outcome}`: one per
+//!   [`TableWatermarks::sync`] call. `scope` and `fresh` were answered without
+//!   waiting (the request's scope already synced, or a snapshot read after the
+//!   arrival existed). `joined` waited for the read of another caller.
+//!   `performed` read the counters itself. `failed` tried and the read failed,
+//!   and `skipped` did not try (a recent read failed, the back-off applies).
 //!   `performed / (performed + joined + scope + fresh)` is the share of
 //!   requests that cost a `SELECT`.
 //! - `keystone_watermark_sync_wait_seconds{outcome}`: the latency a
@@ -32,13 +32,13 @@
 //! - `keystone_watermark_polls_total{result}` and
 //!   `keystone_watermark_poll_duration_seconds`: the reads of the counter
 //!   table, by the poller or a sync.
-//! - `keystone_watermark_healthy`: `1` while the counters are recent enough
-//!   to validate cache entries; `0` means every cache reads the database.
+//! - `keystone_watermark_healthy`: `1` while the counters are recent enough to
+//!   validate cache entries; `0` means every cache reads the database.
 //! - `keystone_watermark_snapshot_age_seconds`: how stale a relaxed read can
 //!   be; absent until the first poll.
 //! - `keystone_watermark_table_version{table}`: the counter of a watched table.
-//!   Its rate is the write rate of the table, which tells which caches can
-//!   ever hold an entry.
+//!   Its rate is the write rate of the table, which tells which caches can ever
+//!   hold an entry.
 
 use std::sync::{Arc, LazyLock, Mutex, Once, Weak};
 use std::time::Duration;

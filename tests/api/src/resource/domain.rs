@@ -24,7 +24,7 @@ use openstack_sdk::api::rest_endpoint_prelude::*;
 use crate::guard::*;
 use crate::resource::*;
 
-/// Create request for domain
+/// Create request for domain.
 #[derive(Builder)]
 #[builder(setter(strip_option, into))]
 #[derive(Clone, Debug)]
@@ -55,13 +55,13 @@ impl RestEndpoint for DomainCreateRequest {
         Some("domain".into())
     }
 
-    /// Returns required API version
+    /// Returns required API version.
     fn api_version(&self) -> Option<ApiVersion> {
         Some(ApiVersion::new(3, 0))
     }
 }
 
-/// Create domain
+/// Create domain.
 pub async fn create_domain(
     tc: &Arc<AsyncOpenStack>,
     domain: DomainCreate,
@@ -74,7 +74,7 @@ pub async fn create_domain(
     Ok(AsyncResourceGuard::new(obj, tc.clone()))
 }
 
-/// Get request for a single domain
+/// Get request for a single domain.
 struct DomainShowRequest {
     id: String,
 }
@@ -96,20 +96,20 @@ impl RestEndpoint for DomainShowRequest {
         Some("domain".into())
     }
 
-    /// Returns required API version
+    /// Returns required API version.
     fn api_version(&self) -> Option<ApiVersion> {
         Some(ApiVersion::new(3, 0))
     }
 }
 
-/// Get a single domain by ID
+/// Get a single domain by ID.
 pub async fn get_domain(tc: &Arc<AsyncOpenStack>, id: impl Into<String>) -> Result<Option<Domain>> {
     Ok(DomainShowRequest { id: id.into() }
         .query_async(tc.as_ref())
         .await?)
 }
 
-/// Update request for domain
+/// Update request for domain.
 #[derive(Builder)]
 #[builder(setter(strip_option, into))]
 #[derive(Clone, Debug)]
@@ -141,13 +141,13 @@ impl RestEndpoint for DomainUpdateRequestInternal {
         Some("domain".into())
     }
 
-    /// Returns required API version
+    /// Returns required API version.
     fn api_version(&self) -> Option<ApiVersion> {
         Some(ApiVersion::new(3, 0))
     }
 }
 
-/// Update a domain
+/// Update a domain.
 pub async fn update_domain(
     tc: &Arc<AsyncOpenStack>,
     id: impl Into<String>,
@@ -161,7 +161,7 @@ pub async fn update_domain(
         .await?)
 }
 
-/// List request for domains
+/// List request for domains.
 #[derive(Default)]
 pub struct DomainListRequest {
     /// Filter domains by the `id` attribute.
@@ -199,13 +199,13 @@ impl RestEndpoint for DomainListRequest {
         Some("domains".into())
     }
 
-    /// Returns required API version
+    /// Returns required API version.
     fn api_version(&self) -> Option<ApiVersion> {
         Some(ApiVersion::new(3, 0))
     }
 }
 
-/// List domains
+/// List domains.
 pub async fn list_domains(
     tc: &Arc<AsyncOpenStack>,
     params: DomainListRequest,
@@ -213,7 +213,7 @@ pub async fn list_domains(
     Ok(params.query_async(tc.as_ref()).await?)
 }
 
-/// Delete request for domain
+/// Delete request for domain.
 struct DomainDeleteRequest {
     id: String,
 }
@@ -231,7 +231,7 @@ impl RestEndpoint for DomainDeleteRequest {
         ServiceType::Identity
     }
 
-    /// Returns required API version
+    /// Returns required API version.
     fn api_version(&self) -> Option<ApiVersion> {
         Some(ApiVersion::new(3, 0))
     }

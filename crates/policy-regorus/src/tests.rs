@@ -613,9 +613,9 @@ fn owner_and_role_holders(context: AuthenticationContext) -> Vec<ValidatedSecuri
 
 /// Every policy declares in its package `METADATA`, as `custom.operation`,
 /// whether it is a `read` or a `write`. A service acting under a delegation
-/// reaches reads only (ADR 0036 section 8.1), so every `allow` rule of a `write`
-/// requires `service_delegation.write_access`, and names it as a violation.
-/// Checked on the source: a sample
+/// reaches reads only (ADR 0036 section 8.1), so every `allow` rule of a
+/// `write` requires `service_delegation.write_access`, and names it as a
+/// violation. Checked on the source: a sample
 /// request would not reach every rule.
 #[test]
 fn test_write_policies_refuse_service_delegation_in_every_rule() {
@@ -877,33 +877,32 @@ fn test_decisions_equal_those_of_the_old_tree() {
     let mut resources: Vec<serde_json::Value> = Vec::new();
     for domain in [json!("d"), json!("other"), json!(null)] {
         for owner in ["u1", "u2"] {
-            for project in ["p"] {
-                resources.push(json!({
-                    "id": owner, "user_id": owner, "domain_id": domain,
-                    "user": {"id": owner, "domain_id": domain},
-                    "group": {"id": "g", "domain_id": domain},
-                    "project": {"id": project, "domain_id": domain},
-                    "domain": {"id": domain},
-                    "role": {"id": "r", "name": "member", "domain_id": domain},
-                    "credential": {"user_id": owner, "project_id": project},
-                    "trust": {"trustor_user_id": owner, "project_id": project},
-                    "application_credential": {"user_id": owner},
-                    "api_key": {"domain_id": domain},
-                    "oauth2_client": {"domain_id": domain, "confidential": true},
-                    "service_grant": {"grantor_user_id": owner, "domain_id": domain},
-                    "identity_link": {"domain_id": domain, "is_system": false},
-                    "identity_provider": {"domain_id": domain},
-                    "mapping": {"domain_id": domain},
-                    "instance": {"domain_id": domain},
-                    "invitation": {"domain_id": domain},
-                    "restriction": {"domain_id": domain, "user_id": owner},
-                    "assignment": {"domain_id": domain},
-                    "scim_realm": {"domain_id": domain},
-                    "oauth2_session": {"domain_id": domain},
-                    "settings": {"domain_id": domain},
-                    "identity_provider_id": "idp",
-                }));
-            }
+            let project = "p";
+            resources.push(json!({
+                "id": owner, "user_id": owner, "domain_id": domain,
+                "user": {"id": owner, "domain_id": domain},
+                "group": {"id": "g", "domain_id": domain},
+                "project": {"id": project, "domain_id": domain},
+                "domain": {"id": domain},
+                "role": {"id": "r", "name": "member", "domain_id": domain},
+                "credential": {"user_id": owner, "project_id": project},
+                "trust": {"trustor_user_id": owner, "project_id": project},
+                "application_credential": {"user_id": owner},
+                "api_key": {"domain_id": domain},
+                "oauth2_client": {"domain_id": domain, "confidential": true},
+                "service_grant": {"grantor_user_id": owner, "domain_id": domain},
+                "identity_link": {"domain_id": domain, "is_system": false},
+                "identity_provider": {"domain_id": domain},
+                "mapping": {"domain_id": domain},
+                "instance": {"domain_id": domain},
+                "invitation": {"domain_id": domain},
+                "restriction": {"domain_id": domain, "user_id": owner},
+                "assignment": {"domain_id": domain},
+                "scim_realm": {"domain_id": domain},
+                "oauth2_session": {"domain_id": domain},
+                "settings": {"domain_id": domain},
+                "identity_provider_id": "idp",
+            }));
         }
     }
 
@@ -927,8 +926,9 @@ fn test_decisions_equal_those_of_the_old_tree() {
                         "update" => vec![&in_both],
                         _ => vec![&in_target, &in_existing, &in_both],
                     };
-                for (target, existing) in placements.into_iter().cloned() {
-                    // The old tree reads the credentials, the new one the facts.
+                for (target, existing) in placements {
+                    // The old tree reads the credentials, the new one the
+                    // facts.
                     let input = with_facts(
                         json!({"credentials": creds, "target": target, "existing": existing}),
                     );
@@ -984,8 +984,8 @@ fn test_decisions_equal_those_of_the_old_tree() {
 }
 
 /// The files that still match the resource against the scope of the token
-/// (`input.credentials.domain_id`, `.project_id`, `.project_domain_id`), and how
-/// often. For a token without a scope these are null, so such a rule never
+/// (`input.credentials.domain_id`, `.project_id`, `.project_domain_id`), and
+/// how often. For a token without a scope these are null, so such a rule never
 /// matches and fails closed, but the place of a resource belongs in the facts
 /// (`grant.domain(role, id)`). A file may not read more than listed and a new
 /// file may not read them; convert a file, then lower its number.

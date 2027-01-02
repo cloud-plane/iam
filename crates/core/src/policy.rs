@@ -562,7 +562,6 @@ impl TryFrom<&ValidatedSecurityContext> for Credentials {
             | AuthenticationContext::WebauthN
             | AuthenticationContext::Mapping(_)
             | AuthenticationContext::Ec2Credential
-            | AuthenticationContext::OAuth2AccessToken { .. }
             | AuthenticationContext::Totp => {}
         }
         if let Some(authz) = sc.authorization() {
@@ -653,8 +652,9 @@ pub struct PolicyEvaluationResult {
     /// means the policy sets nothing and the handler limits the listing to the
     /// domain of the caller.
     ///
-    /// An older bundle answers with the boolean `can_see_other_domain_resources`:
-    /// `true` reads as no filter and `false` as none set.
+    /// An older bundle answers with the boolean
+    /// `can_see_other_domain_resources`: `true` reads as no filter and `false`
+    /// as none set.
     #[serde(
         default,
         alias = "can_see_other_domain_resources",
@@ -945,7 +945,6 @@ mod tests {
                     id: "domain_id".to_string(),
                     name: "domain_name".to_string(),
                     enabled: true,
-                    ..Default::default()
                 },
             ))
             .build()
@@ -1067,7 +1066,6 @@ mod tests {
                     id: "domain_id".to_string(),
                     name: "domain_name".to_string(),
                     enabled: true,
-                    ..Default::default()
                 },
             })
             .build()

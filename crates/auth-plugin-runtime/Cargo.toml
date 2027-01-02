@@ -12,11 +12,11 @@ exclude.workspace = true
 
 [dependencies]
 extism = { workspace = true, optional = true }
-openstack-keystone-auth-plugin-core.workspace = true
-openstack-keystone-config.workspace = true
-sha2.workspace = true
-thiserror.workspace = true
-tracing.workspace = true
+openstack-keystone-auth-plugin-core = { workspace = true, optional = true }
+openstack-keystone-config = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 config = { workspace = true, features = ["ini"] }
@@ -28,7 +28,14 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 [features]
 default = []
 # Pulls in extism/wasmtime and compiles the runtime; the crate is empty without it.
-extism = ["dep:extism"]
+extism = [
+  "dep:extism",
+  "dep:openstack-keystone-auth-plugin-core",
+  "dep:openstack-keystone-config",
+  "dep:sha2",
+  "dep:thiserror",
+  "dep:tracing",
+]
 
 [lints]
 workspace = true

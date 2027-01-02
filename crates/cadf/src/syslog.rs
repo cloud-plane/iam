@@ -501,13 +501,17 @@ mod tests {
         let ca_file = dir.path().join("ca.pem");
         std::fs::write(&ca_file, cert.pem()).unwrap();
 
-        let server_config = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![cert.der().clone()],
-                rustls::pki_types::PrivateKeyDer::try_from(signing_key.serialize_der()).unwrap(),
-            )
-            .unwrap();
+        let server_config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            openstack_keystone_tls_provider::provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            rustls::pki_types::PrivateKeyDer::try_from(signing_key.serialize_der()).unwrap(),
+        )
+        .unwrap();
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -548,13 +552,17 @@ mod tests {
         let ca_file = dir.path().join("ca.pem");
         std::fs::write(&ca_file, cert.pem()).unwrap();
 
-        let server_config = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![cert.der().clone()],
-                rustls::pki_types::PrivateKeyDer::try_from(key_pair.serialize_der()).unwrap(),
-            )
-            .unwrap();
+        let server_config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            openstack_keystone_tls_provider::provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            rustls::pki_types::PrivateKeyDer::try_from(key_pair.serialize_der()).unwrap(),
+        )
+        .unwrap();
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -603,13 +611,17 @@ mod tests {
         let ca_file = dir.path().join("ca.pem");
         std::fs::write(&ca_file, cert.pem()).unwrap();
 
-        let server_config = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![cert.der().clone()],
-                rustls::pki_types::PrivateKeyDer::try_from(key_pair.serialize_der()).unwrap(),
-            )
-            .unwrap();
+        let server_config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            openstack_keystone_tls_provider::provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            rustls::pki_types::PrivateKeyDer::try_from(key_pair.serialize_der()).unwrap(),
+        )
+        .unwrap();
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
         let port = listener.local_addr().unwrap().port();
         let receiver = tokio::spawn(async move {
@@ -643,14 +655,17 @@ mod tests {
         let ca_file = dir.path().join("ca.pem");
         std::fs::write(&ca_file, trusted.cert.pem()).unwrap();
 
-        let server_config = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![rogue.cert.der().clone()],
-                rustls::pki_types::PrivateKeyDer::try_from(rogue.signing_key.serialize_der())
-                    .unwrap(),
-            )
-            .unwrap();
+        let server_config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            openstack_keystone_tls_provider::provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![rogue.cert.der().clone()],
+            rustls::pki_types::PrivateKeyDer::try_from(rogue.signing_key.serialize_der()).unwrap(),
+        )
+        .unwrap();
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();

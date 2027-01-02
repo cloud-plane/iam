@@ -531,7 +531,6 @@ mod tests {
                     id: "d1".into(),
                     enabled: true,
                     name: "d1".into(),
-                    ..Default::default()
                 }),
                 user_groups: Vec::new(),
             }),

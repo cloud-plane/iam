@@ -139,8 +139,8 @@ impl ValidatedSecurityContext {
             ctx.set_authorization_scope(scope.clone())?;
             requested = Some(scope);
         }
-        // `requested` is passed on to the `mapping` hydration — the only place an
-        // owned scope is needed; every other path validates and resolves
+        // `requested` is passed on to the `mapping` hydration — the only place
+        // an owned scope is needed; every other path validates and resolves
         // roles against the scope carried in the context.
 
         // Populate user_domain before validation, since validate() requires it

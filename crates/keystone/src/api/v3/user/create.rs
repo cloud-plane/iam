@@ -247,7 +247,8 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
-    /// The scope-less caller holds `manager` on domain "d1", where the user sits.
+    /// The scope-less caller holds `manager` on domain "d1", where the user
+    /// sits.
     async fn create_scopeless(target: Option<&str>) -> (StatusCode, Vec<Value>) {
         create_scopeless_user(target, json!({"domain_id": "d1", "name": "name"})).await
     }

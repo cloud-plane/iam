@@ -114,8 +114,8 @@ pub trait TokenApi: Send + Sync {
     /// Encode the token into the X-Subject-Token String.
     ///
     /// # Parameters
-    /// - `state`: The current service state (signing keys of the OAuth2
-    ///   format are resolved through it, ADR 0049).
+    /// - `state`: The current service state (signing keys of the OAuth2 format
+    ///   are resolved through it, ADR 0049).
     /// - `token`: The token to encode.
     ///
     /// # Returns

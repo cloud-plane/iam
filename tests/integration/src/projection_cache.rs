@@ -176,7 +176,8 @@ async fn test_unhealthy_poller_is_a_forced_read() -> Result<()> {
 /// The domain of a project is an immutable fact: the cache ignores the stated
 /// freshness and the counters, and only the age limit
 /// (`projection_cache_ttl_ms`) heals a delete made by another process. (The
-/// own delete is dropped at once, see `test_own_writes_are_visible_immediately`.)
+/// own delete is dropped at once, see
+/// `test_own_writes_are_visible_immediately`.)
 #[traced_test]
 #[tokio::test]
 async fn test_project_domain_is_served_whatever_the_freshness() -> Result<()> {

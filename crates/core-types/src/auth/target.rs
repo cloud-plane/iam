@@ -138,7 +138,8 @@ fn non_empty(name: &'static str, val: String) -> Result<String, RequestTargetErr
     }
 }
 
-/// An sf-key: `lcalpha / "*"` followed by `lcalpha / DIGIT / "_" / "-" / "." / "*"`.
+/// An sf-key: `lcalpha / "*"` followed by `lcalpha / DIGIT / "_" / "-" / "." /
+/// "*"`.
 fn parse_key(input: &str) -> Result<(&str, &str), RequestTargetError> {
     let mut chars = input.char_indices();
     match chars.next() {

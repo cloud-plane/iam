@@ -906,7 +906,6 @@ mod tests {
                 id: domain_id.into(),
                 name: domain_id.into(),
                 enabled: true,
-                ..Default::default()
             },
         }
     }
@@ -1013,7 +1012,6 @@ mod tests {
                 id: id.to_string(),
                 name: id.to_string(),
                 enabled: true,
-                ..Default::default()
             }))
         });
         let mut assignments = MockAssignmentProvider::default();
@@ -1466,7 +1464,6 @@ mod tests {
                 id: id.to_string(),
                 name: id.to_string(),
                 enabled: true,
-                ..Default::default()
             }))
         });
         let scoped_state = get_mocked_state(

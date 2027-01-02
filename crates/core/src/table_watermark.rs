@@ -24,9 +24,8 @@
 //!   transaction as the change;
 //! - [`spawn`] polls the whole `table_version` table with one cheap query per
 //!   interval and publishes the counters into [`TableWatermarks`];
-//! - a cache remembers [`TableWatermarks::stamp`] of its tables when the
-//!   value was loaded and serves the value for as long as the stamp is
-//!   unchanged.
+//! - a cache remembers [`TableWatermarks::stamp`] of its tables when the value
+//!   was loaded and serves the value for as long as the stamp is unchanged.
 //!
 //! A reader that tolerates staleness validates against the polled counters
 //! (staleness bounded by the poll interval). A *linearizable* reader first
@@ -581,9 +580,10 @@ tokio::task_local! {
 /// later read finds that snapshot (or a newer one) and skips its own sync.
 ///
 /// A write moves the point forward ([`ReadScope::advance`]), so the reads that
-/// follow it sync again and see it. [`crate::projection_cache::ProjectionCache`]
-/// does that on its own whenever a driver invalidates it after a write; a
-/// write to a table without such a cache calls [`ReadScope::advance`] itself.
+/// follow it sync again and see it.
+/// [`crate::projection_cache::ProjectionCache`] does that on its own whenever a
+/// driver invalidates it after a write; a write to a table without such a cache
+/// calls [`ReadScope::advance`] itself.
 ///
 /// The scope is task-local. Work spawned onto another task, or a request
 /// that never entered a scope, keeps the sync-per-read behavior.

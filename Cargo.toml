@@ -83,7 +83,7 @@ resolver = "3"
 edition = "2024"
 license = "Apache-2.0"
 authors = ["Artem Goncharov (gtema)"]
-rust-version = "1.96"  # MSRV
+rust-version = "1.97"  # MSRV
 repository = "https://github.com/cloud-plane/iam"
 homepage = "https://cloud-plane.github.io/iam"
 # Exclude content not relevant for the package
@@ -98,7 +98,7 @@ exclude = [
 arbitrary = { version = "1" }
 arc-swap = { version = "1.9" }
 argon2 = { version = "0.6" }
-aws-lc-rs = { version = "1.18", default-features = false, features = ["alloc"] }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["alloc"] }
 async-trait = { version = "0.1" }
 axum = { version = "0.8", default-features = false }
 axum-extra = { version = "0.12", default-features = false }
@@ -119,21 +119,21 @@ dashmap = "6.2"
 data-encoding = "2"
 derive_builder = { version = "0.20" }
 erased-serde = { version = "0.4" }
-extism = { version = "1.30" }
+extism = { version = "1.42" }
 eyre = { version = "0.6" }
 fernet = { version = "0.2", default-features = false }
 futures = { version = "0.3" }
 futures-util = { version = "0.3" }
 governor = "0.10"
 http-body-util = "0.1"
-http = { version = "1.5" }
+http = { version = "1.6" }
 httpmock = { version = "0.9", features = ["http2"] }
-hyper = { version = "1.11" }
+hyper = { version = "1.13" }
 hyper-util = { version = "0.1" }
 hmac = { version = "0.13" }
 inventory = { version = "0.3" }
 ipnet = { version = "2" }
-itertools = { version = "0.15" }
+itertools = { version = "0.16" }
 jsonwebtoken = { version = "12.0", default-features = false, features = ["use_pem"] }
 log = { version = "0.4" }
 ldap3 = { version = "0.12", default-features = false }
@@ -188,9 +188,7 @@ openstack-keystone-idmapping-driver-sql = { version = "0.1", path = "crates/idma
 openstack-keystone-invitation-driver-raft = { version = "0.1", path = "crates/invitation-driver-raft/" }
 openstack-keystone-policy-store-driver-sql = { version = "0.1", path = "crates/policy-store-driver-sql/" }
 openstack-keystone-policy-regorus = { version = "0.1", path = "crates/policy-regorus/" }
-openstack-keystone-principal-index-raft = { version = "0.1", path = "crates/principal-index-raft/" }
 openstack-keystone-resource-driver-sql = { version = "0.1", path = "crates/resource-driver-sql/" }
-openstack-keystone-reservation-raft = { version = "0.1", path = "crates/reservation-raft/" }
 openstack-keystone-revoke-driver-raft = { version = "0.1", path = "crates/revoke-driver-raft/" }
 openstack-keystone-revoke-driver-sql = { version = "0.1", path = "crates/revoke-driver-sql/" }
 openstack-keystone-role-driver-raft = { version = "0.1", path = "crates/role-driver-raft/" }
@@ -227,7 +225,7 @@ rsa = "0.10"
 rust-ini = { version = "0.21" }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
 rustls-native-certs = { version = "0.8" }
-rustls-pki-types = { version = "1.12" }
+rustls-pki-types = { version = "1.16" }
 scopeguard = "1.2"
 serial_test = { version = "4.0" }
 sea-orm = { version = "2.0", default-features = false }
@@ -249,10 +247,10 @@ subtle = "2.6"
 temp-env = { version = "0.3" }
 tempfile = { version = "3.27" }
 thiserror = { version = "2.0" }
-tokio = { version = "1.53", default-features = false }
+tokio = { version = "1.55", default-features = false }
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12", "logging"] }
 tokio-util = { version = "0.7" }
-toml = { version = "1.1", default-features = false, features = ["parse", "serde"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }
 tonic = { version = "0.14", default-features = false }
 tonic-prost-build = { version = "0.14" }
 tonic-prost = { version = "0.14" }
@@ -272,7 +270,7 @@ url-macro = { version = "0.2" }
 utoipa = { version = "6.0" }
 utoipa-axum = { version = "0.3" }
 utoipa-swagger-ui = { version = "10.0", default-features = false }
-uuid = { version = "1.26", features = ["v4"] }
+uuid = { version = "1.30", features = ["v4"] }
 validator = { version = "0.21" }
 vaultrs = { version = "0.8", default-features = false, features = ["rustls-no-provider"] }
 webauthn-authenticator-rs = { version = "0.6" }

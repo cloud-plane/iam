@@ -47,6 +47,11 @@
 
 use crate::error::CryptoError;
 
+// `fips` takes precedence over `ring`, which leaves `ring` unused when both are
+// enabled.
+#[cfg(all(feature = "fips", feature = "ring"))]
+use ring as _;
+
 #[cfg(not(any(feature = "fips", feature = "ring")))]
 compile_error!("enable either the `ring` (default) or the `fips` feature");
 

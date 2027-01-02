@@ -1,3 +1,5 @@
+// Benchmarks are test code: a failed setup step should abort the run.
+#![allow(clippy::unwrap_used)]
 #![cfg(feature = "bench_internals")]
 use std::collections::HashMap;
 use std::collections::{BTreeMap, HashSet};

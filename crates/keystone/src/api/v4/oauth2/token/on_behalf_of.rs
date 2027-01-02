@@ -448,7 +448,6 @@ mod tests {
                 id: id.to_string(),
                 name: id.to_string(),
                 enabled: true,
-                ..Default::default()
             }))
         });
         let mut assignments = MockAssignmentProvider::default();

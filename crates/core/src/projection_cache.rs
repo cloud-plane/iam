@@ -20,8 +20,8 @@
 //! An entry is served only when the reader's [`Freshness`] allows it:
 //!
 //! - [`Freshness::Linearizable`] first syncs the counters
-//!   ([`TableWatermarks::sync`], one `SELECT` shared by concurrent readers)
-//!   and serves an entry only if they are unchanged since it was loaded.
+//!   ([`TableWatermarks::sync`], one `SELECT` shared by concurrent readers) and
+//!   serves an entry only if they are unchanged since it was loaded.
 //! - With the table watermark poller running, an entry is valid while the
 //!   counters of the tables it depends on are unchanged *and* the counters
 //!   themselves are recent enough for the requested tolerance. A tolerance
@@ -821,8 +821,8 @@ impl<V: Clone> ProjectionCache<V> {
     /// - `watermarks`: counters of the connection the loader reads through.
     /// - `key`: what the projection is about, e.g. a user ID.
     /// - `freshness`: how stale the result may be.
-    /// - `load`: reads the projection from the database. It must not
-    ///   depend on anything but the `tables` of the cache.
+    /// - `load`: reads the projection from the database. It must not depend on
+    ///   anything but the `tables` of the cache.
     ///
     /// Concurrent misses of one key share a single load: the others wait for
     /// it and are served from the entry it stores. A reader the entry does not

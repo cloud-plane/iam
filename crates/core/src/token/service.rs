@@ -1269,7 +1269,6 @@ mod tests {
                 id: id.to_string(),
                 name: "domain".to_string(),
                 enabled: true,
-                ..Default::default()
             }))
         });
         let token_clone2 = token.clone();
@@ -1358,7 +1357,6 @@ mod tests {
                 id: id.to_string(),
                 name: "domain".to_string(),
                 enabled: true,
-                ..Default::default()
             }))
         });
         let project_id = token.project_id().unwrap().clone();
@@ -1607,7 +1605,6 @@ mod tests {
                 id: id.to_string(),
                 name: "domain".to_string(),
                 enabled: true,
-                ..Default::default()
             }))
         });
         let mut revoke_mock = MockRevokeProvider::default();

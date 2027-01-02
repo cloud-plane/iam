@@ -221,7 +221,8 @@ impl RegorusPolicyEnforcer {
             debug!("checking policy decision with regorus");
             // Evaluation takes microseconds and is CPU bound: run it inline.
             let res = self.evaluate_json(policy_name, &input)?;
-            // Serialising the result is only worth it when something records it.
+            // Serialising the result is only worth it when something records
+            // it.
             if !span.is_disabled() {
                 span.record("result", serde_json::to_string(&res)?);
             }

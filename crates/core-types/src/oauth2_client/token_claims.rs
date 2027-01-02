@@ -17,7 +17,8 @@
 //! [`OpenStackAccessTokenClaims`] is the authorization claim set consumed by
 //! downstream OpenStack services: issued unconditionally on the
 //! `client_credentials` grant (Phase 3), and on the human grants only when
-//! `openstack:api` was requested and granted, then unscoped and without roles. [`IdTokenClaims`] (identity for the relying party) and
+//! `openstack:api` was requested and granted, then unscoped and without roles.
+//! [`IdTokenClaims`] (identity for the relying party) and
 //! [`OidcAccessTokenClaims`] (the minimal RP-facing access token issued when
 //! `openstack:api` was not granted) are Phase 4's `authorization_code`
 //! deliverable.

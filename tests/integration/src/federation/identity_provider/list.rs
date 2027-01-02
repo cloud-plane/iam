@@ -126,7 +126,7 @@ async fn test_list_filters() -> Result<()> {
     assert_eq!(2, exact.len());
 
     // Reverse paging: marker is exclusive and rows precede it, ascending.
-    let mut d1_ids = vec![a.id.clone(), b.id.clone()];
+    let mut d1_ids = [a.id.clone(), b.id.clone()];
     d1_ids.sort();
     let prev = list(IdentityProviderListParameters {
         domain_ids: Some(HashSet::from([Some(d1.id.clone())])),

@@ -15,12 +15,12 @@
 //! # Database metrics
 //!
 //! - `keystone_db_query_duration_seconds{outcome}`: every statement, from the
-//!   start of its execution (after the pool checkout, so without the wait for
-//!   a pooled connection) to the last row. The count is the statement rate. Statements of the
-//!   background tasks are included.
-//! - `keystone_db_queries_per_request`: statements per HTTP request. It is
-//!   the direct measure of what the caches save (a token validation without
-//!   caches issues about 14).
+//!   start of its execution (after the pool checkout, so without the wait for a
+//!   pooled connection) to the last row. The count is the statement rate.
+//!   Statements of the background tasks are included.
+//! - `keystone_db_queries_per_request`: statements per HTTP request. It is the
+//!   direct measure of what the caches save (a token validation without caches
+//!   issues about 14).
 //! - `keystone_db_request_seconds`: statement time per HTTP request.
 //! - `keystone_db_pool_connections{state}` and
 //!   `keystone_db_pool_max_connections`: `in_use == max` for a sustained time

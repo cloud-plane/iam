@@ -20,8 +20,8 @@
 //! - `keystone_tokio_workers`, `keystone_tokio_alive_tasks` and
 //!   `keystone_tokio_global_queue_depth`: a global queue that stays above zero
 //!   means the workers cannot keep up.
-//! - `keystone_tokio_worker_busy_seconds_total` (all workers added up):
-//!   `rate / workers` is the utilization of the runtime.
+//! - `keystone_tokio_worker_busy_seconds_total` (all workers added up): `rate /
+//!   workers` is the utilization of the runtime.
 //!   `keystone_tokio_worker_parks_total` rises when workers go idle.
 //! - `keystone_tokio_scheduling_delay_seconds`: a task sleeps for a fixed
 //!   interval and records how much later than that it ran. It is the delay of

@@ -45,7 +45,7 @@ impl RestEndpoint for AuthProjectsRequest {
     }
 }
 
-/// List projects available to the user
+/// List projects available to the user.
 pub async fn list_auth_projects(client: &Arc<AsyncOpenStack>) -> Result<Vec<ProjectShort>> {
     Ok(AuthProjectsRequest {}.query_async(client.as_ref()).await?)
 }
